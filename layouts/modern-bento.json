@@ -235,6 +235,16 @@
               }
             },
             {
+              "id": "kanban",
+              "type": "block",
+              "content": {
+                "mod": "modern-bento",
+                "props": {
+                  "part": "kanban"
+                }
+              }
+            },
+            {
               "id": "work",
               "type": "row",
               "gap": 12,

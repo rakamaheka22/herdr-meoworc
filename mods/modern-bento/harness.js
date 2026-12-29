@@ -171,6 +171,6 @@ export function cardActions() {
   });
 }
 
-/** Opens a card's file in whatever shows Markdown. */
-export const openCard = (name) =>
-  exec(window()?.platform === "macos" ? "open" : "xdg-open", [`${inbox(harness().folder)}/${name}`]).catch(() => {});
+/** Opens a note in whatever shows Markdown. */
+export const openFile = (path) => exec(window()?.platform === "macos" ? "open" : "xdg-open", [path]).catch(() => {});
+export const openCard = (name) => openFile(`${inbox(harness().folder)}/${name}`);

@@ -5,6 +5,7 @@ import { ActiveCard, ActivityCard, AgentsCard, FinishedCard, TerminalHead } from
 import { PaneHeader } from "./pane.js";
 import { InboxPage } from "./inbox.js";
 import { IssuesPage } from "./issue.js";
+import { KanbanPage } from "./kanban.js";
 import { PullsPage } from "./pr.js";
 import { Setup } from "./setup.js";
 import { Sidebar } from "./sidebar.js";
@@ -14,7 +15,7 @@ import { TopBar } from "./topbar.js";
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
   agents: AgentsCard, active: ActiveCard, finished: FinishedCard, activity: ActivityCard,
-  inbox: InboxPage, pr: PullsPage, issue: IssuesPage, setup: Setup,
+  inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, setup: Setup,
 };
 
 export default class ModernBento extends View {

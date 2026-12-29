@@ -1,0 +1,61 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { C } from "./palette.js";
+import { crewRows, everyone, openWorker } from "./crew.js";
+import { Cards, openFile } from "./harness.js";
+import { columns } from "./kanban-model.js";
+import { ago } from "./model.js";
+import { badge, page, programIcon, showPage, statusBadge, tag } from "./ui.js";
+import { Hold } from "./watch.js";
+import { WorkerPanel } from "./worker-panel.js";
+
+const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
+const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], done: ["Done", C.soft] };
+
+/** Where all work stands. A column says what is true, so nothing here can be dragged. */
+export class KanbanPage {
+  constructor(cx) {
+    this.cards = new Cards(cx);
+    this.notice = null;
+    this.panel = new WorkerPanel(cx, (text) => { this.notice = text; });
+    this.hold = new Hold(cx, () => page() === "kanban", () => this.panel.typing);
+    cx.timer.every(1000, (cx) => { this.panel.follow(crewRows(), cx); });
+  }
+
+  box(entry, title, aside, foot, onClick, on) {
+    return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
+      .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title).on_click(onClick)
+      .child(h_flex().gap(8).items_center().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
+      .when(Boolean(foot), (el) => el.child(div().truncate().text_size(12).text_color(C.label).child(foot)));
+  }
+
+  entry(entry, rows, now) {
+    if (entry.card) {
+      const c = entry.card, [label, color] = c.broken ? ["Cannot read", C.soft] : KIND[c.kind];
+      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [c.from, ago(c.created, now)].filter(Boolean).join(" · "), () => showPage("inbox"));
+    }
+    const a = entry.agent, row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
+    return this.box(entry, row.name, [programIcon(row, 15, C.charcoal), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
+      (_e, cx) => { this.notice = null; this.panel.open({ ...row, status: a.status }, cx); }, a.address === this.panel.address);
+  }
+
+  render(cx) {
+    this.cards.watch(cx);
+    const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
+    const open = this.panel.address !== null;
+    return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
+      .when(Boolean(this.notice), (el) => el.child(h_flex().id("kanban-notice").flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
+        .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(div().min_w(0).child(this.notice ?? ""))))
+      .child(h_flex().flex_1().min_h(0).gap(12).items_stretch()
+        .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()
+          .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(124).min_h(0).gap(8)
+            .child(h_flex().flex_none().h(28).px(4).gap(8).items_center().child(div().text_size(14).font_semibold().child(title))
+              .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card })))
+            .child(v_flex().id(`column-${key}`).flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(all[key].map((e) => this.entry(e, rows, now)))))))
+        .when(open, (el) => el.child(open ? this.panel.render({
+          close: (_e, cx) => { this.panel.close(); cx.notify(); },
+          openTerminal: () => openWorker(this.panel.row.kind === "tab" ? { ...this.panel.row, kind: "agent" } : this.panel.row),
+          openNote: openFile,
+        }) : div())));
+  }
+}

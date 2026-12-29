@@ -108,7 +108,8 @@ export class Sidebar {
         .child(this.menu("board", "Board", count.needs))
         .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length))
         .child(this.menu("pr", "Pull requests", this.reviews.state.lists?.waiting ?? 0))
-        .child(this.menu("issue", "Issues")))
+        .child(this.menu("issue", "Issues"))
+        .child(this.menu("kanban", "Kanban")))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
         .on_mouse_down("left", stop).children(rows.filter((r) => !r.address || r.address !== coordinator()?.address).map((r) => this.row(r))))
       .child(this.footer(count));
