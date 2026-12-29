@@ -105,3 +105,12 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   if (running + workers.length > limit) return no(`That would be ${running + workers.length} workers from plans; the limit is ${limit}.`);
   return { ok: true };
 }
+
+/** A card's Markdown, at most about `max` characters. Pictures become links: showing one could tell its server. */
+export function preview(body, max) {
+  const text = (body ?? "").trim().replaceAll("![", "[");
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max), space = cut.search(/\s\S*$/);
+  const kept = `${(/\s/.test(text[max]) || space < 0 ? cut : cut.slice(0, space)).trimEnd()}…`;
+  return kept.split("```").length % 2 ? kept : `${kept}\n\`\`\``; // an open code block would swallow the rest
+}

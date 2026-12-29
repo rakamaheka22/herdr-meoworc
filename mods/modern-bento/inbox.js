@@ -1,8 +1,8 @@
 import { div } from "gpui-kit";
-import { h_flex, Input, InputState, v_flex } from "gpui-base";
+import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
-import { inboxItems } from "./cards-model.js";
+import { inboxItems, preview } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { cardActions, Cards, openCard } from "./harness.js";
 import { ago, shortFolder } from "./model.js";
@@ -117,7 +117,7 @@ export class InboxPage {
         .when(Boolean(agent), (el) => el.child(div().mt(3).child(programIcon(agent ?? {}, 15, C.charcoal))))
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
         .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([item.from, ago(item.created, now)].filter(Boolean).join(" · "))))
-      .when(Boolean(text), (el) => el.child(div().text_size(13).child((text ?? "").length > LONG ? `${text.slice(0, LONG)}…` : text ?? "")))
+      .when(Boolean(text), (el) => el.child(div().text_size(13).child(TextView.markdown(`${item.key}-text`, preview(text, LONG)).raw_html(false).selectable(true).text_color(C.charcoal))))
       .when(item.workers?.length > 0, (el) => el.child(v_flex().gap(6).children((item.workers ?? []).map((w) => this.worker(w)))))
       .child(h_flex().flex_wrap().gap(8).children(this.buttons(item)))
       .when(this.writing === item.key, (el) => el.child(h_flex().gap(8).items_center()
