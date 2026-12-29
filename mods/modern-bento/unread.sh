@@ -10,4 +10,12 @@ for f in "$dir"/Inbox/Reports/*.md; do
   while [ -e "$to" ]; do to=$dir/Inbox/Archive/$name-$n.md n=$((n + 1)); done
   cat "$f" && echo && mv -n "$f" "$to"
 done
-[ -n "$any" ] || echo "Nothing unread."
+[ -n "$any" ] || { echo "Nothing unread."; exit; }
+
+# The coordinator may not search without asking, so it gets the list.
+echo "Project notes:"
+for f in "$dir"/Projects/*.md; do
+  [ -f "$f" ] || continue
+  repo=$(sed -n 's/^[-* ]*Repository:[[:space:]]*//p' "$f" | head -n 1)
+  echo "Projects/$(basename "$f"): ${repo:-no repository line}"
+done

@@ -131,3 +131,12 @@ test("a message is read once even when Archive already has a file of that name",
   assert.equal(readFileSync(join(s.dir, "Inbox/Archive", name), "utf8"), "old");
   assert.equal(readdirSync(join(s.dir, "Inbox/Archive")).length, 2);
 });
+
+test("unread ends with the repository of each project note, so that no search is needed", () => {
+  const s = setup("silent"), note = (name, text) => writeFileSync(join(s.dir, "Projects", name), text);
+  note("My shop.md", "# Shop\n- Repository: team/shop\nRepository: other/late\n"); note("plain.md", "no line\n");
+  assert.ok(!/team\/shop/.test(s.run("unread.sh").stdout)); // only with messages
+  s.run("report.sh", "one");
+  const out = s.run("unread.sh").stdout;
+  assert.match(out, /one[\s\S]*Project notes:\nProjects\/My shop\.md: team\/shop\nProjects\/plain\.md: no repository line\n$/);
+});
