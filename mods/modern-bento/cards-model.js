@@ -1,0 +1,105 @@
+// Inbox cards: Markdown files with a short header. No imports, so Node can test it.
+// Header values are JSON; plain text is accepted for simple ones, as people and agents write it.
+
+const KINDS = ["plan", "question", "done"];
+export const AGENTS = ["claude", "codex", "pi", "gemini", "opencode"]; // what a plan may start
+export const MAX_WORKERS = 6;
+
+const isText = (v) => typeof v === "string" && v.trim() !== "";
+
+/** Splits a card into its header lines and the untouched rest, or null. */
+function split(text) {
+  const m = /^\uFEFF?---\r?\n([\s\S]*?\r?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
+  return m && { header: m[1], at: m[0].lastIndexOf("---"), body: text.slice(m[0].length) };
+}
+
+function readText(raw, field) {
+  if (raw === undefined) return "";
+  if (!raw.startsWith('"')) return raw;
+  try { return String(JSON.parse(raw)); } catch { throw new Error(`Its ${field} is not closed properly.`); }
+}
+
+function readList(raw, field, ok) {
+  if (raw === undefined || raw === "") return [];
+  let list;
+  try { list = JSON.parse(raw); } catch { /* reported below */ }
+  if (!Array.isArray(list) || !list.every(ok)) throw new Error(`Its ${field} cannot be read.`);
+  return list;
+}
+
+function readTime(raw) {
+  if (!raw) return null;
+  const text = readText(raw, "time");
+  const ms = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function parseCard(name, text) {
+  try {
+    if (!text?.trim()) throw new Error("The file is empty.");
+    const parts = split(text);
+    if (!parts) throw new Error("It has no complete header between --- lines.");
+    const h = {};
+    for (const line of parts.header.split(/\r?\n/)) {
+      const m = /^([a-z]+):[ \t]*(.*?)[ \t]*$/.exec(line);
+      if (m) h[m[1]] = m[2];
+    }
+    const kind = readText(h.kind, "kind");
+    if (!KINDS.includes(kind)) throw new Error(`Its kind is not one of ${KINDS.join(", ")}.`);
+    const title = readText(h.title, "title");
+    if (!isText(title)) throw new Error("It has no title.");
+    const workers = readList(h.workers, "workers", (w) => isText(w?.name) && isText(w.folder) && isText(w.task))
+      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : "claude", task: w.task }));
+    return {
+      name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
+      workers, body: parts.body, answer: h.answer === undefined ? null : readText(h.answer, "answer"), started: readTime(h.started),
+    };
+  } catch (e) {
+    return { name, broken: true, reason: e.message };
+  }
+}
+
+export function formatCard(card) {
+  const lines = [`kind: ${card.kind}`, `title: ${JSON.stringify(card.title)}`, `from: ${JSON.stringify(card.from ?? "")}`];
+  if (card.created != null) lines.push(`created: ${card.created}`);
+  if (card.replies?.length) lines.push(`replies: ${JSON.stringify(card.replies)}`);
+  if (card.workers?.length) lines.push(`workers: ${JSON.stringify(card.workers)}`);
+  return `---\n${lines.join("\n")}\n---\n${card.body ?? ""}`;
+}
+
+/** Adds header lines to a card nobody has answered or started. Everything else stays as it is. */
+function close(text, lines) {
+  const card = parseCard("", text);
+  if (card.broken) throw new Error(card.reason);
+  if (card.answer !== null || card.started !== null) throw new Error("This card was already answered.");
+  const { at } = split(text);
+  return `${text.slice(0, at)}${lines.join("\n")}\n${text.slice(at)}`;
+}
+
+export const withAnswer = (text, answer, now) => close(text, [`answer: ${JSON.stringify(answer)}`, `answered: ${now}`]);
+export const withStarted = (text, now) => close(text, [`started: ${now}`]);
+
+/** Everything that waits for the person. `agents` are all agents; blocked ones become items. */
+export function inboxItems(cards, agents) {
+  const open = cards.filter((c) => c.broken || (c.answer === null && c.started === null));
+  const items = [
+    ...open.map((c) => ({ ...c, key: `card:${c.name}` })),
+    ...agents.filter((a) => a.status === "blocked").map((a) => ({ kind: "waiting", key: `agent:${a.address}`, created: a.since ?? null, agent: a })),
+  ];
+  const rank = (i) => (i.broken ? 2 : i.created == null ? 1 : 0);
+  return items.sort((a, b) => rank(a) - rank(b) || (a.created ?? 0) - (b.created ?? 0));
+}
+
+export function canStart(card, running, limit = MAX_WORKERS) {
+  const no = (reason) => ({ ok: false, reason });
+  if (card.kind !== "plan") return no("Only a plan can be started.");
+  const { workers } = card;
+  if (!workers.length) return no("This plan has no workers.");
+  if (new Set(workers.map((w) => w.name)).size < workers.length) return no("Two workers have the same name.");
+  const lost = workers.find((w) => !w.folder.startsWith("/"));
+  if (lost) return no(`The folder for ${lost.name} is not a full path.`);
+  const odd = workers.find((w) => !AGENTS.includes(w.agent));
+  if (odd) return no(`${odd.name} asks for an agent that plans cannot start: ${odd.agent}.`);
+  if (running + workers.length > limit) return no(`That would be ${running + workers.length} workers from plans; the limit is ${limit}.`);
+  return { ok: true };
+}

@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { canStart, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
+
+const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
+const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
+
+test("a plan survives being written and read", () => {
+  const card = plan([worker("web"), worker("api", { agent: "codex" })]);
+  assert.deepEqual(parseCard("a.md", formatCard(card)), { name: "a.md", ...card });
+});
+
+test("a question written by hand, with only what it needs", () => {
+  const text = '---\nkind: question\ntitle: "Run the migration?"\nreplies: ["Yes", "Show me", "No"]\n---\nIt adds a column.\n';
+  assert.deepEqual(parseCard("q.md", text), {
+    name: "q.md", kind: "question", title: "Run the migration?", from: "", created: null, replies: ["Yes", "Show me", "No"],
+    workers: [], body: "It adds a column.\n", answer: null, started: null });
+});
+
+test("plain and dated values, as an agent or Obsidian may write them", () => {
+  const c = parseCard("d.md", "---\r\nkind: done\r\ntitle: Login works: try it\r\nfrom: web\r\ncreated: 2026-12-30T10:00:00Z\r\ntags: x\r\n---\r\nOK");
+  assert.deepEqual([c.title, c.from, c.created, c.body], ["Login works: try it", "web", Date.parse("2026-12-30T10:00:00Z"), "OK"]);
+});
+
+test("awkward text stays plain text", () => {
+  const title = 'Say "hi"\nto $(whoami) --- `x`';
+  const c = parseCard("x.md", formatCard(plan([worker("w", { task: "-rf $HOME; 'q' \"d\"\n---\nmore" })], { title })));
+  assert.equal(c.title, title);
+  assert.equal(c.workers[0].task, "-rf $HOME; 'q' \"d\"\n---\nmore");
+});
+
+test("a card that cannot be read says why", () => {
+  const cases = {
+    "": /empty/i, "just text": /header/i, "---\nkind: plan\ntitle: x": /header/i, "---\nkind: poem\ntitle: x\n---\n": /kind/i,
+    "---\nkind: question\n---\n": /title/i, '---\nkind: question\ntitle: "x\n---\n': /title/i,
+    "---\nkind: question\ntitle: x\nreplies: [Yes\n---\n": /replies/i, '---\nkind: question\ntitle: x\nreplies: [1]\n---\n': /replies/i,
+    '---\nkind: plan\ntitle: x\nworkers: [{"name":"a"}]\n---\n': /worker/i,
+  };
+  for (const [text, reason] of Object.entries(cases)) {
+    const c = parseCard("b.md", text);
+    assert.equal(c.broken, true, text); assert.equal(c.name, "b.md"); assert.match(c.reason, reason, text);
+  }
+});
+
+test("an answer is added once and leaves the rest byte for byte", () => {
+  const text = '---\nkind: question\ntitle: x\nodd:   kept\n---\n\n  body \n---\nend';
+  const out = withAnswer(text, 'Yes\n"now"', 5000);
+  assert.ok(out.endsWith("---\n\n  body \n---\nend"));
+  assert.ok(out.includes("odd:   kept\n"));
+  assert.equal(parseCard("q", out).answer, 'Yes\n"now"');
+  assert.throws(() => withAnswer(out, "No", 6000), /already/);
+});
+
+test("a plan starts once", () => {
+  const out = withStarted(formatCard(plan([worker("web")])), 5000);
+  assert.equal(parseCard("p", out).started, 5000);
+  assert.throws(() => withStarted(out, 6000), /already/);
+  assert.throws(() => withStarted(withAnswer(formatCard(plan([worker("web")])), "dismissed", 1), 2), /already/);
+});
+
+test("the list: oldest first, unknown times after, broken last, answered and started gone", () => {
+  const q = (name, created, more = {}) => ({ name, kind: "question", title: name, created, answer: null, started: null, ...more });
+  const items = inboxItems([q("new", 30), { name: "bad", broken: true, reason: "x" }, q("undated", null), q("old", 10), q("answered", 1, { answer: "y" }), q("going", 1, { started: 5 })],
+    [{ address: "t1", name: "api", status: "blocked", since: 20 }, { address: "t2", name: "w", status: "working", since: 1 }]);
+  assert.deepEqual(items.map((i) => i.key), ["card:old", "agent:t1", "card:new", "card:undated", "card:bad"]);
+  assert.equal(items[1].kind, "waiting");
+});
+
+test("what may start", () => {
+  const no = (card, running, reason) => { const r = canStart(card, running); assert.equal(r.ok, false); assert.match(r.reason, reason); };
+  assert.deepEqual(canStart(plan([worker("a"), worker("b")]), 4), { ok: true });
+  no(plan([]), 0, /no workers/i);
+  no(plan([worker("a"), worker("a")]), 0, /same name/i);
+  no(plan([worker("a", { folder: "code/a" })]), 0, /full path/i);
+  no(plan([worker("a"), worker("b")]), 5, /6/);
+  no(plan([worker("a", { agent: "rm" })]), 0, /agent/i);
+  no({ ...plan([worker("a")]), kind: "question" }, 0, /plan/i);
+});
