@@ -116,23 +116,34 @@ export function pageStep(state, { page, tab, agentTab }) {
   return { state: { page, tab, settle: null }, open };
 }
 
-// Bubble centres in a 1 x 0.76 box, arranged as in the design: two on top, one below.
-const SLOTS = { working: [0.28, 0.28], idle: [0.72, 0.28], needs: [0.5, 0.48] };
-const BOX_HEIGHT = 0.76, SLOT_RADIUS = 0.27, MIN_RADIUS = 28;
+const BUBBLE_ORDER = ["working", "idle", "needs"]; // left, right, below; later ones draw on top
+const TOUCH = 0.94; // of the two radii: neighbours overlap a little
+const SMALLEST = 0.4, LARGEST_PX = 96;
 
-/** Circles whose area follows the counts. Later items draw over earlier ones. */
+/** Touching circles whose area follows the counts, as large as the box allows. */
 export function bubbles(count, width, height) {
-  const kinds = Object.keys(SLOTS).filter((k) => count[k] > 0);
-  if (!kinds.length) return [];
-  const scale = Math.min(width, height / BOX_HEIGHT);
-  const left = (width - scale) / 2, top = (height - scale * BOX_HEIGHT) / 2;
-  const full = SLOT_RADIUS * scale;
+  const kinds = BUBBLE_ORDER.filter((k) => count[k] > 0);
+  if (!kinds.length || width <= 0 || height <= 0) return [];
   const max = Math.max(...kinds.map((k) => count[k]));
-  return kinds.map((kind) => {
-    const [x, y] = kinds.length === 1 ? [0.5, BOX_HEIGHT / 2] : SLOTS[kind];
-    const r = Math.max(full * Math.sqrt(count[kind] / max), Math.min(MIN_RADIUS, full / 2));
-    return { kind, value: count[kind], x: left + x * scale, y: top + y * scale, r };
-  });
+  const out = kinds.map((kind) => ({ kind, value: count[kind], x: 0, y: 0, r: Math.max(SMALLEST, Math.sqrt(count[kind] / max)) }));
+
+  // Two side by side; the third where it touches both.
+  const [a, b, c] = out;
+  if (b) b.x = (a.r + b.r) * TOUCH;
+  if (c) {
+    const toA = (a.r + c.r) * TOUCH, toB = (b.r + c.r) * TOUCH;
+    c.x = (toA ** 2 - toB ** 2 + b.x ** 2) / (2 * b.x);
+    c.y = Math.sqrt(toA ** 2 - c.x ** 2);
+  }
+
+  const left = Math.min(...out.map((o) => o.x - o.r)), right = Math.max(...out.map((o) => o.x + o.r));
+  const top = Math.min(...out.map((o) => o.y - o.r)), bottom = Math.max(...out.map((o) => o.y + o.r));
+  const scale = Math.min(width / (right - left), height / (bottom - top), LARGEST_PX);
+  return out.map((o) => ({
+    ...o, r: o.r * scale,
+    x: width / 2 + (o.x - (left + right) / 2) * scale,
+    y: height / 2 + (o.y - (top + bottom) / 2) * scale,
+  }));
 }
 
 const MAC_KEYS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", super: "⌘", secondary: "⌘" };

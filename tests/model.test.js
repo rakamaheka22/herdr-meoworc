@@ -145,7 +145,7 @@ test("bubbles skips zero counts, stays inside the box, and the largest count is 
     const list = bubbles({ total: 8, working: 5, needs: 1, idle: 2 }, w, h);
     assert.deepEqual(list.map((b) => b.kind), ["working", "idle", "needs"]);
     for (const b of list) {
-      assert.ok(b.x - b.r >= 0 && b.x + b.r <= w && b.y - b.r >= 0 && b.y + b.r <= h, JSON.stringify([w, h, b]));
+      assert.ok(b.x - b.r > -0.01 && b.x + b.r < w + 0.01 && b.y - b.r > -0.01 && b.y + b.r < h + 0.01, JSON.stringify([w, h, b]));
     }
     assert.ok(list[0].r > list[1].r && list[1].r > list[2].r);
   }
@@ -171,4 +171,23 @@ test("inkOn picks the readable ink for a program's background", () => {
   assert.equal(inkOn("#D4EE5B"), "dark");
   assert.equal(inkOn("#002b36"), "light");
   assert.equal(inkOn("#0000ff"), "light");
+});
+
+test("no bubble covers another's number, even when all are equal", () => {
+  for (const c of [[1, 1, 1], [5, 1, 5], [1, 5, 1], [2, 9, 9], [9, 1, 1]]) {
+    const list = bubbles({ total: 1, working: c[0], needs: c[1], idle: c[2] }, 360, 400);
+    list.forEach((under, i) => list.slice(i + 1).forEach((over) => {
+      const apart = Math.hypot(under.x - over.x, under.y - over.y);
+      assert.ok(apart >= over.r + under.r * 0.45, `${c}: ${over.kind} over ${under.kind}`);
+    }));
+  }
+});
+
+test("neighbouring bubbles overlap slightly whatever their sizes", () => {
+  for (const c of [[3, 1, 1], [1, 1, 1], [9, 1, 4], [0, 1, 6], [4, 1, 0]]) {
+    const list = bubbles({ total: 1, working: c[0], needs: c[1], idle: c[2] }, 360, 300);
+    list.forEach((a, i) => list.slice(i + 1).forEach((b) => {
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r, `${c}: ${a.kind} and ${b.kind}`);
+    }));
+  }
 });
