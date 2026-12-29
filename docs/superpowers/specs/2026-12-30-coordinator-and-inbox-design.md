@@ -1,6 +1,6 @@
 # Modern Bento for Herdr: coordinator, Inbox and memory (step 2)
 
-Status: waiting for approval. Builds on `2026-12-30-layout-and-board-design.md`.
+Status: approved. Builds on `2026-12-30-layout-and-board-design.md`.
 
 ## Why
 
