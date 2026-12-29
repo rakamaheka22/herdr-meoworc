@@ -15,9 +15,16 @@ function setup(status, coordinator = "t7") {
   const bin = join(root, "bin"), log = join(root, "log");
   mkdirSync(bin);
   writeFileSync(join(bin, "hc"), `#!/bin/sh
-[ "$1 $2" = "send --if" ] || exit 64
-[ "$4" = t7 ] && [ "$3" = "${status}" ] || exit 10
-printf '%s' "$5" > "$LOG"
+# As the real one: --if knows idle and working only, and a plain send types into anything not blocked.
+case "$1 $2" in
+"send --if")
+  case $3 in idle | working) ;; *) exit 2 ;; esac
+  [ "$4" = t7 ] && [ "$3" = "${status}" ] || exit 10
+  printf '%s' "$5" > "$LOG" ;;
+"get t7") printf '%s' '{"address":"t7","argv":["{\\"status\\":{\\"app\\":\\"pi\\",\\"state\\":\\"done\\"}}"],"status":${status === "silent" ? "null" : `{"app":"claude-code","state":"${status}"}`},"title":"x"}' ;;
+"send t7") [ "${status}" != blocked ] || exit 9; printf '%s' "$3" > "$LOG" ;;
+*) exit 64 ;;
+esac
 `);
   chmodSync(join(bin, "hc"), 0o755);
   assert.equal(spawnSync("sh", [harness, "init", root, "It's $HOME"]).status, 0);
@@ -28,7 +35,7 @@ printf '%s' "$5" > "$LOG"
 }
 
 const text = 'web: done; "all" $(touch /tmp/no) `x`\n-- second line';
-for (const status of ["idle", "working"]) {
+for (const status of ["idle", "working", "done"]) { // done: finished, and nobody looked yet
   test(`a report reaches a coordinator that is ${status}`, () => {
     const s = setup(status), r = s.run("report.sh", text);
     assert.equal(r.status, 0, r.stderr);
