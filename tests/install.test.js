@@ -77,9 +77,24 @@ test("uninstall removes everything it installed and leaves other files", () => {
   const home = herdrHome(), before = tree(home);
   run(home);
   writeFileSync(join(home, "layouts/.state/modern-bento.json"), "{}");
+  mkdirSync(join(home, "data/modern-bento"), { recursive: true });
   const r = run(home, ["--uninstall"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(tree(home), before);
+  assert.ok(!existsSync(join(home, "data/modern-bento")));
+});
+
+test("uninstall refuses while the layout is the one showing", () => {
+  const home = herdrHome();
+  run(home);
+  writeFileSync(join(home, "shared.json"), '{\n  "layout": "modern-bento",\n  "x": 1\n}');
+  const before = tree(home);
+  const r = run(home, ["--uninstall"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Switch to another layout/);
+  assert.deepEqual(tree(home), before);
+  writeFileSync(join(home, "shared.json"), '{"layout":"main","note":"modern-bento"}');
+  assert.equal(run(home, ["--uninstall"]).status, 0);
 });
 
 test("uninstall refuses when it did not install the mod", () => {

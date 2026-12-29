@@ -23,8 +23,12 @@ if [ ! -L "$mod" ] && [ -f "$mod/$marker" ]; then ours=yes; fi
 
 if [ "${1:-}" = --uninstall ]; then
   [ $ours = yes ] || fail "Nothing removed: $mod was not installed by this script."
+  # Herdr keeps the last good copy of a layout that vanishes, and would be stuck on it.
+  if grep -Eq "\"layout\"[[:space:]]*:[[:space:]]*\"$name\"" "$home/shared.json" 2>/dev/null; then
+    fail "Nothing removed: Modern Bento is showing. Switch to another layout first (ctrl-shift-l)."
+  fi
   rm -f "$layout.json" "$layout.svg" "$home/layouts/.state/$name.json"
-  rm -rf "$mod"
+  rm -rf "$mod" "$home/data/$name"
   echo "Removed Modern Bento. Herdr's shared.json still holds its daily totals (numbers only)."
   exit 0
 fi
