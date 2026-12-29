@@ -20,6 +20,10 @@ export const ISSUES = `query {
 }
 fragment f on Issue { ${COMMON} body comments { totalCount } labels(first: 5) { nodes { name } } }`;
 
+/** For the sidebar's badge. It loads by itself, as a page is not built before it is first shown. */
+export const WAITING = 'query { review: search(query: "is:open archived:false is:pr review-requested:@me", type: ISSUE) { issueCount } }';
+export const readWaiting = (data) => ({ waiting: data?.review?.issueCount ?? 0 });
+
 /** In the order they need the person. */
 export const STATES = ["changes", "failing", "conflict", "approved", "waiting", "open"];
 
@@ -70,7 +74,7 @@ export function problem(result, answer) {
   const first = (text) => String(text ?? "").trim().split("\n")[0].slice(0, 200);
   if (answer?.data) {
     const said = answer.errors?.[0]?.message;
-    return said || result.code !== 0 ? `GitHub sent not everything: ${first(said ?? result.stderr)}` : null;
+    return said || result.code !== 0 ? `GitHub did not send everything: ${first(said ?? result.stderr)}` : null;
   }
   const err = result.stderr ?? result.message ?? "";
   if (/auth login|bad credentials|HTTP 401/i.test(err)) return "You are not signed in to GitHub. In a terminal, run: gh auth login";

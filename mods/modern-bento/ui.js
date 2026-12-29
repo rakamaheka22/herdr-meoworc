@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { layout, openOverlay, panes, run } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { layout, openOverlay, panes, run, settings } from "herdr";
 import { C } from "./palette.js";
 
 export const icon = (name, size, color) => svg(`mods/modern-bento/icons/${name}.svg`).size(size).flex_none().text_color(color);
@@ -32,8 +32,8 @@ export function statusBadge(status, { dark } = {}) {
     .bg(quiet ? (dark ? C.charcoalRaised : C.soft) : color).text_color(quiet ? (dark ? "#C9CBD0" : C.label) : C.charcoal).child(label);
 }
 
-export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, onClick }) {
-  return h_flex().id(id).h(40).px(14).gap(10).items_center().rounded_full().bg(bg).text_color(fg)
+export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick }) {
+  return h_flex().id(id).h(height).px(14).gap(10).items_center().rounded_full().bg(bg).text_color(fg)
     .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(hover ?? bg)).accessibility_label(label)
     .on_mouse_down("left", stop).on_click(onClick)
     .when(Boolean(glyph), (el) => el.child(icon(glyph, 17, fg)))
@@ -77,4 +77,37 @@ export function openTab(id) {
 export function newWorker() {
   showPage("work");
   openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+}
+
+/** One choice of a row of filters. */
+export const filterPill = (id, label, count, on, onClick) =>
+  h_flex().id(id).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
+    .text_size(13).font_medium().cursor_pointer().accessibility_label(`${label}, ${count}`).on_click(onClick).child(count ? `${label} ${count}` : label);
+
+/** A small button on a card. Without `onClick` it rests. */
+export const button = (id, label, { strong, onClick }) =>
+  h_flex().id(id).h(34).px(14).flex_none().max_w(320).items_center().rounded_full()
+    .bg(strong ? C.charcoal : C.soft).text_color(strong ? C.card : C.charcoal).text_size(13).font_medium().accessibility_label(label)
+    .when(!onClick, (el) => el.opacity(0.45)).when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.opacity(0.8)).on_click(onClick))
+    .child(div().min_w(0).truncate().child(label));
+
+export const tag = (label, color) =>
+  h_flex().h(20).px(8).flex_none().items_center().rounded_full().bg(color).text_size(11).font_semibold().child(label);
+
+export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+/** An empty page's sentence. */
+export const empty = (title, text) => v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
+  .child(div().text_size(18).font_medium().child(title)).child(div().max_w(420).text_center().text_size(13).text_color(C.label).child(text));
+
+/** Tracks an element's size in the px it draws with, whatever the zoom. */
+export class Sized {
+  constructor() { this.size = null; }
+  measure(el) {
+    return el.on_size_change(({ width, height }, cx) => {
+      const zoom = settings().zoom ?? 1;
+      this.size = { width: width / zoom, height: height / zoom };
+      cx.notify();
+    });
+  }
 }

@@ -1,5 +1,5 @@
 import { agents, checking, exec, focused, run, setAgentOrder, setShared, shared } from "herdr";
-import { agentOrder, pageStep, record, snapshot } from "./model.js";
+import { agentOrder, ownPage, pageStep, record, snapshot } from "./model.js";
 import { crewRows, everyone } from "./crew.js";
 import { openTab, page } from "./ui.js";
 
@@ -27,7 +27,7 @@ export class Hold {
 
   /** Hands the keyboard to the terminal now on show, unless something else took it. */
   release() {
-    if (page() === "inbox" || !this.handle.is_focused()) return;
+    if ((page() !== "board" && ownPage(page())) || !this.handle.is_focused()) return;
     const at = focused();
     const terminal = page() === "board" ? at?.agent : at?.terminal;
     if (terminal) run("pane.focus", { terminal });

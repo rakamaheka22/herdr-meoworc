@@ -1,0 +1,23 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { C } from "./palette.js";
+import { clock, filterPill, icon } from "./ui.js";
+
+/** The filters of a page that shows GitHub, how old its lists are, and what went wrong. */
+export function feedBar({ feed, filters, chosen, choose }) {
+  const { lists, asOf, loading, problem } = feed.state;
+  const list = lists?.[chosen];
+  const part = list && list.loaded < list.total ? `${list.loaded} of ${list.total} · ` : "";
+  const age = loading ? "Loading…" : asOf ? `as of ${clock(asOf)}` : "";
+  return v_flex().flex_none().gap(12)
+    .child(h_flex().flex_wrap().gap(6).items_center()
+      .children(Object.entries(filters).map(([key, label]) => filterPill(`filter-${key}`, label, lists?.[key].items.length ?? 0, key === chosen, (_e, cx) => choose(key, cx))))
+      .child(h_flex().ml_auto().flex_none().gap(8).items_center().child(div().text_size(12).text_color(C.label).child(part + age))
+      .child(h_flex().id("refresh").size(34).flex_none().items_center().justify_center().rounded_full().bg(C.card).cursor_pointer().hover((s) => s.opacity(0.8))
+        .tooltip("Load again").accessibility_label("Load again").on_click((_e, cx) => feed.refresh(cx)).child(icon("refresh", 16, loading ? C.muted : C.charcoal)))))
+    .when(Boolean(problem), (el) => el.child(h_flex().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(problem ?? ""))));
+}
+
+/** What to say where a list has nothing. */
+export const feedEmpty = ({ lists, loading, problem }, none) =>
+  lists ? ["Nothing here", none] : problem ? ["No list yet", "It loads again every 5 minutes, or with the button above."] : loading ? ["Loading from GitHub", "This can take some seconds."] : ["No list yet", "It loads in a moment."];

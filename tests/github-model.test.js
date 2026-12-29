@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, ISSUES, problem, PULLS, readIssues, readPulls } from "../mods/modern-bento/github-model.js";
+import { feedStep, ISSUES, problem, PULLS, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();
@@ -66,7 +66,7 @@ test("problems are named", () => {
   assert.equal(said("odd thing\nmore"), "GitHub could not be read: odd thing");
   assert.ok(said("x".repeat(900)).length < 240);
   assert.equal(problem({ code: 0, stderr: "" }, { data: {} }), null);
-  assert.match(problem({ code: 0, stderr: "" }, { data: {}, errors: [{ message: "team needs SSO" }] }), /not everything.*team needs SSO/i);
+  assert.match(problem({ code: 0, stderr: "" }, { data: {}, errors: [{ message: "team needs SSO" }] }), /did not send everything.*team needs SSO/i);
 });
 test("a failed load keeps the last list and its age", () => {
   const empty = { lists: null, asOf: null, loading: false, problem: null };
@@ -77,4 +77,9 @@ test("a failed load keeps the last list and its age", () => {
   const bad = feedStep(feedStep(good, { type: "start" }), { type: "failed", problem: "No connection." });
   assert.deepEqual(bad, { lists: { a: 1 }, asOf: 5, loading: false, problem: "No connection." });
   assert.equal(feedStep(feedStep(bad, { type: "start" }), { type: "answer", lists: { a: 2 }, now: 9, problem: "Not everything" }).problem, "Not everything");
+});
+test("the sidebar asks for a number only", () => {
+  assert.deepEqual(readWaiting({ review: { issueCount: 3 } }), { waiting: 3 });
+  assert.deepEqual(readWaiting({ review: null }), { waiting: 0 });
+  assert.match(WAITING, /^query/); assert.ok(!/title|url|body|nodes/.test(WAITING));
 });

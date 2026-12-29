@@ -82,7 +82,7 @@ test("preview keeps short Markdown, cuts long text at a word, and never loads a 
   assert.equal(preview("  **a** `b`\n", 100), "**a** `b`");
   assert.equal(preview("one two three", 9), "one two…");
   assert.equal(preview("x".repeat(20), 9), `${"x".repeat(9)}…`);
-  assert.equal(preview("see ![pic](https://example.com/p.png) and ![r][1]", 100), "see [pic](https://example.com/p.png) and [r][1]");
+  assert.equal(preview("see ![pic](https://example.com/p.png) and ![r][1]", 100), "see pic (`https://example.com/p.png`) and [r][1]");
   assert.equal(preview("a\n\n```sh\nrun this now please", 19), "a\n\n```sh\nrun this…\n```");
   assert.equal(preview(undefined, 9), "");
 });
@@ -123,4 +123,12 @@ test("replies over several lines are read", () => {
   assert.equal(parseCard("a.md", headed("replies:", "- Yes", "from: web")).from, "web");
   const plan = parseCard("a.md", "---\nkind: plan\ntitle: x\nworkers:\n  - name: web\n    folder: /w\n---\n");
   assert.equal(plan.broken, true); assert.match(plan.reason, /workers/);
+});
+
+test("preview shows links as plain addresses: the theme's link colour cannot be read on white", () => {
+  const p = (t) => preview(t, 999);
+  assert.equal(p("a [name](https://x.test/a?b=1 \"T\") and https://x.test/b, <https://x.test/c>."), "a name (`https://x.test/a?b=1`) and `https://x.test/b`, `https://x.test/c`.");
+  assert.equal(p("[doc](docs/a.md) [1]: https://x.test"), "doc (`docs/a.md`) [1]: `https://x.test`");
+  for (const code of ["`https://x.test`", "```\ncurl https://x.test\n[a](b)\n```"]) assert.equal(p(code), code);
+  assert.equal(p("- [ ] todo [x] and a[0](b)"), "- [ ] todo [x] and a0 (`b`)");
 });

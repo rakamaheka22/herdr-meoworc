@@ -119,9 +119,14 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   return { ok: true };
 }
 
+/** Links become addresses to copy, outside of code: Herdr draws links in a colour that cannot be read on white. */
+const plainLinks = (text) => text.replace(
+  /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|!?\[([^\]\n]*)\]\([ \t]*<?([^)\s>]+)>?[^)\n]*\)|<?(https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?])>?/g,
+  (all, code, name, target, bare) => code ?? (target ? `${name} (\`${target}\`)` : `\`${bare}\``));
+
 /** A card's Markdown, at most about `max` characters. Pictures become links: showing one could tell its server. */
 export function preview(body, max) {
-  const text = (body ?? "").trim().replaceAll("![", "[");
+  const text = plainLinks((body ?? "").trim()).replaceAll("![", "[");
   if (text.length <= max) return text;
   const cut = text.slice(0, max), space = cut.search(/\s\S*$/);
   const kept = `${(/\s/.test(text[max]) || space < 0 ? cut : cut.slice(0, space)).trimEnd()}…`;

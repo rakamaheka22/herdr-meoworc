@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coordinatorPlan, localSpace, mailStep,
+import { ownPage, coordinatorPlan, localSpace, mailStep,
   counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
@@ -342,4 +342,15 @@ test("the coordinator is shown while its program runs, and continues only a conv
   assert.equal(coordinatorPlan({ ...h, talked: false }, null).again, false); // closed before a word was said
   assert.equal(coordinatorPlan({ ...h, seen: false }, null).again, false); // the last start ended at once
   assert.deepEqual(coordinatorPlan({}, null), { show: false, again: false });
+});
+
+test("every page but Work is the mod's own, and all follow a new tab alike", () => {
+  for (const p of ["board", "inbox", "pr", "issue", "kanban"]) {
+    assert.equal(ownPage(p), true, p);
+    const at = (state, tab) => pageStep(state, { page: p, tab, agentTab: "a", agentTabs: ["a"], tabs: ["a", "b"] });
+    const first = at(null, "a");
+    assert.equal(first.open, null, p);
+    assert.equal(at(first.state, "b").open, "b", p);
+  }
+  for (const p of ["work", null, undefined]) assert.equal(ownPage(p), false);
 });

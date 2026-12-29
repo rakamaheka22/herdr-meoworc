@@ -6,6 +6,8 @@ import { counts } from "./model.js";
 import { inboxItems } from "./cards-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
+import { Feed } from "./github.js";
+import { readWaiting, WAITING } from "./github-model.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
@@ -14,6 +16,7 @@ export class Sidebar {
   constructor(cx) {
     this.commits = new Commits(cx);
     this.cards = new Cards(cx);
+    this.reviews = new Feed(cx, WAITING, readWaiting);
   }
 
   row(r) {
@@ -57,7 +60,7 @@ export class Sidebar {
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
     const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").h(40).px(14).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
+    return h_flex().id("coordinator").h(36).px(14).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
       .accessibility_label("Coordinator").tooltip(row?.task ?? (agent ? "Coordinator" : "Start the coordinator"))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
@@ -69,7 +72,7 @@ export class Sidebar {
     const on = page() === name;
     return pill(`page-${name}`, label, {
       bg: on ? C.card : C.charcoal, fg: on ? C.charcoal : C.card, hover: on ? C.card : C.charcoalRaised,
-      icon: name, badge: waiting, onClick: () => showPage(name),
+      icon: name, badge: waiting, height: 36, onClick: () => showPage(name),
     });
   }
 
@@ -100,10 +103,12 @@ export class Sidebar {
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
         .child(image("mods/modern-bento/icons/logo.png").w(23).h(26).flex_none())
         .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))
-      .child(v_flex().flex_none().px(4).gap(4)
+      .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .child(this.menu("board", "Board", count.needs))
-        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length)))
+        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length))
+        .child(this.menu("pr", "Pull requests", this.reviews.state.lists?.waiting ?? 0))
+        .child(this.menu("issue", "Issues")))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
         .on_mouse_down("left", stop).children(rows.filter((r) => !r.address || r.address !== coordinator()?.address).map((r) => this.row(r))))
       .child(this.footer(count));

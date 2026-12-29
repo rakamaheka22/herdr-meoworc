@@ -1,30 +1,18 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, focused, panes, run, settings, shared } from "herdr";
+import { agents, focused, panes, run, shared } from "herdr";
 import { C } from "./palette.js";
 import { bubbles, byUrgency, counts, dots, paneName, today } from "./model.js";
 import { bubbleChart, dotMatrix, KIND, pillBar } from "./charts.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
-import { cardHeader, newWorker, pill, programIcon, showPage, STATUS, statusBadge, icon } from "./ui.js";
+import { cardHeader, newWorker, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
 
 const metric = (value, unit, size = 38) => h_flex().items_end().gap(6)
   .child(div().text_size(size).line_height(1).font_medium().child(String(value)))
   .child(div().pb(3).text_size(13).text_color(C.label).child(unit));
-
-/** Tracks an element's size in the px it draws with, whatever the zoom. */
-class Sized {
-  constructor() { this.size = null; }
-  measure(el) {
-    return el.on_size_change(({ width, height }, cx) => {
-      const zoom = settings().zoom ?? 1;
-      this.size = { width: width / zoom, height: height / zoom };
-      cx.notify();
-    });
-  }
-}
 
 export class AgentsCard extends Sized {
   constructor(cx) {

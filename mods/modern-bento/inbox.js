@@ -8,7 +8,7 @@ import { cardActions, Cards, openCard } from "./harness.js";
 import { ago, shortFolder } from "./model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
-import { page, pill, programIcon } from "./ui.js";
+import { button, filterPill, page, pill, programIcon } from "./ui.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", waiting: "Waiting", done: "Done" };
@@ -72,11 +72,7 @@ export class InboxPage {
   }
 
   button(item, id, label, { strong, onClick }) {
-    const off = this.busy.has(item.key);
-    return h_flex().id(`${item.key}-${id}`).h(34).px(14).flex_none().max_w(320).items_center().rounded_full()
-      .bg(strong ? C.charcoal : C.soft).text_color(strong ? C.card : C.charcoal).text_size(13).font_medium().accessibility_label(label)
-      .when(off, (el) => el.opacity(0.45)).when(!off, (el) => el.cursor_pointer().hover((s) => s.opacity(0.8)).on_click(onClick))
-      .child(div().min_w(0).truncate().child(label));
+    return button(`${item.key}-${id}`, label, { strong, onClick: this.busy.has(item.key) ? null : onClick });
   }
 
   buttons(item) {
@@ -147,8 +143,7 @@ export class InboxPage {
     const pills = Object.entries(FILTERS).map(([key, label]) => {
       const on = key === this.filter;
       const n = key === "all" ? this.items.length : this.items.filter((i) => i.kind === key).length;
-      return h_flex().id(`filter-${key}`).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
-        .text_size(13).font_medium().cursor_pointer().accessibility_label(`${label}, ${n}`).on_click((_e, cx) => { this.filter = key; cx.notify(); }).child(n ? `${label} ${n}` : label);
+      return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.filter = key; cx.notify(); });
     });
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)

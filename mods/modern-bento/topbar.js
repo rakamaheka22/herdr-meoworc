@@ -10,6 +10,8 @@ import { badge, findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
 
+const TITLES = { inbox: "Inbox", pr: "Pull requests", issue: "Issues", kanban: "Kanban" };
+
 export class TopBar {
   constructor(cx) {
     this.watch = new Watch(cx);
@@ -25,7 +27,7 @@ export class TopBar {
   }
 
   title() {
-    if (page() !== "work") return { title: page() === "inbox" ? "Inbox" : "Board" };
+    if (page() !== "work") return { title: TITLES[page()] ?? "Board" };
     const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.active);
     if (!tab) return { title: "No worker open" };
     const own = panes().filter((p) => p.tab === tab.id);

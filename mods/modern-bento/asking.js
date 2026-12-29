@@ -1,0 +1,49 @@
+import { div } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { C } from "./palette.js";
+import { ask, coordinator, openCoordinator } from "./coordinator.js";
+import { Asked, request } from "./requests.js";
+import { button, clock } from "./ui.js";
+
+/** A page's requests to the coordinator, and what it says about them. */
+export class Asking {
+  constructor() {
+    this.asked = new Asked();
+    this.notice = null;
+  }
+
+  /** Sends one request per press. Gives whether it was kept for the coordinator. */
+  async send(cx, kind, item, words = "") {
+    const key = item?.key ?? "task";
+    if (item && this.asked.at(key) !== null) return false;
+    if (item) this.asked.add(key); // before anything is awaited, so that a second press finds it
+    cx.notify();
+    try {
+      await ask(request(kind, item, words));
+      this.notice = null;
+      this.kept = true;
+      return true;
+    } catch (e) {
+      if (item) this.asked.drop(key);
+      this.notice = e.message;
+      return false;
+    } finally {
+      cx.notify();
+    }
+  }
+
+  button(id, label, item, onClick) {
+    const at = this.asked.at(item.key);
+    return button(id, at === null ? label : `Asked at ${clock(at)}`, { strong: true, onClick: at === null ? onClick : null });
+  }
+
+  speaks() { return Boolean(this.notice || (this.kept && !coordinator())); }
+
+  /** What went wrong, or that nobody reads the request yet. */
+  banner() {
+    const row = (bg) => h_flex().flex_none().px(16).py(10).gap(14).items_center().rounded(22).bg(bg);
+    if (this.notice) return row(C.card).id("ask-notice").cursor_pointer().on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(div().text_size(13).child(this.notice));
+    return row(C.lime).child(div().flex_1().min_w(0).text_size(13).child("Your request is saved, but the coordinator is not running."))
+      .child(button("ask-open", "Open coordinator", { strong: true, onClick: () => openCoordinator() }));
+  }
+}

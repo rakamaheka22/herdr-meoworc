@@ -185,7 +185,7 @@ export function agentOrder(rows, agents) {
  *  `tabs` are all open tabs, `agentTabs` those with an agent. */
 export function pageStep(state, { page, tab, agentTab, agentTabs, tabs }) {
   const next = (settle) => ({ page, tab, agentTabs, settle: settle === tab ? null : settle });
-  if (page !== "board" && page !== "inbox") return { state: next(null), open: null };
+  if (!ownPage(page)) return { state: next(null), open: null };
   if (state?.page !== page) return { state: next(agentTab), open: null };
 
   const was = state.tab;
@@ -277,3 +277,6 @@ export const localSpace = (spaces) => {
 /** `h` is what is saved about the coordinator, `program` what its terminal runs, or null without one.
  *  `--continue` ends at once without an earlier conversation, so that start must have been seen alive. */
 export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });
+
+/** Pages this mod draws, without a terminal at full size. */
+export const ownPage = (page) => ["board", "inbox", "pr", "issue", "kanban"].includes(page);
