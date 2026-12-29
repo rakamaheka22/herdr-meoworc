@@ -121,3 +121,13 @@ test("the coordinator may not start any agent Herdr knows", () => {
   const { deny } = JSON.parse(coordinatorArgs({ again: false, instructions: "/m", programs: ["agy", "claude", "amp"] }).at(-1)).permissions;
   for (const c of ["agy", "claude", "amp", "opencode"]) assert.equal(deny.filter((d) => d === `Bash(${c} *)`).length, 1, c);
 });
+
+test("a message is read once even when Archive already has a file of that name", () => {
+  const s = setup("silent"); s.run("report.sh", "new");
+  const [name] = readdirSync(join(s.dir, "Inbox/Reports"));
+  writeFileSync(join(s.dir, "Inbox/Archive", name), "old");
+  assert.match(s.run("unread.sh").stdout, /new/);
+  assert.match(s.run("unread.sh").stdout, /nothing/i);
+  assert.equal(readFileSync(join(s.dir, "Inbox/Archive", name), "utf8"), "old");
+  assert.equal(readdirSync(join(s.dir, "Inbox/Archive")).length, 2);
+});
