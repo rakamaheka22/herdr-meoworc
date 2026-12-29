@@ -2,7 +2,7 @@
 # Makes and tidies the coordinator's folder inside a notes vault. Never deletes a file, and
 # replaces only its own three scripts.
 #   harness.sh init <vault> <folder name>    prints the folder's path; exit 2: the name is taken
-#   harness.sh archive <folder> <card>       moves Inbox/<card> to Inbox/Archive
+#   harness.sh archive <folder> <card>       moves Inbox/<card> to Inbox/Archive, prints its name there
 #   harness.sh coordinator <folder> <address>  remembers where report.sh finds the coordinator
 set -eu
 fail() { code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
@@ -45,6 +45,7 @@ archive)
   while [ -e "$to" ]; do to=$dir/Inbox/Archive/${card%.md}-$n.md n=$((n + 1)); done
   mv -n "$dir/Inbox/$card" "$to"
   [ ! -e "$dir/Inbox/$card" ] || fail 1 "The card could not be moved."
+  basename "$to"
   ;;
 coordinator)
   dir=${2:-} address=${3:-}

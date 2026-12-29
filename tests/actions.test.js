@@ -23,7 +23,7 @@ function world(text, over = {}) {
     newTab: async (tab) => { w.log.push(`tab ${tab.name}`); w.tabs.push(tab); return `t${w.tabs.length}`; },
     leave: async (message) => { w.log.push("leave"); w.sent.push(message); },
     nudge: () => { w.nudges++; },
-    archive: async (name) => { w.log.push("archive"); w.archived.push(name); },
+    archive: async (name) => { w.log.push("archive"); w.archived.push(name); return name; },
     ...over,
   };
   w.do = makeActions(w.io);
@@ -34,7 +34,7 @@ function world(text, over = {}) {
 test("start marks the card before opening anything, then tells the coordinator", async () => {
   const w = world(planText("web", "api"));
   assert.deepEqual(await w.do.start(w.card), { failed: [], reason: "" });
-  assert.deepEqual(w.log, ["write", "tab web", "tab api", "leave", "archive"]);
+  assert.deepEqual(w.log, ["write", "tab web", "tab api", "archive", "leave"]);
   assert.deepEqual([w.nudges, w.places], [1, 0]);
   assert.equal(parseCard("c.md", w.files["c.md"]).started, 5000);
   assert.deepEqual([w.tabs[0].folder, w.tabs[0].argv, w.tabs[0].focus], ["/code/web", ["claude"], false]);
@@ -106,7 +106,7 @@ test("one worker that cannot open is reported and the others keep going", async 
 test("an answer is kept, archived and sent", async () => {
   const w = world(question);
   await w.do.answer(w.card, "Yes, $(now)");
-  assert.deepEqual(w.log, ["write", "leave", "archive"]);
+  assert.deepEqual(w.log, ["write", "archive", "leave"]);
   assert.equal(parseCard("c.md", w.files["c.md"]).answer, "Yes, $(now)");
   assert.equal(w.sent[0], 'Inbox answer to "Migrate?" (asked by checkout, Inbox/Archive/c.md): Yes, $(now)');
 });
@@ -159,4 +159,19 @@ test("each worker starts with the agent its plan names", async () => {
 test("one agent that is not installed starts none of the workers", async () => {
   const w = world(formatCard({ kind: "plan", title: "x", workers: [worker("a"), worker("b", { agent: "amp" })] }));
   await refuses(w, () => w.do.start(w.card), /Amp is not installed/);
+});
+
+test("a failed save says why", async () => {
+  const w = world(question, { write: async () => { throw new Error("disk full"); } });
+  await refuses(w, () => w.do.answer(w.card, "Yes"), /disk full/);
+  const late = world(question, { write: async () => { late.files["c.md"] = "other"; throw new Error("stale"); } });
+  await assert.rejects(late.do.answer(late.card, "Yes"), /changed/);
+});
+test("the coordinator is told the name the card was filed under", async () => {
+  const w = world(question, { archive: async () => "c-2.md" });
+  await w.do.answer(w.card, "Yes");
+  assert.match(w.sent[0], /Inbox\/Archive\/c-2\.md/);
+  const stuck = world(question, { archive: async () => { throw new Error("no"); } });
+  await stuck.do.answer(stuck.card, "Yes");
+  assert.match(stuck.sent[0], /, Inbox\/c\.md\)/);
 });

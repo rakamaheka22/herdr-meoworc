@@ -47,10 +47,14 @@ test("init refuses odd names and a missing vault", () => {
 test("archive moves a card and never replaces an older one", () => {
   const v = vault(); run("init", v, NAME);
   const box = join(v, NAME, "Inbox");
+  const names = [];
   for (const text of ["one", "two", "three"]) {
     writeFileSync(join(box, "a b.md"), text);
-    assert.equal(run("archive", join(v, NAME), "a b.md").status, 0);
+    const r = run("archive", join(v, NAME), "a b.md");
+    assert.equal(r.status, 0);
+    names.push(r.stdout.trim());
   }
+  assert.deepEqual(names, ["a b.md", "a b-2.md", "a b-3.md"]);
   assert.ok(!existsSync(join(box, "a b.md")));
   const kept = readdirSync(join(box, "Archive")).map((f) => readFileSync(join(box, "Archive", f), "utf8")).sort();
   assert.deepEqual(kept, ["one", "three", "two"]);

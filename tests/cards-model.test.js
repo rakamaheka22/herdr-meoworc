@@ -108,3 +108,19 @@ test("an agent that is unknown or not installed is refused, naming the ones ther
   assert.throws(() => agentFor("rm -rf /", KNOWN), /does not know/);
   assert.throws(() => agentFor("amp", KNOWN), /Amp is not installed/);
 });
+
+const headed = (...lines) => `---\nkind: question\ntitle: x\n${lines.join("\n")}\n---\nBody`;
+test("an empty answer or start time does not hide a card", () => {
+  for (const line of ["answer:", "answer: null", 'answer: ""', "answer: ~", "started: 0", "started:"]) {
+    const card = parseCard("a.md", headed(line));
+    assert.equal(inboxItems([card], []).length, 1, line);
+    const text = withAnswer(headed(line), "Yes", 5);
+    assert.equal(parseCard("a.md", text).answer, "Yes", line);
+  }
+});
+test("replies over several lines are read", () => {
+  assert.deepEqual(parseCard("a.md", headed("replies:", "  - Yes", '  - "No, wait"', "from: web")).replies, ["Yes", "No, wait"]);
+  assert.equal(parseCard("a.md", headed("replies:", "- Yes", "from: web")).from, "web");
+  const plan = parseCard("a.md", "---\nkind: plan\ntitle: x\nworkers:\n  - name: web\n    folder: /w\n---\n");
+  assert.equal(plan.broken, true); assert.match(plan.reason, /workers/);
+});

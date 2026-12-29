@@ -31,7 +31,26 @@ function readTime(raw) {
   if (!raw) return null;
   const text = readText(raw, "time");
   const ms = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
-  return Number.isFinite(ms) ? ms : null;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/** An answer someone gave: a field left empty is none. */
+function readAnswer(raw) {
+  if (raw === undefined || raw === "null" || raw === "~") return null;
+  return readText(raw, "answer") || null;
+}
+
+/** The header's fields. A list over several lines, as Obsidian writes them, becomes one line of JSON. */
+function fields(header) {
+  const h = {}, lists = {};
+  let last = null;
+  for (const line of header.split(/\r?\n/)) {
+    const m = /^([a-z]+):[ \t]*(.*?)[ \t]*$/.exec(line), item = /^[ \t]*-[ \t]+(.*?)[ \t]*$/.exec(line);
+    if (m) { h[m[1]] = m[2]; last = m[2] === "" ? m[1] : null; delete lists[m[1]]; }
+    else if (item && last) (lists[last] ??= []).push(readText(item[1], last));
+  }
+  for (const [key, list] of Object.entries(lists)) h[key] = JSON.stringify(list);
+  return h;
 }
 
 export function parseCard(name, text) {
@@ -39,11 +58,7 @@ export function parseCard(name, text) {
     if (!text?.trim()) throw new Error("The file is empty.");
     const parts = split(text);
     if (!parts) throw new Error("It has no complete header between --- lines.");
-    const h = {};
-    for (const line of parts.header.split(/\r?\n/)) {
-      const m = /^([a-z]+):[ \t]*(.*?)[ \t]*$/.exec(line);
-      if (m) h[m[1]] = m[2];
-    }
+    const h = fields(parts.header);
     const kind = readText(h.kind, "kind");
     if (!KINDS.includes(kind)) throw new Error(`Its kind is not one of ${KINDS.join(", ")}.`);
     const title = readText(h.title, "title");
@@ -52,7 +67,7 @@ export function parseCard(name, text) {
       .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : DEFAULT_AGENT, task: w.task }));
     return {
       name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
-      workers, body: parts.body, answer: h.answer === undefined ? null : readText(h.answer, "answer"), started: readTime(h.started),
+      workers, body: parts.body, answer: readAnswer(h.answer), started: readTime(h.started),
     };
   } catch (e) {
     return { name, broken: true, reason: e.message };
