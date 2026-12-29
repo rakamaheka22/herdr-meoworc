@@ -6,6 +6,7 @@ import { inboxItems } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { cardActions, Cards, openCard } from "./harness.js";
 import { ago, shortFolder } from "./model.js";
+import { openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { page, pill, programIcon } from "./ui.js";
 import { Hold } from "./watch.js";
@@ -157,6 +158,7 @@ export class InboxPage {
         ? v_flex().id("inbox-list").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover").children(shown.map((i) => this.card(i, now)))
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
           .child(div().text_size(18).font_medium().child(this.items.length ? "Nothing here" : "Nothing needs you"))
-          .child(div().text_size(13).text_color(C.label).child("Plans, questions and finished work show up here.")));
+          .child(div().text_size(13).text_color(C.label).child("Plans, questions and finished work show up here."))
+          .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", "Talk to the coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
   }
 }

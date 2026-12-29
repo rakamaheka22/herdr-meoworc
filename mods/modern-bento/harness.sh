@@ -1,7 +1,9 @@
 #!/bin/sh
-# Makes and tidies the coordinator's folder inside a notes vault. Never deletes or replaces a file.
+# Makes and tidies the coordinator's folder inside a notes vault. Never deletes a file, and
+# replaces only its own three scripts.
 #   harness.sh init <vault> <folder name>    prints the folder's path; exit 2: the name is taken
 #   harness.sh archive <folder> <card>       moves Inbox/<card> to Inbox/Archive
+#   harness.sh coordinator <folder> <address>  remembers where report.sh finds the coordinator
 set -eu
 fail() { code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 marker=.modern-bento
@@ -22,6 +24,8 @@ init)
   mkdir -p "$dir"
   : >> "$dir/$marker"
   mkdir -p "$dir/Inbox/Archive" "$dir/Inbox/Reports" "$dir/Projects" "$dir/Decisions" "$dir/Daily"
+  here=$(cd "$(dirname "$0")" && pwd)
+  for f in tell.sh report.sh unread.sh; do cp "$here/$f" "$dir/$f"; done
   [ -e "$dir/Preferences.md" ] || cat > "$dir/Preferences.md" <<'TEXT'
 # How I like to work
 
@@ -42,5 +46,10 @@ archive)
   mv -n "$dir/Inbox/$card" "$to"
   [ ! -e "$dir/Inbox/$card" ] || fail 1 "The card could not be moved."
   ;;
-*) fail 1 "Use: harness.sh init <vault> <folder name> | archive <folder> <card>" ;;
+coordinator)
+  dir=${2:-} address=${3:-}
+  [ -f "$dir/$marker" ] || fail 1 "$dir is not a Modern Bento folder."
+  printf '%s\n' "$address" > "$dir/.coordinator"
+  ;;
+*) fail 1 "Use: harness.sh init <vault> <folder name> | archive <folder> <card> | coordinator <folder> <address>" ;;
 esac

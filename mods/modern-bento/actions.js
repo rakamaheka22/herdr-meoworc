@@ -17,6 +17,9 @@ sh ${quoted(`${folder}/report.sh`)} "${worker.name}: what happened or what you n
 Then wait. Do not write in ${folder} yourself.`;
 }
 
+/** Names a card so the coordinator knows whom to tell and where to read it again. */
+const which = (card) => `"${card.title}" (${card.from ? `asked by ${card.from}, ` : ""}Inbox/Archive/${card.name})`;
+
 export function makeActions(io) {
   /** Closes the card, but only if it still is what the person saw. Throws otherwise. */
   async function close(card, change) {
@@ -34,7 +37,7 @@ export function makeActions(io) {
   async function answer(card, text) {
     if (!text.trim()) throw new Error("The answer is empty.");
     await close(card, (t) => withAnswer(t, text, io.now()));
-    await finish(card, `Inbox answer to "${card.title}" (${card.name}): ${text}`);
+    await finish(card, `Inbox answer to ${which(card)}: ${text}`);
   }
 
   return {
@@ -42,7 +45,7 @@ export function makeActions(io) {
 
     async dismiss(card) {
       await close(card, (t) => withAnswer(t, "dismissed", io.now()));
-      await finish(card, `The person dismissed "${card.title}" (${card.name}). Do not go on with it.`);
+      await finish(card, `The person dismissed ${which(card)}. Do not go on with it.`);
     },
 
     /** Opens a plan's workers. Marking the card comes first, so a second click finds it taken. */

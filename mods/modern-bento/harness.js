@@ -5,12 +5,12 @@ import { makeActions } from "./actions.js";
 const KEY = "modern-bento.harness";
 const script = () => `${appHome()}/mods/modern-bento/harness.sh`;
 
-/** { folder, coordinator } once set up, else null. Live: blocks that read it follow changes. */
+/** { folder, coordinator, startedAt } once set up, else null. Live: blocks that read it follow changes. */
 export const harness = () => {
   const h = shared(KEY);
-  return typeof h?.folder === "string" ? { folder: h.folder, coordinator: h.coordinator ?? null } : null;
+  return typeof h?.folder === "string" ? { folder: h.folder, coordinator: h.coordinator ?? null, startedAt: h.startedAt ?? null } : null;
 };
-export const saveHarness = (change) => setShared(KEY, { ...harness(), ...change });
+const save = (change) => setShared(KEY, { ...shared(KEY), ...change });
 
 /** Whether the folder is still where it was. */
 export const folderExists = async (folder) => (await readTextFile(`${folder}/.modern-bento`)) !== null;
@@ -24,9 +24,21 @@ async function sh(...args) {
 /** Makes the folder, or takes up one made earlier. Throws with a sentence for the person. */
 export async function createHarness(vault, name) {
   const folder = await sh("init", vault, name.trim());
-  setShared(KEY, { folder, coordinator: harness()?.folder === folder ? harness().coordinator : null });
+  if (harness()?.folder !== folder) setShared(KEY, { folder });
 }
-export const archiveCard = (folder, card) => sh("archive", folder, card);
+/** Remembers the coordinator's terminal, here and for the workers' report.sh. */
+export async function saveCoordinator(terminal) {
+  save({ coordinator: terminal, startedAt: Date.now() });
+  await sh("coordinator", harness().folder, terminal);
+}
+
+/** How many messages wait for the coordinator. */
+export async function unreadCount(folder) {
+  const r = await exec("ls", ["-1", `${folder}/Inbox/Reports`]);
+  return r.stdout.split("\n").filter((n) => n.endsWith(".md")).length;
+}
+
+const archiveCard = (folder, card) => sh("archive", folder, card);
 
 /** The vaults Obsidian knows on this computer, or none. */
 export async function obsidianVaults() {
@@ -110,13 +122,13 @@ export function cardActions() {
     // Through the command, because run() does not say which terminal it made.
     newTab: async (tab) => {
       const { terminal } = JSON.parse(await command("herdr-app", ["do", "tab.new", JSON.stringify(tab)]));
-      saveHarness({ workers: [...running(Date.now()), { terminal, at: Date.now() }] });
+      save({ workers: [...running(Date.now()), { terminal, at: Date.now() }] });
       return terminal;
     },
     send: async (message) => {
       const to = harness().coordinator;
       if (!to) throw new Error("The coordinator is not running.");
-      await command("hc", ["send", to, message]);
+      await command("sh", [`${folder}/tell.sh`, to, message]);
     },
     leave: (message) => writeTextFile(`${inbox(folder)}/Reports/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`, `${message}\n`, null),
     archive: (name) => archiveCard(folder, name),

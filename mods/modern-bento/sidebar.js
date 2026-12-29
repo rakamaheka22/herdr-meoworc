@@ -4,6 +4,7 @@ import { openOverlay, run, window } from "herdr";
 import { C } from "./palette.js";
 import { counts } from "./model.js";
 import { inboxItems } from "./cards-model.js";
+import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
@@ -50,6 +51,20 @@ export class Sidebar {
       .when(Boolean(meta), (el) => el.child(line(meta)));
   }
 
+  /** The coordinator, above the pages. Its own row is left out of the workers below. */
+  lead(rows) {
+    const agent = coordinator();
+    const row = agent && rows.find((r) => r.address === agent.address);
+    const on = page() === "work" && row?.active === true;
+    const fg = on ? C.charcoal : C.card;
+    return h_flex().id("coordinator").h(40).px(14).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
+      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
+      .accessibility_label("Coordinator").tooltip(row?.task ?? (agent ? "Coordinator" : "Start the coordinator"))
+      .on_mouse_down("left", stop).on_click(() => openCoordinator())
+      .child(icon("coordinator", 17, fg)).child(div().flex_1().min_w(0).truncate().child("Coordinator"))
+      .child(statusBadge(agent?.status, { dark: !on }));
+  }
+
   menu(name, label, waiting) {
     const on = page() === name;
     return pill(`page-${name}`, label, {
@@ -86,10 +101,11 @@ export class Sidebar {
         .child(image("mods/modern-bento/icons/logo.png").w(23).h(26).flex_none())
         .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))
       .child(v_flex().flex_none().px(4).gap(4)
+        .child(this.lead(rows))
         .child(this.menu("board", "Board", count.needs))
         .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length)))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(rows.map((r) => this.row(r))))
+        .on_mouse_down("left", stop).children(rows.filter((r) => !r.address || r.address !== coordinator()?.address).map((r) => this.row(r))))
       .child(this.footer(count));
   }
 }

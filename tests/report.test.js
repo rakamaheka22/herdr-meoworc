@@ -1,0 +1,86 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { coordinatorArgs } from "../mods/modern-bento/coordinator-args.js";
+
+const harness = fileURLToPath(new URL("../mods/modern-bento/harness.sh", import.meta.url));
+
+/** A harness folder, and an `hc` that knows one agent (t7) with the given status. */
+function setup(status, coordinator = "t7") {
+  const root = mkdtempSync(join(tmpdir(), "bento report "));
+  const bin = join(root, "bin"), log = join(root, "log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "hc"), `#!/bin/sh
+[ "$1 $2" = "send --if" ] || exit 64
+[ "$4" = t7 ] && [ "$3" = "${status}" ] || exit 10
+printf '%s' "$5" > "$LOG"
+`);
+  chmodSync(join(bin, "hc"), 0o755);
+  assert.equal(spawnSync("sh", [harness, "init", root, "It's $HOME"]).status, 0);
+  const dir = join(root, "It's $HOME");
+  if (coordinator) writeFileSync(join(dir, ".coordinator"), `${coordinator}\n`);
+  const run = (script, ...args) => spawnSync("sh", [join(dir, script), ...args], { encoding: "utf8", cwd: tmpdir(), env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log, HC_TERMINAL_ID: "t5" } });
+  return { dir, run, sent: () => (existsSync(log) ? readFileSync(log, "utf8") : null), kept: () => readdirSync(join(dir, "Inbox/Reports")).map((f) => readFileSync(join(dir, "Inbox/Reports", f), "utf8")) };
+}
+
+const text = 'web: done; "all" $(touch /tmp/no) `x`\n-- second line';
+for (const status of ["idle", "working"]) {
+  test(`a report reaches a coordinator that is ${status}`, () => {
+    const s = setup(status), r = s.run("report.sh", text);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(s.sent(), `Report from t5: ${text}`);
+    assert.deepEqual(s.kept(), []);
+  });
+}
+for (const [why, status, address] of [["waits for the person", "blocked", "t7"], ["ended and left a shell", "silent", "t7"], ["was never started", "idle", null], ["has a strange address", "idle", "-x; rm"]]) {
+  test(`a report is kept when the coordinator ${why}`, () => {
+    const s = setup(status, address), r = s.run("report.sh", text);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(s.sent(), null);
+    assert.deepEqual(s.kept(), [`Report from t5: ${text}\n`]);
+    assert.match(r.stdout, /kept/i);
+  });
+}
+test("two reports in one second are both kept", () => {
+  const s = setup("silent"); s.run("report.sh", "one"); s.run("report.sh", "two");
+  assert.equal(s.kept().length, 2);
+});
+test("an empty report is refused", () => assert.notEqual(setup("idle").run("report.sh", " ").status, 0));
+
+test("tell says plainly when nothing was typed", () => {
+  const s = setup("silent"), r = s.run("tell.sh", "t7", "hello");
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /not sent/i); assert.equal(s.sent(), null);
+  assert.equal(setup("idle").run("tell.sh", "t7", "hello").status, 0);
+  assert.notEqual(setup("idle").run("tell.sh", "--force", "hello").status, 0);
+});
+
+test("unread prints what was kept once, and keeps the files", () => {
+  const s = setup("silent"); s.run("report.sh", "one"); s.run("report.sh", "two");
+  const out = s.run("unread.sh").stdout;
+  assert.match(out, /one[\s\S]*two/);
+  assert.deepEqual(s.kept(), []);
+  assert.equal(readdirSync(join(s.dir, "Inbox/Archive")).length, 2);
+  assert.match(s.run("unread.sh").stdout, /nothing/i);
+});
+
+test("a second init brings the scripts up to date", () => {
+  const s = setup("idle"); writeFileSync(join(s.dir, "tell.sh"), "old");
+  spawnSync("sh", [harness, "init", join(s.dir, ".."), "It's $HOME"]);
+  assert.match(readFileSync(join(s.dir, "tell.sh"), "utf8"), /hc send/);
+});
+
+test("the coordinator is started with its rules", () => {
+  const args = coordinatorArgs({ again: false, instructions: "/m/coordinator.md" });
+  assert.equal(args[0], "claude");
+  assert.ok(!args.includes("--continue"));
+  assert.equal(args[args.indexOf("--append-system-prompt-file") + 1], "/m/coordinator.md");
+  const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+  for (const c of ["herdr-app", "claude", "codex", "hc run", "hc exec", "hc kill", "hc rm", "hc keys", "hc send", "hc attach"]) assert.ok(settings.permissions.deny.includes(`Bash(${c} *)`), c);
+  assert.ok(settings.permissions.deny.some((d) => /^Edit\(.*Preferences\.md\)$/.test(d)));
+  assert.ok(!settings.permissions.allow.some((a) => /^Bash\((\*|sh \*)\)$/.test(a)));
+  assert.ok(coordinatorArgs({ again: true, instructions: "/m" }).includes("--continue"));
+});

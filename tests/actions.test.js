@@ -5,7 +5,7 @@ import { formatCard, parseCard } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const planText = (...names) => formatCard({ kind: "plan", title: "Add login", from: "", created: 1, workers: names.map((n) => worker(n)), body: "Why\n" });
-const question = formatCard({ kind: "question", title: "Migrate?", created: 1, replies: ["Yes"], body: "" });
+const question = formatCard({ kind: "question", title: "Migrate?", from: "checkout", created: 1, replies: ["Yes"], body: "" });
 
 /** A pretend disk and Herdr. Writes check what they replace, as writeTextFile does. */
 function world(text, over = {}) {
@@ -104,7 +104,7 @@ test("an answer is kept, archived and sent", async () => {
   await w.do.answer(w.card, "Yes, $(now)");
   assert.deepEqual(w.log, ["write", "archive", "send"]);
   assert.equal(parseCard("c.md", w.files["c.md"]).answer, "Yes, $(now)");
-  assert.equal(w.sent[0], 'Inbox answer to "Migrate?" (c.md): Yes, $(now)');
+  assert.equal(w.sent[0], 'Inbox answer to "Migrate?" (asked by checkout, Inbox/Archive/c.md): Yes, $(now)');
 });
 
 test("an answer that cannot be sent is left for the coordinator", async () => {
