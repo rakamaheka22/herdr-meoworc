@@ -19,6 +19,7 @@ visiting every terminal. What was decided and learned must outlive each session.
 - Working while Herdr is closed.
 - Coordinating workers on other machines.
 - Agents other than Claude Code as coordinator. Workers may be any agent Herdr can start.
+  They use OpenCode unless the plan names another (added on request during the build).
 
 ## It has failed if
 
