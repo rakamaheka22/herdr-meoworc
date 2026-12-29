@@ -12,6 +12,10 @@ for whichever one you open.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
 - **Inbox:** plans to start, questions to answer and finished work, written by the coordinator.
+- **Pull requests and Issues:** what waits for you on GitHub, the most urgent first, with a button that asks
+  the coordinator for a review, a fix or the work itself.
+- **Kanban:** all work under Queued, Working, Needs you or Done. Choose a worker to see its branch, changes and
+  latest lines, and to write to it.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
 ## Install
@@ -65,6 +69,19 @@ What to expect:
 
 Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
 
+## GitHub
+
+The two GitHub pages need the [`gh`](https://cli.github.com) command, signed in with `gh auth login`.
+
+- The pages only read. They load every 5 minutes, at most 50 entries per list, and say how old they are.
+- Titles and texts stay in memory. They are not written to disk, and the coordinator gets only the repository,
+  the number, the link and your own words, because anyone can write a title.
+- A button asks the coordinator, which writes a plan. Nothing starts before you press Start.
+- **Nothing should be posted, pushed or merged before you answer a card, but that is an instruction and not a lock.**
+  Workers use your own access to GitHub. If you want a lock, protect your branches on GitHub.
+- The coordinator finds a project's folder by the line `Repository: owner/name` in its note. It asks you the first time.
+- Links in cards and issues are shown as addresses to copy.
+
 ## Good to know
 
 - **Finished** and **Activity** count only while this layout is open, because Herdr keeps no
@@ -84,8 +101,8 @@ Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keep
 holds the logic; the other files draw. After installing, check the mod with
 `herdr-app check ~/.config/herdr-app/mods/modern-bento`.
 
-Next: pull requests, issues and a Kanban board. The design
-is in `docs/superpowers/specs`.
+Next: Slack and Jira, then cost and statistics. The designs
+are in `docs/superpowers/specs`.
 
 ## Licences
 

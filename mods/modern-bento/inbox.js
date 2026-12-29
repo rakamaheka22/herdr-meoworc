@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
+import { Asking } from "./asking.js";
 import { inboxItems, preview } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { cardActions, Cards, openCard } from "./harness.js";
@@ -27,7 +28,13 @@ export class InboxPage {
     this.input.on("focus", () => { this.typing = true; });
     this.input.on("blur", () => { this.typing = false; });
     this.input.on("submit", (_e, cx) => this.reply(cx));
-    this.hold = new Hold(cx, () => page() === "inbox", () => this.typing);
+    this.asking = new Asking();
+    this.tasking = false;
+    this.task = InputState.new({ value: "", placeholder: "Give the coordinator a task" });
+    this.task.on("focus", () => { this.tasking = true; });
+    this.task.on("blur", () => { this.tasking = false; });
+    this.task.on("submit", (_e, cx) => this.give(cx));
+    this.hold = new Hold(cx, () => page() === "inbox", () => this.typing || this.tasking);
   }
 
   /** Runs one button of one card. Its buttons stay off until the card is gone or it failed. */
@@ -48,6 +55,20 @@ export class InboxPage {
       const lost = this.errors.get(item.key);
       if (lost && !this.cards.list.some((c) => c.name === item.name && c.answer === null && c.started === null)) this.notice = lost; // its card is not listed any more
       this.busy.delete(item.key);
+      cx.notify();
+    });
+  }
+
+  /** Sends a new task. Its text stays in the box when it could not be kept. */
+  give(cx) {
+    const words = this.task.value();
+    if (this.giving || !words.trim()) return;
+    this.giving = true;
+    cx.spawn(async (cx) => {
+      const kept = await this.asking.send(cx, "task", null, words);
+      this.giving = false;
+      if (kept && this.task.value() === words) this.task.set_value("");
+      this.notice = kept ? "The coordinator will answer with a plan or a question here." : this.asking.notice;
       cx.notify();
     });
   }
@@ -148,6 +169,9 @@ export class InboxPage {
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .child(h_flex().flex_none().gap(6).children(pills))
+      .when(!needsSetup, (el) => el.child(h_flex().flex_none().gap(8).items_center()
+        .child(Input.new(this.task).flex_1().h(40).px(16).items_center().rounded_full().bg(C.card).text_size(13).text_color(C.charcoal))
+        .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
       .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
         .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for the coordinator, which is not running.`))
