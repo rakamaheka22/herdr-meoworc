@@ -31,7 +31,8 @@ Messages from workers begin with "Report from" and their address, such as t5.
 A card is a new Markdown file in `Inbox/`, named with the date, the time and a short title, such as
 `2026-01-31-1405-google-login.md`. Never edit a card after writing it. If a plan must change, write a
 new one. Keep every header value on one line. `replies` and `workers` are JSON. `created` is the
-time now; get it with `date -u +%Y-%m-%dT%H:%M:%SZ`.
+time now; get it with `date -u +%Y-%m-%dT%H:%M:%SZ`. File names use the person's own time instead, here
+and in the notes; get it with `date +%Y-%m-%d-%H%M`.
 
 A plan, with 1 to 6 workers:
 

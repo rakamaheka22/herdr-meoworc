@@ -84,6 +84,23 @@ test("uninstall removes everything it installed and leaves other files", () => {
   assert.ok(!existsSync(join(home, "data/modern-bento")));
 });
 
+test("the coordinator's files arrive, and uninstall leaves the notes in the vault", () => {
+  const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/modern-bento");
+  mkdirSync(vault);
+  assert.equal(run(home).status, 0);
+  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "unread.sh"]) assert.ok(existsSync(join(mod, f)), f);
+  assert.equal(spawnSync("sh", [join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
+  writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
+  const choice = JSON.stringify({ layout: "main", "modern-bento.harness": { folder: join(vault, "AI Harness") } });
+  writeFileSync(join(home, "shared.json"), choice);
+  const notes = tree(vault);
+  const r = run(home, ["--uninstall"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(tree(vault), notes);
+  assert.equal(readFileSync(join(home, "shared.json"), "utf8"), choice); // Herdr's file, not edited behind its back
+  assert.match(r.stdout, /notes/i); // says what stays
+});
+
 test("uninstall refuses while the layout is the one showing", () => {
   const home = herdrHome();
   run(home);

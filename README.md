@@ -11,6 +11,7 @@ for whichever one you open.
   no close buttons; right-click a worker for Rename, Close and the rest.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
+- **Inbox:** plans to start, questions to answer and finished work, written by the coordinator.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
 ## Install
@@ -27,6 +28,39 @@ with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for 
 
 Run `install.sh` again to update. It replaces the installed copy, so make changes here
 rather than there. To remove it, switch to another layout and run `sh install.sh --uninstall`.
+
+## The coordinator
+
+The coordinator is a Claude Code session you give goals to. It writes a plan into the Inbox;
+you press Start, and one worker opens for each project in the plan. Workers report back to it, and it
+puts what only you can decide into the Inbox. You need Claude Code installed and signed in.
+
+Open **Inbox** and choose your Obsidian vault, or any folder. This creates one folder in it, `AI Harness`:
+
+| Path | Holds |
+| --- | --- |
+| `Inbox/` | open cards; answered ones move to `Inbox/Archive` and are never deleted |
+| `Projects/` | how to run and test each project, and its pitfalls |
+| `Decisions/` | what you decided, and why |
+| `Daily/` | a summary of the day, when you ask to wrap up |
+| `Preferences.md` | how you like to work; only you change it |
+
+What to expect:
+
+- **Only you start workers.** Start is the only thing in the Inbox that opens them, at most 6 at a time.
+  Every worker, and the coordinator itself, uses your plan or API credit.
+- **You still approve things.** Claude Code asks you in the terminal before the coordinator reads a
+  project or runs most commands, and the coordinator shows "Needs you" until you answer. The Inbox never answers
+  those prompts for you. Workers follow your own Claude Code settings.
+- **Its limits are a guard rail, not a wall.** Commands that open, close or type into terminals are
+  refused, and so are edits to `Preferences.md`. The rules match how a command is written, so an unusual
+  spelling may only be stopped by the permission prompt. Read what it asks before you allow it.
+- **Messages are not lost.** One that arrives while the coordinator is closed or waiting for you is
+  kept in `Inbox/Reports` until it reads it.
+- Notes are plain Markdown in your vault. If the vault syncs somewhere, so do they. The coordinator is
+  told never to write passwords or keys in them.
+
+Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
 
 ## Good to know
 
@@ -47,7 +81,7 @@ rather than there. To remove it, switch to another layout and run `sh install.sh
 holds the logic; the other files draw. After installing, check the mod with
 `herdr-app check ~/.config/herdr-app/mods/modern-bento`.
 
-Next: a coordinator with an Inbox, then pull requests, issues and a Kanban board. The design
+Next: pull requests, issues and a Kanban board. The design
 is in `docs/superpowers/specs`.
 
 ## Licences
