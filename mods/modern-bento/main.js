@@ -1,12 +1,13 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { props } from "herdr";
+import { Sidebar } from "./sidebar.js";
 
 class Stub { constructor(name) { this.name = name; } render() { return div().p(12).text_color("#8A8D93").child(this.name); } }
 const stub = (name) => class extends Stub { constructor() { super(name); } };
 
 // Each block of the layout shows one part of this mod.
-const PARTS = { sidebar: stub("sidebar"), topbar: stub("topbar"), agents: stub("agents"), active: stub("active"), finished: stub("finished"), activity: stub("activity"), termhead: stub("termhead"), pane: stub("pane"), };
+const PARTS = { sidebar: Sidebar, topbar: stub("topbar"), agents: stub("agents"), active: stub("active"), finished: stub("finished"), activity: stub("activity"), termhead: stub("termhead"), pane: stub("pane"), };
 
 export default class ModernBento extends View {
   init(_props, cx) {

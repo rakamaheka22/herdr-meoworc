@@ -45,7 +45,8 @@
           "part": "sidebar"
         }
       },
-      "min": 240
+      "min": 240,
+      "window_drag": true
     },
     {
       "id": "canvas",

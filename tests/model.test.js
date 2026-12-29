@@ -94,6 +94,12 @@ test("an unnamed tab is called after its program's title, not its number", () =>
   assert.deepEqual(rows.slice(1).map((r) => r.name), ["Fix login", "shell", "3"]);
 });
 
+test("a title that is only the terminal's address is not a name", () => {
+  const [, row] = workerRows([{ id: "s", name: "s", machine: null, tabs: [tab("a", { name: "1", named: false })] }],
+    [pane("a", { title: "t7", terminal: "t7" })], []);
+  assert.equal(row.name, "shell");
+});
+
 test("machine rows appear only with two or more machines", () => {
   const spaces = [{ id: "s1", name: "x", machine: null, tabs: [] }, { id: "v/s2", name: "y", machine: "vps", tabs: [] }];
   assert.deepEqual(workerRows([spaces[0]], [], [{ name: null }]).map((r) => r.kind), ["space"]);

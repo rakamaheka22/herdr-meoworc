@@ -68,6 +68,13 @@ export function dots(buckets) {
   return buckets.map((n) => (max <= MAX_DOTS ? n : Math.ceil((n / max) * MAX_DOTS)));
 }
 
+/** What to call a pane: its given name, its program's title, else the program. */
+export function paneName(pane) {
+  if (!pane) return null;
+  const title = pane.title === pane.terminal ? "" : pane.title;
+  return pane.name || title || pane.program?.name || null;
+}
+
 /** The sidebar: machines (only if several), their spaces, and every tab. */
 export function workerRows(spaces, panes, machines) {
   const rows = [];
@@ -83,7 +90,7 @@ export function workerRows(spaces, panes, machines) {
       const pane = own.find((p) => t.status && p.status === t.status) ?? own[0];
       rows.push({
         kind: "tab", id: t.id, space: s.id, status: t.status, active: s.active === true && t.active,
-        name: t.named ? t.name : pane?.name || pane?.title || pane?.program?.name || t.name,
+        name: t.named ? t.name : paneName(pane) ?? t.name,
         icon: pane?.program?.icon ?? null, tint: pane?.program?.tint ?? true,
       });
     }
