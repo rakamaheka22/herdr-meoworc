@@ -16,9 +16,9 @@ const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], done:
 export class KanbanPage {
   constructor(cx) {
     this.cards = new Cards(cx);
-    this.notice = null;
-    this.panel = new WorkerPanel(cx, (text) => { this.notice = text; });
-    this.hold = new Hold(cx, () => page() === "kanban", () => this.panel.typing);
+    this.notices = []; // each stays until it is clicked: it may hold the only copy of a text
+    this.panel = new WorkerPanel(cx, (text, cx) => { this.notices.push(text); cx.notify(); });
+    this.hold = new Hold(cx, () => page() === "kanban", [this.panel.box]);
     cx.timer.every(1000, (cx) => { this.panel.follow(crewRows(), cx); });
   }
 
@@ -36,16 +36,17 @@ export class KanbanPage {
     }
     const a = entry.agent, row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
     return this.box(entry, row.name, [programIcon(row, 15, C.charcoal), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
-      (_e, cx) => { this.notice = null; this.panel.open({ ...row, status: a.status }, cx); }, a.address === this.panel.address);
+      (_e, cx) => { this.panel.open({ ...row, status: a.status }, cx); }, this.panel.shows(row));
   }
 
   render(cx) {
+    this.panel.box.typing.begin();
     this.cards.watch(cx);
     const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
-    const open = this.panel.address !== null;
+    const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
-      .when(Boolean(this.notice), (el) => el.child(h_flex().id("kanban-notice").flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
-        .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(div().min_w(0).child(this.notice ?? ""))))
+      .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
+        .on_click((_e, cx) => { this.notices.splice(i, 1); cx.notify(); }).child(div().min_w(0).child(text))))
       .child(h_flex().flex_1().min_h(0).gap(12).items_stretch()
         .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()
           .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(124).min_h(0).gap(8)

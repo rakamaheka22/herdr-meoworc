@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, ISSUES, problem, PULLS, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
+import { feedStep, issues, problem, PULLS, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();
@@ -35,7 +35,7 @@ test("totals tell when not everything was loaded", () => {
 });
 test("quiet joins both lists, once each, after 30 days", () => {
   const a = issue("a", 30), b = issue("b", 29), c = issue("c", 90);
-  const r = readIssues({ assigned: { issueCount: 2, nodes: [a, b] }, created: { issueCount: 2, nodes: [a, c] } }, NOW);
+  const r = readIssues({ assigned: { issueCount: 2, nodes: [a, b] }, created: { issueCount: 2, nodes: [a, c] }, quietAssigned: { issueCount: 1, nodes: [a] }, quietCreated: { issueCount: 2, nodes: [a, c] } });
   assert.deepEqual(r.quiet.items.map((i) => i.key), ["c", "a"]);
   assert.deepEqual([r.assigned.items.length, r.created.items.length], [2, 2]);
   assert.deepEqual([r.created.items[0].labels, r.created.items[0].comments, r.created.items[0].body], [["bug"], 2, "Text"]);
@@ -43,15 +43,18 @@ test("quiet joins both lists, once each, after 30 days", () => {
 test("missing parts do not break a list", () => {
   const odd = pull({ author: null, commits: { nodes: [] }, repository: { nameWithOwner: "team/web" } });
   const r = readPulls({ review: null, mine: { issueCount: 3, nodes: [null, odd, {}] } });
-  assert.deepEqual([r.mine.items.length, r.mine.items[0].author, r.review.items], [1, "", []]);
-  assert.equal(readIssues({ assigned: { issueCount: 1, nodes: [issue("a", 1, { labels: null, comments: null, body: null })] } }, NOW).assigned.items[0].body, "");
+  assert.deepEqual([r.mine.items.length, r.mine.items[0].author], [1, ""]);
+  assert.ok(!("review" in r)); // not "none": GitHub did not say
+  assert.equal(readIssues({ assigned: { issueCount: 1, nodes: [issue("a", 1, { labels: null, comments: null, body: null })] } }).assigned.items[0].body, "");
 });
 test("an item whose link is not on github.com is dropped", () => {
   for (const url of ["http://github.com/team/web/pull/1", "https://github.com.evil.test/team/web/pull/1", "javascript:x", null]) assert.equal(readPulls(pulls([pull({ url })])).mine.items.length, 0, String(url));
 });
 test("the queries only read, and ask for 50", () => {
+  const ISSUES = issues(NOW);
   for (const q of [PULLS, ISSUES]) { assert.ok(q.trim().startsWith("query")); assert.ok(!/mutation/i.test(q)); assert.match(q, /first: 50/); }
   assert.match(PULLS, /review-requested:@me/); assert.match(ISSUES, /assignee:@me/);
+  assert.match(PULLS, /review-requested:@me sort:updated-asc/); assert.equal(ISSUES.match(/updated:<2026-11-30T12:00:00Z sort:updated-asc/g).length, 2);
 });
 test("problems are named", () => {
   assert.match(problem(new Error("No such file or directory")), /Install.*gh/);
@@ -73,13 +76,27 @@ test("a failed load keeps the last list and its age", () => {
   const loading = feedStep(empty, { type: "start" });
   assert.equal(loading.loading, true); assert.equal(feedStep(loading, { type: "start" }), loading);
   const good = feedStep(loading, { type: "answer", lists: { a: 1 }, now: 5, problem: null });
-  assert.deepEqual(good, { lists: { a: 1 }, asOf: 5, loading: false, problem: null });
+  assert.deepEqual(good, { lists: { a: 1 }, asOf: { a: 5 }, loading: false, problem: null });
   const bad = feedStep(feedStep(good, { type: "start" }), { type: "failed", problem: "No connection." });
-  assert.deepEqual(bad, { lists: { a: 1 }, asOf: 5, loading: false, problem: "No connection." });
+  assert.deepEqual(bad, { lists: { a: 1 }, asOf: { a: 5 }, loading: false, problem: "No connection." });
   assert.equal(feedStep(feedStep(bad, { type: "start" }), { type: "answer", lists: { a: 2 }, now: 9, problem: "Not everything" }).problem, "Not everything");
 });
 test("the sidebar asks for a number only", () => {
   assert.deepEqual(readWaiting({ review: { issueCount: 3 } }), { waiting: 3 });
-  assert.deepEqual(readWaiting({ review: null }), { waiting: 0 });
+  assert.deepEqual(readWaiting({ review: null }), {}); assert.deepEqual(readWaiting({ review: { issueCount: 0 } }), { waiting: 0 });
   assert.match(WAITING, /^query/); assert.ok(!/title|url|body|nodes/.test(WAITING));
+});
+
+test("half an answer changes only the lists it has, each with its own age", () => {
+  const start = { lists: { a: 1, b: 1 }, asOf: { a: 5, b: 5 }, loading: true, problem: null };
+  const half = feedStep(start, { type: "answer", lists: { b: 2 }, now: 9, problem: "Not everything" });
+  assert.deepEqual(half, { lists: { a: 1, b: 2 }, asOf: { a: 5, b: 9 }, loading: false, problem: "Not everything" });
+  assert.deepEqual(feedStep(start, { type: "answer", lists: {}, now: 9, problem: null }).problem, "GitHub sent an answer without any list.");
+  assert.equal(feedStep({ lists: null, asOf: null, loading: true, problem: null }, { type: "answer", lists: {}, now: 9, problem: "No" }).lists, null);
+});
+test("quiet says when there is more than was loaded, and is left out when half of it is missing", () => {
+  const some = Array.from({ length: 50 }, (_, i) => issue(`q${i}`, 40)), none = { issueCount: 0, nodes: [] };
+  const { quiet } = readIssues({ quietAssigned: { issueCount: 73, nodes: some }, quietCreated: none });
+  assert.deepEqual([quiet.items.length, quiet.loaded, quiet.total], [50, 50, 73]);
+  assert.ok(!("quiet" in readIssues({ quietAssigned: null, quietCreated: none })));
 });

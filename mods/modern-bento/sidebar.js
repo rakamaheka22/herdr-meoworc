@@ -16,7 +16,7 @@ export class Sidebar {
   constructor(cx) {
     this.commits = new Commits(cx);
     this.cards = new Cards(cx);
-    this.reviews = new Feed(cx, WAITING, readWaiting);
+    this.reviews = new Feed(cx, () => WAITING, readWaiting);
   }
 
   row(r) {

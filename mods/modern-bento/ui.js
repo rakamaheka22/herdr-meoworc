@@ -1,7 +1,9 @@
 import { div, svg, image } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, settings } from "herdr";
 import { C } from "./palette.js";
+import { openable, preview } from "./cards-model.js";
+import { Typing } from "./model.js";
 
 export const icon = (name, size, color) => svg(`mods/modern-bento/icons/${name}.svg`).size(size).flex_none().text_color(color);
 
@@ -111,3 +113,25 @@ export class Sized {
     });
   }
 }
+
+/** A one-line text box. Give it to its page's Hold, and call `typing.begin()` at the start of each render. */
+export class TextBox {
+  constructor(placeholder, submit) {
+    this.typing = new Typing();
+    this.state = InputState.new({ value: "", placeholder });
+    this.state.on("focus", () => { this.typing.focused = true; });
+    this.state.on("blur", () => { this.typing.focused = false; });
+    this.state.on("submit", (_e, cx) => submit(cx));
+  }
+  get value() { return this.state.value(); }
+  set value(text) { this.state.set_value(text); }
+  focus() { this.typing.take(); this.state.focus(); }
+  draw(bg = C.soft) {
+    this.typing.drawn();
+    return Input.new(this.state).h(40).px(14).items_center().rounded_full().bg(bg).text_size(13).text_color(C.charcoal);
+  }
+}
+
+/** Text an agent or a stranger wrote. */
+export const prose = (id, text, max) => TextView.markdown(id, preview(text, max)).raw_html(false).selectable(true).text_color(C.charcoal)
+  .on_link_click((url, cx) => { if (openable(url)) cx.open_url(url); });

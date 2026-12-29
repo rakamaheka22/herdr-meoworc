@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { columns, gitFacts, lastLines, sent } from "../mods/modern-bento/kanban-model.js";
+import { columns, gitFacts, lastLines, Letters, sent, who } from "../mods/modern-bento/kanban-model.js";
 
 const agent = (address, status, since = 1) => ({ address, status, since });
 const card = (name, kind, more = {}) => ({ name, kind, title: name, created: 1, answer: null, started: null, ...more });
@@ -33,4 +33,36 @@ test("the last lines leave out empty and drawn ones", () =>
 test("what became of a message is said plainly", () => {
   assert.deepEqual([sent(0).ok, sent(1).ok, sent(2).ok, sent(3).ok], [true, false, false, false]);
   assert.match(sent(1).text, /not sent/i); assert.match(sent(3).text, /may have arrived/i);
+});
+
+const web = { address: "t1", icon: "claude", name: "web", status: "working" }, api = { address: "t2", icon: "codex", name: "api", status: "idle" };
+test("what is typed stays with its worker", () => {
+  const l = new Letters();
+  l.of(web).text = "one"; l.of(api).text = "two";
+  assert.deepEqual([l.of(web).text, l.of(api).text], ["one", "two"]);
+  l.of(web).text = "";
+  assert.equal(l.begin(api, "two"), true); assert.equal(l.begin(api, "two"), false); // once
+  assert.equal(l.begin(web, "x"), true); // the other one is not held up
+});
+test("a sent text goes, a failed one stays, and newer words are never taken", () => {
+  const l = new Letters();
+  l.of(web).text = "hi"; l.begin(web, "hi"); assert.equal(l.end(web, { ok: true, text: "Sent." }), null); assert.equal(l.of(web).text, "");
+  l.of(web).text = "hi"; l.begin(web, "hi"); l.end(web, { ok: false, text: "Not sent." }); assert.deepEqual([l.of(web).text, l.of(web).result.text, l.of(web).sending], ["hi", "Not sent.", null]);
+  l.begin(web, "hi"); l.of(web).text = "hi and more"; l.end(web, { ok: true, text: "Sent." }); assert.equal(l.of(web).text, "hi and more");
+});
+test("an agent that ended or was replaced gives its unsent text back, once", () => {
+  const l = new Letters();
+  l.of(web).text = "draft"; l.of(api).text = "stays";
+  assert.deepEqual(l.gone([web, api]), []);
+  assert.deepEqual(l.gone([{ ...web, icon: "codex" }, api]), ["web ended. Your message was not sent: draft"]);
+  assert.deepEqual(l.gone([api]), []);
+  assert.deepEqual(l.gone([{ ...api, status: null }]), ["api ended. Your message was not sent: stays"]); // a plain shell now
+  assert.notEqual(who(web), who({ ...web, icon: "codex" }));
+});
+test("an agent that ends during a send is judged by how the send went", () => {
+  for (const [ok, said] of [[true, null], [false, "web: Not sent. Your message: hi"]]) {
+    const l = new Letters(); l.of(web).text = "hi"; l.begin(web, "hi");
+    assert.deepEqual(l.gone([]), []);
+    assert.equal(l.end(web, { ok, text: ok ? "Sent." : "Not sent." }), said);
+  }
 });

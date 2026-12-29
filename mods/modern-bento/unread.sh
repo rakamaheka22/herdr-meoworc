@@ -8,7 +8,9 @@ for f in "$dir"/Inbox/Reports/*.md; do
   name=$(basename "$f" .md) n=2
   to=$dir/Inbox/Archive/$name.md
   while [ -e "$to" ]; do to=$dir/Inbox/Archive/$name-$n.md n=$((n + 1)); done
-  cat "$f" && echo && mv -n "$f" "$to"
+  # Indented, so that a line quoted inside a message cannot pass for another message.
+  echo "=== Message $name"
+  tr '\r' '\n' < "$f" | sed 's/^/  /' && echo && mv -n "$f" "$to"
 done
 [ -n "$any" ] || { echo "Nothing unread."; exit; }
 

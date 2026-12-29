@@ -1,5 +1,5 @@
 import { agents, checking, exec, focused, run, setAgentOrder, setShared, shared } from "herdr";
-import { agentOrder, ownPage, pageStep, record, snapshot } from "./model.js";
+import { agentOrder, covered, ownPage, pageStep, record, snapshot } from "./model.js";
 import { crewRows, everyone } from "./crew.js";
 import { openTab, page } from "./ui.js";
 
@@ -9,18 +9,23 @@ export const HISTORY = "modern-bento.history";
 export class Hold {
   /** `wanted`: whether that page is on show now. It is asked from a timer, because a hidden
    *  page is not drawn and would never learn that it was left.
-   *  `own`: whether something of the page itself, such as a text box, has the keyboard. */
-  constructor(cx, wanted, own = () => false) {
+   *  `boxes`: the page's text boxes, which may have the keyboard. */
+  constructor(cx, wanted, boxes = []) {
     this.handle = cx.focus_handle(); // the page must track it
     this.wanted = wanted;
-    this.own = own;
+    this.boxes = boxes;
     cx.timer.every(150, () => this.check());
   }
+
+  own() { return this.boxes.some((b) => b.typing.on()); }
 
   check() {
     if (checking()) return;
     const on = this.wanted();
-    if (this.on && !on) this.release();
+    if (this.on && !on) {
+      for (const b of this.boxes) b.typing.leave();
+      this.release();
+    }
     this.on = on;
     if (on) this.take();
   }
@@ -40,8 +45,8 @@ export class Hold {
     if (this.asking || this.own() || this.handle.is_focused()) return;
     this.asking = true;
     try {
-      const { overlays, floats } = JSON.parse((await exec("herdr-app", ["status"], { timeout: 3000 })).stdout);
-      if (this.wanted() && !this.own() && !overlays.length && !Object.keys(floats ?? {}).length) this.handle.focus();
+      const status = JSON.parse((await exec("herdr-app", ["status"], { timeout: 3000 })).stdout);
+      if (this.wanted() && !this.own() && !covered(status)) this.handle.focus();
     } catch { /* no answer: try again on the next tick */ } finally {
       this.asking = false;
     }

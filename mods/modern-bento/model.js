@@ -280,3 +280,19 @@ export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !prog
 
 /** Pages this mod draws, without a terminal at full size. */
 export const ownPage = (page) => ["board", "inbox", "pr", "issue", "kanban"].includes(page);
+
+/** Whether the person types in a text box. A box that is no longer drawn goes without a blur event. */
+export class Typing {
+  constructor() { this.focused = this.there = false; }
+  begin() { this.there = false; } // at the start of each render
+  drawn() { this.there = true; }
+  take() { this.focused = this.there = true; }
+  leave() { this.focused = false; }
+  on() {
+    if (!this.there) this.focused = false;
+    return this.focused;
+  }
+}
+
+/** Whether something that takes the keyboard is open, from `herdr-app status`. */
+export const covered = ({ overlays, floats }) => overlays.some((o) => o !== "toast") || Object.keys(floats ?? {}).length > 0;

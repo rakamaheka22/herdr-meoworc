@@ -1,15 +1,15 @@
 import { div } from "gpui-kit";
-import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { inboxItems, preview } from "./cards-model.js";
+import { inboxItems } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { cardActions, Cards, openCard } from "./harness.js";
 import { ago, shortFolder } from "./model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
-import { button, filterPill, page, pill, programIcon } from "./ui.js";
+import { button, filterPill, page, pill, programIcon, prose, TextBox } from "./ui.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", waiting: "Waiting", done: "Done" };
@@ -23,18 +23,10 @@ export class InboxPage {
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
     this.writing = null; // the key of the card being replied to
-    this.typing = false;
-    this.input = InputState.new({ value: "", placeholder: "Write to the coordinator" });
-    this.input.on("focus", () => { this.typing = true; });
-    this.input.on("blur", () => { this.typing = false; });
-    this.input.on("submit", (_e, cx) => this.reply(cx));
+    this.box = new TextBox("Write to the coordinator", (cx) => this.reply(cx));
     this.asking = new Asking();
-    this.tasking = false;
-    this.task = InputState.new({ value: "", placeholder: "Give the coordinator a task" });
-    this.task.on("focus", () => { this.tasking = true; });
-    this.task.on("blur", () => { this.tasking = false; });
-    this.task.on("submit", (_e, cx) => this.give(cx));
-    this.hold = new Hold(cx, () => page() === "inbox", () => this.typing || this.tasking);
+    this.task = new TextBox("Give the coordinator a task", (cx) => this.give(cx));
+    this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
   }
 
   /** Runs one button of one card. Its buttons stay off until the card is gone or it failed. */
@@ -47,7 +39,7 @@ export class InboxPage {
       try {
         const result = await work(cardActions());
         if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}: ${result.reason} The coordinator will be told.`;
-        if (this.writing === item.key) this.stopWriting();
+        if (this.writing === item.key) this.writing = null;
       } catch (e) {
         this.errors.set(item.key, e.message);
       }
@@ -61,13 +53,13 @@ export class InboxPage {
 
   /** Sends a new task. Its text stays in the box when it could not be kept. */
   give(cx) {
-    const words = this.task.value();
+    const words = this.task.value;
     if (this.giving || !words.trim()) return;
     this.giving = true;
     cx.spawn(async (cx) => {
       const kept = await this.asking.send(cx, "task", null, words);
       this.giving = false;
-      if (kept && this.task.value() === words) this.task.set_value("");
+      if (kept && this.task.value === words) this.task.value = "";
       this.notice = kept ? "The coordinator will answer with a plan or a question here." : this.asking.notice;
       cx.notify();
     });
@@ -75,20 +67,14 @@ export class InboxPage {
 
   reply(cx) {
     const item = this.items.find((i) => i.key === this.writing);
-    const text = this.input.value();
+    const text = this.box.value;
     if (item && text.trim()) this.act(item, cx, (a) => a.answer(item, text));
-  }
-
-  /** The box goes away without a blur event. */
-  stopWriting() {
-    this.writing = null;
-    this.typing = false;
   }
 
   write(item, cx) {
     this.writing = this.writing === item.key ? null : item.key;
-    this.input.set_value("");
-    if (this.writing) this.input.focus(); else this.typing = false;
+    this.box.value = "";
+    if (this.writing) this.box.focus();
     cx.notify();
   }
 
@@ -136,11 +122,11 @@ export class InboxPage {
         .when(Boolean(agent), (el) => el.child(div().mt(3).child(programIcon(agent ?? {}, 15, C.charcoal))))
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
         .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([item.from, ago(item.created, now)].filter(Boolean).join(" · "))))
-      .when(Boolean(text), (el) => el.child(div().text_size(13).child(TextView.markdown(`${item.key}-text`, preview(text, LONG)).raw_html(false).selectable(true).text_color(C.charcoal))))
+      .when(Boolean(text), (el) => el.child(div().text_size(13).child(prose(`${item.key}-text`, text, LONG))))
       .when(item.workers?.length > 0, (el) => el.child(v_flex().gap(6).children((item.workers ?? []).map((w) => this.worker(w)))))
       .child(h_flex().flex_wrap().gap(8).children(this.buttons(item)))
       .when(this.writing === item.key, (el) => el.child(h_flex().gap(8).items_center()
-        .child(Input.new(this.input).flex_1().h(40).px(14).items_center().rounded_full().bg(C.soft).text_size(13).text_color(C.charcoal))
+        .child((this.writing === item.key ? this.box.draw() : div()).flex_1())
         .child(this.button(item, "send", "Send", { strong: true, onClick: (_e, cx) => this.reply(cx) }))))
       .when(Boolean(error), (el) => el.child(div().text_size(12.5).font_medium().child(error ?? "")));
   }
@@ -156,9 +142,10 @@ export class InboxPage {
   }
 
   render(cx) {
+    for (const b of [this.box, this.task]) b.typing.begin();
     this.cards.watch(cx);
     this.items = inboxItems(this.cards.list, everyone());
-    if (this.writing && !this.items.some((i) => i.key === this.writing)) this.stopWriting();
+    if (this.writing && !this.items.some((i) => i.key === this.writing)) this.writing = null;
     const now = Date.now();
     const shown = this.items.filter((i) => this.filter === "all" || i.kind === this.filter);
     const pills = Object.entries(FILTERS).map(([key, label]) => {
@@ -170,7 +157,7 @@ export class InboxPage {
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .child(h_flex().flex_none().gap(6).children(pills))
       .when(!needsSetup, (el) => el.child(h_flex().flex_none().gap(8).items_center()
-        .child(Input.new(this.task).flex_1().h(40).px(16).items_center().rounded_full().bg(C.card).text_size(13).text_color(C.charcoal))
+        .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
       .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)

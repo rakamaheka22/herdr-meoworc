@@ -119,18 +119,21 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   return { ok: true };
 }
 
-/** Links become addresses to copy, outside of code: Herdr draws links in a colour that cannot be read on white. */
+/** Links become addresses to copy, outside of code: Herdr draws links in a colour that cannot be read on white.
+ *  Every part has a limit: anyone can write an issue, and an open-ended pattern would freeze the page on hostile text. */
 const plainLinks = (text) => text.replace(
-  /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|!?\[([^\]\n]*)\]\([ \t]*<?([^)\s>]+)>?[^)\n]*\)|<?(https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?])>?/g,
+  /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|!?\[([^\]\n]{0,500})\]\([ \t]{0,9}<?([^)\s>]{1,2000})(?:[>\s][^)\n]{0,500})?\)|<?(https?:\/\/[^\s<>()`]{0,2000}[^\s<>()`.,;:!?])>?/gi,
   (all, code, name, target, bare) => code ?? (target ? `${name} (\`${target}\`)` : `\`${bare}\``));
+
+/** Links the regular expression above does not know stay links. Only these may open. */
+export const openable = (url) => String(url).startsWith("https://github.com/");
 
 /** A card's Markdown, at most about `max` characters. Pictures become links: showing one could tell its server. */
 export function preview(body, max) {
-  const text = plainLinks((body ?? "").trim()).replaceAll("![", "[");
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max), space = cut.search(/\s\S*$/);
-  const kept = `${(/\s/.test(text[max]) || space < 0 ? cut : cut.slice(0, space)).trimEnd()}…`;
-  return kept.split("```").length % 2 ? kept : `${kept}\n\`\`\``; // an open code block would swallow the rest
+  const all = (body ?? "").trim(); // cut first: the rest must cost no time
+  const cut = all.slice(0, max), space = /\s/.test(all[max] ?? " ") ? -1 : Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
+  const text = plainLinks(all.length <= max ? all : `${(space < 0 ? cut : cut.slice(0, space)).trimEnd()}…`).replaceAll("![", "[");
+  return all.length <= max || text.split("```").length % 2 ? text : `${text}\n\`\`\``; // an open code block would swallow the rest
 }
 
 /** The agent a plan means, from the ones Herdr can start. A card is written by an agent, so it

@@ -19,7 +19,7 @@ const TAG = {
 
 export class PullsPage {
   constructor(cx) {
-    this.feed = new Feed(cx, PULLS, readPulls);
+    this.feed = new Feed(cx, () => PULLS, readPulls);
     this.asking = new Asking();
     this.filter = "review";
     this.hold = new Hold(cx, () => page() === "pr");
@@ -41,12 +41,12 @@ export class PullsPage {
   }
 
   render(_cx) {
-    const { state } = this.feed, items = state.lists?.[this.filter].items ?? [], now = Date.now();
+    const { state } = this.feed, items = state.lists?.[this.filter]?.items ?? [], now = Date.now();
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .child(feedBar({ feed: this.feed, filters: FILTERS, chosen: this.filter, choose: (key, cx) => { this.filter = key; cx.notify(); } }))
       .when(this.asking.speaks(), (el) => el.child(this.asking.banner()))
       .child(items.length
         ? v_flex().id("pr-list").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover").children(items.map((i) => this.card(i, now)))
-        : empty(...feedEmpty(state, NONE[this.filter])));
+        : empty(...feedEmpty(state, this.filter, NONE[this.filter])));
   }
 }

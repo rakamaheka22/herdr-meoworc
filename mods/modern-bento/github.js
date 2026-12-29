@@ -4,7 +4,7 @@ import { feedStep, problem } from "./github-model.js";
 
 const EVERY = 300_000; // ms between loads
 
-/** One page's lists. They live in memory only: titles may be private. */
+/** One page's lists. `query` gets the time. They live in memory only: titles may be private. */
 export class Feed {
   constructor(cx, query, read) {
     this.query = query;
@@ -28,11 +28,11 @@ export class Feed {
     cx.spawn(async (cx) => {
       let event;
       try {
-        const r = await exec("gh", ["api", "graphql", "-f", `query=${this.query}`], { timeout: 30_000 });
+        const r = await exec("gh", ["api", "graphql", "--hostname", "github.com", "-f", `query=${this.query(Date.now())}`], { timeout: 30_000 });
         let answer = null;
         try { answer = JSON.parse(r.stdout); } catch { /* the reason is in stderr */ }
         const wrong = problem(r, answer);
-        event = answer?.data ? { type: "answer", lists: this.read(answer.data, Date.now()), now: Date.now(), problem: wrong } : { type: "failed", problem: wrong };
+        event = answer?.data ? { type: "answer", lists: this.read(answer.data), now: Date.now(), problem: wrong } : { type: "failed", problem: wrong };
       } catch (e) {
         event = { type: "failed", problem: problem(e instanceof Error ? e : new Error(String(e))) };
       }

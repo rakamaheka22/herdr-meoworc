@@ -45,3 +45,50 @@ export function sent(code) {
   if (code === 2) return { ok: false, text: "Not sent: write something first." };
   return { ok: false, text: "It may have arrived. Look at its terminal before you send it again." };
 }
+
+/** The agent itself, as another may take its place in the same terminal. */
+export const who = (row) => `${row.address} ${row.icon ?? ""}`;
+
+/** What the person writes to each worker, and what became of it. Nothing typed goes away unseen. */
+export class Letters {
+  constructor() { this.all = new Map(); }
+
+  of(row) {
+    const key = who(row);
+    if (!this.all.has(key)) this.all.set(key, { name: row.name, text: "", sending: null, result: null });
+    return this.all.get(key);
+  }
+
+  /** Whether `text` may be sent now: one at a time to each worker. */
+  begin(row, text) {
+    const l = this.of(row);
+    if (l.sending !== null) return false;
+    l.sending = text;
+    l.result = { ok: true, text: "Sending…" };
+    return true;
+  }
+
+  /** Gives a sentence for the person if the agent is gone and the text did not arrive. */
+  end(row, result) {
+    const l = this.of(row), text = l.sending;
+    l.sending = null;
+    l.result = result;
+    if (result.ok && l.text === text) l.text = "";
+    if (!l.ended) return null;
+    this.all.delete(who(row));
+    return result.ok ? null : `${l.name}: ${result.text} Your message: ${text}`;
+  }
+
+  /** Sentences with the unsent text of agents that are not among `rows` any more. */
+  gone(rows) {
+    const live = new Set(rows.filter((r) => r.status).map(who)), out = [];
+    for (const [key, l] of this.all) {
+      if (live.has(key)) continue;
+      if (l.text.trim() && l.text !== l.sending) out.push(`${l.name} ended. Your message was not sent: ${l.text.trim()}`);
+      l.text = "";
+      l.ended = true; // a text on its way is judged when it is known
+      if (l.sending === null) this.all.delete(key);
+    }
+    return out;
+  }
+}

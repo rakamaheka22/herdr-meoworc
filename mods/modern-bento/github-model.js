@@ -8,21 +8,24 @@ const COMMON = "id number title url updatedAt author { login } repository { name
 
 // Only ever queries: nothing here changes anything on GitHub.
 export const PULLS = `query {
-  ${search("review", "is:pr review-requested:@me")}
+  ${search("review", "is:pr review-requested:@me sort:updated-asc")}
   ${search("mine", "is:pr author:@me")}
 }
 fragment f on PullRequest { ${COMMON} isDraft additions deletions reviewDecision mergeable
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
 
-export const ISSUES = `query {
+/** The quiet ones are asked for by date: among the 50 newest there may be none. */
+export const issues = (now, before = new Date(now - QUIET).toISOString().replace(/\.\d+/, "")) => `query {
   ${search("assigned", "is:issue assignee:@me")}
   ${search("created", "is:issue author:@me")}
+  ${search("quietAssigned", `is:issue assignee:@me updated:<${before} sort:updated-asc`)}
+  ${search("quietCreated", `is:issue author:@me updated:<${before} sort:updated-asc`)}
 }
 fragment f on Issue { ${COMMON} body comments { totalCount } labels(first: 5) { nodes { name } } }`;
 
 /** For the sidebar's badge. It loads by itself, as a page is not built before it is first shown. */
 export const WAITING = 'query { review: search(query: "is:open archived:false is:pr review-requested:@me", type: ISSUE) { issueCount } }';
-export const readWaiting = (data) => ({ waiting: data?.review?.issueCount ?? 0 });
+export const readWaiting = (data) => (data?.review ? { waiting: data.review.issueCount } : {});
 
 /** In the order they need the person. */
 export const STATES = ["changes", "failing", "conflict", "approved", "waiting", "open"];
@@ -42,29 +45,38 @@ const common = (n) => ({
   author: n.author?.login ?? "", updated: Date.parse(n.updatedAt) || 0,
 });
 /** `total` is what GitHub found, `loaded` what it sent: at most 50. */
-const list = (found, items) => ({ items, total: found?.issueCount ?? items.length, loaded: found?.nodes?.length ?? 0 });
+const list = (found, items) => ({ items, total: found.issueCount ?? items.length, loaded: found.nodes.length });
 const oldest = (a, b) => a.updated - b.updated;
 const newest = (a, b) => b.updated - a.updated;
 
+/** A list GitHub did not send is left out, so that the last one stays: "none" would be wrong. */
 export function readPulls(data) {
   const read = (found) => (found?.nodes ?? []).filter(usable).map((n) => ({
     ...common(n), added: n.additions ?? 0, removed: n.deletions ?? 0, state: pullState(n), draft: n.isDraft === true }));
   const mine = read(data?.mine);
   const rank = (i) => STATES.indexOf(i.state);
   return {
-    review: list(data?.review, read(data?.review).sort(oldest)),
-    mine: list(data?.mine, mine.filter((i) => !i.draft).sort((a, b) => rank(a) - rank(b) || newest(a, b))),
-    drafts: list(data?.mine, mine.filter((i) => i.draft).sort(newest)),
+    ...(data?.review?.nodes && { review: list(data.review, read(data.review).sort(oldest)) }),
+    ...(data?.mine?.nodes && {
+      mine: list(data.mine, mine.filter((i) => !i.draft).sort((a, b) => rank(a) - rank(b) || newest(a, b))),
+      drafts: list(data.mine, mine.filter((i) => i.draft).sort(newest)),
+    }),
   };
 }
 
-export function readIssues(data, now) {
+export function readIssues(data) {
   const read = (found) => (found?.nodes ?? []).filter(usable).map((n) => ({
     ...common(n), body: n.body ?? "", comments: n.comments?.totalCount ?? 0, labels: (n.labels?.nodes ?? []).map((l) => l?.name).filter(Boolean) })).sort(newest);
-  const assigned = read(data?.assigned), created = read(data?.created);
-  const all = [...new Map([...assigned, ...created].map((i) => [i.key, i])).values()];
-  const quiet = all.filter((i) => now - i.updated >= QUIET).sort(oldest);
-  return { assigned: list(data?.assigned, assigned), created: list(data?.created, created), quiet: { items: quiet, total: quiet.length, loaded: quiet.length } };
+  const { assigned, created, quietAssigned: a, quietCreated: b } = data ?? {};
+  const out = {};
+  if (assigned?.nodes) out.assigned = list(assigned, read(assigned));
+  if (created?.nodes) out.created = list(created, read(created));
+  if (a?.nodes && b?.nodes) {
+    const items = [...new Map([...read(a), ...read(b)].map((i) => [i.key, i])).values()].sort(oldest);
+    const more = a.issueCount - a.nodes.length + b.issueCount - b.nodes.length;
+    out.quiet = { items, total: items.length + more, loaded: items.length };
+  }
+  return out;
 }
 
 /** What went wrong, in a sentence for the person, or null. `result` is what `gh` gave, or the
@@ -83,9 +95,13 @@ export function problem(result, answer) {
   return `GitHub could not be read: ${first(err) || "it gave no answer"}`;
 }
 
-/** What a page knows of its lists. A failed load never takes the last ones away. */
+/** What a page knows of its lists, and when each came. A load never takes away a list it did not bring. */
 export function feedStep(state, event) {
   if (event.type === "start") return state.loading ? state : { ...state, loading: true };
-  if (event.type === "answer") return { lists: event.lists, asOf: event.now, loading: false, problem: event.problem };
+  if (event.type === "answer") {
+    const came = Object.keys(event.lists);
+    if (!came.length) return { ...state, loading: false, problem: event.problem ?? "GitHub sent an answer without any list." };
+    return { lists: { ...state.lists, ...event.lists }, asOf: { ...state.asOf, ...Object.fromEntries(came.map((k) => [k, event.now])) }, loading: false, problem: event.problem };
+  }
   return { ...state, loading: false, problem: event.problem };
 }

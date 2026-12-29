@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ownPage, coordinatorPlan, localSpace, mailStep,
+import { covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
   counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
@@ -353,4 +353,20 @@ test("every page but Work is the mod's own, and all follow a new tab alike", () 
     assert.equal(at(first.state, "b").open, "b", p);
   }
   for (const p of ["work", null, undefined]) assert.equal(ownPage(p), false);
+});
+
+test("a text box that is not drawn any more does not hold the keyboard", () => {
+  const t = new Typing();
+  t.begin(); t.drawn(); t.focused = true; assert.equal(t.on(), true);
+  t.begin(); t.drawn(); assert.equal(t.on(), true); // drawn again: still typing
+  t.begin(); assert.equal(t.on(), false); // gone, without a blur event
+  t.begin(); t.drawn(); assert.equal(t.on(), false); // back, but nobody chose it
+  t.begin(); t.take(); assert.equal(t.on(), true); // a box about to be drawn, already focused
+  t.leave(); assert.equal(t.on(), false); // its page was left
+});
+test("a notification does not count as an open window: it never has the keyboard", () => {
+  assert.equal(covered({ overlays: [], floats: {} }), false);
+  assert.equal(covered({ overlays: ["toast"] }), false);
+  assert.equal(covered({ overlays: ["toast", "prompt"], floats: {} }), true);
+  assert.equal(covered({ overlays: [], floats: { a: 1 } }), true);
 });

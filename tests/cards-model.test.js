@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentFor, canStart, preview, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
+import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
@@ -131,4 +131,17 @@ test("preview shows links as plain addresses: the theme's link colour cannot be 
   assert.equal(p("[doc](docs/a.md) [1]: https://x.test"), "doc (`docs/a.md`) [1]: `https://x.test`");
   for (const code of ["`https://x.test`", "```\ncurl https://x.test\n[a](b)\n```"]) assert.equal(p(code), code);
   assert.equal(p("- [ ] todo [x] and a[0](b)"), "- [ ] todo [x] and a0 (`b`)");
+});
+
+test("hostile text is drawn fast", () => {
+  for (const part of ["[](a", "[", "[a](b ", "`", "```", "https://", "![x](<", "[](a>b", "http://.", "\n[a"]) {
+    const from = performance.now(); preview(part.repeat(30_000), 20_000);
+    assert.ok(performance.now() - from < 500, `${part}: ${Math.round(performance.now() - from)} ms`);
+  }
+  assert.ok(preview("[a](https://x.test/1) ".repeat(9000), 20_000).length < 40_000);
+});
+test("only links to github.com may open", () => {
+  assert.equal(openable("https://github.com/team/web"), true);
+  for (const u of ["HTTPS://evil.test", "https://github.com.evil.test/", "https://github.com@evil.test/", "http://github.com/a", "file:///etc", "", null]) assert.equal(openable(u), false, String(u));
+  assert.equal(preview("<HTTPS://x.test/a>", 99), "`HTTPS://x.test/a`");
 });
