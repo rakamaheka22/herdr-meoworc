@@ -59,11 +59,11 @@ test("tell says plainly when nothing was typed", () => {
 });
 
 test("unread prints what was kept once, and keeps the files", () => {
-  const s = setup("silent"); s.run("report.sh", "one"); s.run("report.sh", "two");
+  const s = setup("silent"); for (let i = 1; i <= 12; i++) s.run("report.sh", `n${i}.`);
   const out = s.run("unread.sh").stdout;
-  assert.match(out, /one[\s\S]*two/);
+  assert.deepEqual(out.match(/n\d+/g), Array.from({ length: 12 }, (_, i) => `n${i + 1}`)); // in order, also within a second
   assert.deepEqual(s.kept(), []);
-  assert.equal(readdirSync(join(s.dir, "Inbox/Archive")).length, 2);
+  assert.equal(readdirSync(join(s.dir, "Inbox/Archive")).length, 12);
   assert.match(s.run("unread.sh").stdout, /nothing/i);
 });
 

@@ -7,6 +7,11 @@ to=$(cat "$dir/.coordinator" 2> /dev/null)
 if sh "$dir/tell.sh" "$to" "$text" > /dev/null 2>&1; then
   echo "The coordinator has it."
 else
-  file=$(mktemp "$dir/Inbox/Reports/$(date +%s)-XXXXXX") && printf '%s\n' "$text" > "$file" && mv "$file" "$file.md" || exit 1
+  at=$(date +%s) n=1
+  # Numbered, so reports of one second stay in order; -C never writes over another worker's.
+  until (set -C; printf '%s\n' "$text" > "$dir/Inbox/Reports/$at-$(printf %03d "$n").md") 2> /dev/null; do
+    n=$((n + 1))
+    [ "$n" -lt 1000 ] || { echo "The report could not be kept in $dir/Inbox/Reports." >&2; exit 1; }
+  done
   echo "The coordinator is not free. Your report is kept for it."
 fi

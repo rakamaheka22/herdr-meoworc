@@ -130,7 +130,10 @@ export function cardActions() {
       if (!to) throw new Error("The coordinator is not running.");
       await command("sh", [`${folder}/tell.sh`, to, message]);
     },
-    leave: (message) => writeTextFile(`${inbox(folder)}/Reports/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`, `${message}\n`, null),
+    leave: (message) => { // named as report.sh does, so they are read in order
+      const name = (Date.now() / 1000).toFixed(3).replace(".", "-");
+      return writeTextFile(`${inbox(folder)}/Reports/${name}.md`, `${message}\n`, null);
+    },
     archive: (name) => archiveCard(folder, name),
   });
 }
