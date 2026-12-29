@@ -1,0 +1,109 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const MARKER = "mods/modern-bento/.installed-by-modern-bento";
+
+// A Herdr folder, in a path with a space, holding someone's own things.
+function herdrHome() {
+  const home = join(mkdtempSync(join(tmpdir(), "bento test ")), "herdr app");
+  for (const d of ["layouts/.state", "mods/files"]) mkdirSync(join(home, d), { recursive: true });
+  for (const f of ["layouts/main.json", "layouts/.state/main.json", "mods/files/main.js", "keys.json", "settings.json"]) writeFileSync(join(home, f), f);
+  return home;
+}
+const run = (home, args = [], source = repo) =>
+  spawnSync("sh", [join(source, "install.sh"), ...args], { env: { ...process.env, HERDR_APP_HOME: home }, encoding: "utf8" });
+const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
+  .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
+const mine = (line) => /^(mods\/modern-bento\/|layouts\/modern-bento\.)/.test(line);
+
+test("installs the mod and layout and nothing else", () => {
+  const home = herdrHome(), before = tree(home);
+  const r = run(home);
+  assert.equal(r.status, 0, r.stderr);
+  for (const f of [MARKER, "mods/modern-bento/main.js", "mods/modern-bento/fonts/OFL.txt", "layouts/modern-bento.json", "layouts/modern-bento.svg"]) {
+    assert.ok(existsSync(join(home, f)), f);
+  }
+  assert.deepEqual(tree(home).filter((l) => !mine(l)), before);
+  assert.match(r.stdout, /layout\.switch/);
+});
+
+test("running it twice succeeds and removes files dropped from the source", () => {
+  const home = herdrHome();
+  run(home);
+  writeFileSync(join(home, "mods/modern-bento/old.js"), "gone upstream");
+  const r = run(home);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(home, "mods/modern-bento/old.js")));
+  assert.ok(existsSync(join(home, "mods/modern-bento/main.js")));
+});
+
+test("refuses and changes nothing when someone else's mod has the name", () => {
+  const home = herdrHome();
+  mkdirSync(join(home, "mods/modern-bento"));
+  writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs");
+  const before = tree(home);
+  const r = run(home);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not installed by/);
+  assert.deepEqual(tree(home), before);
+});
+
+test("refuses and changes nothing when someone else's layout has the name", () => {
+  const home = herdrHome();
+  writeFileSync(join(home, "layouts/modern-bento.json"), "theirs");
+  const before = tree(home);
+  assert.equal(run(home).status, 1);
+  assert.deepEqual(tree(home), before);
+});
+
+test("refuses a mod folder that is a link, and leaves what it points to", () => {
+  const home = herdrHome();
+  const elsewhere = join(home, "../elsewhere");
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, ".installed-by-modern-bento"), "");
+  symlinkSync(elsewhere, join(home, "mods/modern-bento"));
+  assert.equal(run(home).status, 1);
+  assert.equal(run(home, ["--uninstall"]).status, 1);
+  assert.ok(existsSync(join(elsewhere, ".installed-by-modern-bento")));
+});
+
+test("uninstall removes everything it installed and leaves other files", () => {
+  const home = herdrHome(), before = tree(home);
+  run(home);
+  writeFileSync(join(home, "layouts/.state/modern-bento.json"), "{}");
+  const r = run(home, ["--uninstall"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(tree(home), before);
+});
+
+test("uninstall refuses when it did not install the mod", () => {
+  const home = herdrHome();
+  mkdirSync(join(home, "mods/modern-bento"));
+  writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs");
+  const before = tree(home);
+  assert.equal(run(home, ["--uninstall"]).status, 1);
+  assert.deepEqual(tree(home), before);
+});
+
+test("an incomplete download installs nothing", () => {
+  const home = herdrHome(), before = tree(home);
+  const source = mkdtempSync(join(tmpdir(), "bento source "));
+  cpSync(join(repo, "install.sh"), join(source, "install.sh"));
+  assert.equal(run(home, [], source).status, 1);
+  assert.deepEqual(tree(home), before);
+});
+
+test("fails clearly without a Herdr folder, and on an unknown option", () => {
+  const missing = join(mkdtempSync(join(tmpdir(), "bento ")), "nope");
+  const r = run(missing);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /No Herdr app folder/);
+  assert.ok(!existsSync(missing));
+  assert.equal(run(herdrHome(), ["--force"]).status, 1);
+});
