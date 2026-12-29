@@ -1,0 +1,46 @@
+#!/bin/sh
+# Makes and tidies the coordinator's folder inside a notes vault. Never deletes or replaces a file.
+#   harness.sh init <vault> <folder name>    prints the folder's path; exit 2: the name is taken
+#   harness.sh archive <folder> <card>       moves Inbox/<card> to Inbox/Archive
+set -eu
+fail() { code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
+marker=.modern-bento
+
+plain_name() {
+  case $1 in '' | .* | -* | */*) return 1 ;; esac
+}
+
+case ${1:-} in
+init)
+  vault=${2:-} name=${3:-}
+  [ -d "$vault" ] || fail 1 "There is no folder at $vault."
+  plain_name "$name" || fail 1 "Choose a folder name without / that does not start with a dot or dash."
+  dir=$vault/$name
+  if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -f "$dir/$marker" ]; }; then
+    fail 2 "$name already exists in this vault and was not made by Modern Bento."
+  fi
+  mkdir -p "$dir"
+  : >> "$dir/$marker"
+  mkdir -p "$dir/Inbox/Archive" "$dir/Inbox/Reports" "$dir/Projects" "$dir/Decisions" "$dir/Daily"
+  [ -e "$dir/Preferences.md" ] || cat > "$dir/Preferences.md" <<'TEXT'
+# How I like to work
+
+Agents read this before they start. Only you change it. For example:
+
+- Language to answer in:
+- Before calling something done:
+- Never:
+TEXT
+  printf '%s\n' "$dir"
+  ;;
+archive)
+  dir=${2:-} card=${3:-}
+  [ -f "$dir/$marker" ] || fail 1 "$dir is not a Modern Bento folder."
+  plain_name "$card" && [ -f "$dir/Inbox/$card" ] || fail 1 "There is no such card."
+  to=$dir/Inbox/Archive/$card n=2
+  while [ -e "$to" ]; do to=$dir/Inbox/Archive/${card%.md}-$n.md n=$((n + 1)); done
+  mv -n "$dir/Inbox/$card" "$to"
+  [ ! -e "$dir/Inbox/$card" ] || fail 1 "The card could not be moved."
+  ;;
+*) fail 1 "Use: harness.sh init <vault> <folder name> | archive <folder> <card>" ;;
+esac

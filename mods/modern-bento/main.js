@@ -3,6 +3,7 @@ import { v_flex } from "gpui-base";
 import { props } from "herdr";
 import { ActiveCard, ActivityCard, AgentsCard, FinishedCard, TerminalHead } from "./cards.js";
 import { PaneHeader } from "./pane.js";
+import { Setup } from "./setup.js";
 import { Sidebar } from "./sidebar.js";
 import { TopBar } from "./topbar.js";
 
@@ -10,6 +11,7 @@ import { TopBar } from "./topbar.js";
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
   agents: AgentsCard, active: ActiveCard, finished: FinishedCard, activity: ActivityCard,
+  setup: Setup,
 };
 
 export default class ModernBento extends View {
