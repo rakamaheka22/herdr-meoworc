@@ -255,3 +255,25 @@ export function inkOn(hex) {
   const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "dark" : "light";
 }
+
+const NUDGE_AFTER = 15_000, NUDGE_AGAIN = 300_000; // ms
+
+/** Whether to tell the coordinator to read its messages. Whoever left one tried first, so this
+ *  waits a little; it is for a coordinator that was waiting for the person at that moment. */
+export function mailStep(state, { now, files, status }) {
+  if (!files.length) return { state: null, nudge: false };
+  const key = files.join("\n");
+  const s = state?.key === key ? state : { key, since: now, told: null };
+  const nudge = (status === "idle" || status === "done") && now - s.since >= NUDGE_AFTER && (s.told === null || now - s.told >= NUDGE_AGAIN);
+  return { state: nudge ? { ...s, told: now } : s, nudge };
+}
+
+/** The space for a new tab: folders in plans are on this computer, spaces may not be. */
+export const localSpace = (spaces) => {
+  const here = spaces.filter((s) => s.machine === null);
+  return (here.find((s) => s.active) ?? here[0])?.id ?? null;
+};
+
+/** `h` is what is saved about the coordinator, `program` what its terminal runs, or null without one.
+ *  `--continue` ends at once without an earlier conversation, so that start must have been seen alive. */
+export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });

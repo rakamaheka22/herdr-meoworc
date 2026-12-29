@@ -1,6 +1,7 @@
 // How the coordinator is started. No imports, so Node can test it.
 
-const DENY = ["herdr-app", "claude", "codex", "pi", "gemini", "opencode", "hc run", "hc exec", "hc kill", "hc rm", "hc keys", "hc attach", "hc send", "hc interrupt", "hc machine", "hc server"];
+const DENY = ["herdr-app", "claude", "codex", "pi", "gemini", "opencode", "hc run", "hc exec", "hc kill", "hc rm", "hc keys", "hc attach", "hc send", "hc interrupt", "hc machine", "hc server", "hc connect",
+  "rm", "rmdir", "unlink", "mv", "cp", "sed"]; // these change files without asking, and notes are never deleted;
 const SCRIPTS = ["tell.sh", "report.sh", "unread.sh"];
 
 /** The rules stop mistakes: the person starts workers, from a plan. They are not a wall

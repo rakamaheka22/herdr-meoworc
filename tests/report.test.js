@@ -18,11 +18,13 @@ function setup(status, coordinator = "t7") {
 # As the real one: --if knows idle and working only, and a plain send types into anything not blocked.
 case "$1 $2" in
 "send --if")
+  if [ "${status}" = unsure ]; then printf x >> "$LOG"; exit 1; fi
   case $3 in idle | working) ;; *) exit 2 ;; esac
   [ "$4" = t7 ] && [ "$3" = "${status}" ] || exit 10
-  printf '%s' "$5" > "$LOG" ;;
+  [ "$5" = -- ] || exit 2
+  printf '%s' "$6" > "$LOG" ;;
 "get t7") printf '%s' '{"address":"t7","argv":["{\\"status\\":{\\"app\\":\\"pi\\",\\"state\\":\\"done\\"}}"],"status":${status === "silent" ? "null" : `{"app":"claude-code","state":"${status}"}`},"title":"x"}' ;;
-"send t7") [ "${status}" != blocked ] || exit 9; printf '%s' "$3" > "$LOG" ;;
+"send --") [ "${status}" != blocked ] || exit 9; [ "$3" = t7 ] || exit 3; printf '%s' "$4" > "$LOG" ;;
 *) exit 64 ;;
 esac
 `);
@@ -30,8 +32,9 @@ esac
   assert.equal(spawnSync("sh", [harness, "init", root, "It's $HOME"]).status, 0);
   const dir = join(root, "It's $HOME");
   if (coordinator) writeFileSync(join(dir, ".coordinator"), `${coordinator}\n`);
-  const run = (script, ...args) => spawnSync("sh", [join(dir, script), ...args], { encoding: "utf8", cwd: tmpdir(), env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log, HC_TERMINAL_ID: "t5" } });
-  return { dir, run, sent: () => (existsSync(log) ? readFileSync(log, "utf8") : null), kept: () => readdirSync(join(dir, "Inbox/Reports")).map((f) => readFileSync(join(dir, "Inbox/Reports", f), "utf8")) };
+  const run = (script, ...args) => pipe(script, undefined, ...args);
+  const pipe = (script, input, ...args) => spawnSync("sh", [join(dir, script), ...args], { input, encoding: "utf8", cwd: tmpdir(), env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log, HC_TERMINAL_ID: "t5" } });
+  return { dir, run, pipe, sent: () => (existsSync(log) ? readFileSync(log, "utf8") : null), kept: () => readdirSync(join(dir, "Inbox/Reports")).map((f) => readFileSync(join(dir, "Inbox/Reports", f), "utf8")) };
 }
 
 const text = 'web: done; "all" $(touch /tmp/no) `x`\n-- second line';
@@ -39,8 +42,8 @@ for (const status of ["idle", "working", "done"]) { // done: finished, and nobod
   test(`a report reaches a coordinator that is ${status}`, () => {
     const s = setup(status), r = s.run("report.sh", text);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(s.sent(), `Report from t5: ${text}`);
-    assert.deepEqual(s.kept(), []);
+    assert.match(s.sent(), /unread\.sh/); // a nudge: a lost or doubled one does no harm
+    assert.deepEqual(s.kept(), [`Report from t5: ${text}\n`]);
   });
 }
 for (const [why, status, address] of [["waits for the person", "blocked", "t7"], ["ended and left a shell", "silent", "t7"], ["was never started", "idle", null], ["has a strange address", "idle", "-x; rm"]]) {
@@ -90,4 +93,26 @@ test("the coordinator is started with its rules", () => {
   assert.ok(settings.permissions.deny.some((d) => /^Edit\(.*Preferences\.md\)$/.test(d)));
   assert.ok(!settings.permissions.allow.some((a) => /^Bash\((\*|sh \*)\)$/.test(a)));
   assert.ok(coordinatorArgs({ again: true, instructions: "/m" }).includes("--continue"));
+});
+
+test("a message that may have arrived is not sent again", () => {
+  const s = setup("unsure"), r = s.run("tell.sh", "t7", "hello");
+  assert.notEqual(r.status, 0);
+  assert.equal(s.sent(), "x");
+  assert.match(r.stderr, /may have arrived/i);
+});
+
+test("text with quotes, backticks and dollars arrives as written", () => {
+  const odd = "web: `npm test` passes, don't pay $5 \"now\"\n-- second line";
+  const s = setup("idle");
+  assert.equal(s.pipe("tell.sh", `${odd}\n`, "t7").status, 0);
+  assert.equal(s.sent(), odd);
+  s.pipe("report.sh", `${odd}\n`);
+  assert.deepEqual(s.kept(), [`Report from t5: ${odd}\n`]);
+  assert.notEqual(s.pipe("report.sh", " \n").status, 0);
+});
+
+test("the coordinator may not remove or move notes, nor reach the whole terminal API", () => {
+  const { deny } = JSON.parse(coordinatorArgs({ again: false, instructions: "/m" }).at(-1)).permissions;
+  for (const c of ["rm", "mv", "unlink", "hc connect"]) assert.ok(deny.includes(`Bash(${c} *)`), c);
 });

@@ -1,16 +1,17 @@
-import { appHome, checking, exec, home, panes, pickFolder, readTextFile, setShared, shared, watchFolder, window, writeTextFile } from "herdr";
+import { appHome, checking, exec, home, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { parseCard } from "./cards-model.js";
 import { makeActions } from "./actions.js";
+import { localSpace } from "./model.js";
 
 const KEY = "modern-bento.harness";
 const script = () => `${appHome()}/mods/modern-bento/harness.sh`;
 
-/** { folder, coordinator, startedAt } once set up, else null. Live: blocks that read it follow changes. */
+/** { folder, coordinator, seen, talked } once set up, else null. Live: blocks that read it follow changes. */
 export const harness = () => {
   const h = shared(KEY);
-  return typeof h?.folder === "string" ? { folder: h.folder, coordinator: h.coordinator ?? null, startedAt: h.startedAt ?? null } : null;
+  return typeof h?.folder === "string" ? { folder: h.folder, coordinator: h.coordinator ?? null, seen: h.seen === true, talked: h.talked === true } : null;
 };
-const save = (change) => setShared(KEY, { ...shared(KEY), ...change });
+export const save = (change) => setShared(KEY, { ...shared(KEY), ...change });
 
 /** Whether the folder is still where it was. */
 export const folderExists = async (folder) => (await readTextFile(`${folder}/.modern-bento`)) !== null;
@@ -24,18 +25,31 @@ async function sh(...args) {
 /** Makes the folder, or takes up one made earlier. Throws with a sentence for the person. */
 export async function createHarness(vault, name) {
   const folder = await sh("init", vault, name.trim());
-  if (harness()?.folder !== folder) setShared(KEY, { folder });
+  if (harness()?.folder !== folder) setShared(KEY, { folder, workers: shared(KEY)?.workers ?? [] });
 }
 /** Remembers the coordinator's terminal, here and for the workers' report.sh. */
 export async function saveCoordinator(terminal) {
-  save({ coordinator: terminal, startedAt: Date.now() });
+  save({ coordinator: terminal, seen: false });
   await sh("coordinator", harness().folder, terminal);
 }
 
-/** How many messages wait for the coordinator. */
-export async function unreadCount(folder) {
+/** The messages that wait for the coordinator. */
+export async function unread(folder) {
   const r = await exec("ls", ["-1", `${folder}/Inbox/Reports`]);
-  return r.stdout.split("\n").filter((n) => n.endsWith(".md")).length;
+  return r.stdout.split("\n").filter((n) => n.endsWith(".md"));
+}
+
+/** Tells the coordinator to read them. It may take a minute: hc waits while the person is typing there. */
+export async function nudge() {
+  const h = harness();
+  if (h?.coordinator) await exec("sh", [`${h.folder}/tell.sh`, h.coordinator, "Run sh unread.sh: a message is waiting."], { timeout: 200_000 }).catch(() => {});
+}
+
+/** Opens a tab on this computer and gives its terminal. Through the command, because run() does not say which it made. */
+export async function newLocalTab(tab) {
+  const space = localSpace(spaces());
+  const [action, where] = space ? ["tab.new", { space }] : ["space.new", { machine: "" }];
+  return JSON.parse(await command("herdr-app", ["do", action, JSON.stringify({ ...tab, ...where })])).terminal;
 }
 
 const archiveCard = (folder, card) => sh("archive", folder, card);
@@ -57,6 +71,7 @@ const inbox = (folder) => `${folder}/Inbox`;
 export class Cards {
   constructor(cx) {
     this.list = [];
+    this.kept = 0; // messages the coordinator has not read
     this.state = "loading"; // or "unset", "missing", "ready"
     cx.timer.every(10_000, (cx) => { if (this.folder) this.reload(cx); }); // a renamed vault sends no change
   }
@@ -79,9 +94,10 @@ export class Cards {
 
   async reload(cx) {
     const { folder } = this;
-    let state = "missing", list = [];
+    let state = "missing", list = [], kept = 0;
     if (await folderExists(folder)) {
       state = "ready";
+      kept = (await unread(folder).catch(() => [])).length;
       const r = await exec("ls", ["-1", inbox(folder)]).catch(() => null);
       const names = (r?.stdout ?? "").split("\n").filter((n) => n.endsWith(".md") && !n.startsWith(".")).slice(0, 200);
       list = (await Promise.all(names.map(async (name) => {
@@ -90,9 +106,10 @@ export class Cards {
       }))).filter(Boolean);
     }
     if (folder !== this.folder) return;
-    const same = state === this.state && list.length === this.list.length && list.every((c, i) => c.name === this.list[i].name && c.text === this.list[i].text);
+    const same = state === this.state && kept === this.kept && list.length === this.list.length && list.every((c, i) => c.name === this.list[i].name && c.text === this.list[i].text);
     if (same) return;
     this.state = state;
+    this.kept = kept;
     this.list = list;
     cx.notify();
   }
@@ -104,10 +121,11 @@ async function command(program, args) {
   return r.stdout;
 }
 
-/** Workers opened from plans that still run something. New ones count before their program shows. */
+/** Workers opened from plans that still run something, and places taken for ones about to open.
+ *  New ones count before their program shows. */
 function running(now) {
   const busy = new Set(panes().filter((p) => p.terminal && !p.program?.shell).map((p) => p.terminal));
-  return (shared(KEY)?.workers ?? []).filter((w) => busy.has(w.terminal) || now - w.at < 60_000);
+  return (shared(KEY)?.workers ?? []).filter((w) => busy.has(w.terminal) || now - w.at < (w.place ? 150_000 : 60_000));
 }
 
 /** What the Inbox's buttons do, for real. */
@@ -119,17 +137,19 @@ export function cardActions() {
     read: (name) => readTextFile(`${inbox(folder)}/${name}`),
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),
     isFolder: async (path) => (await exec("test", ["-d", path])).code === 0,
-    // Through the command, because run() does not say which terminal it made.
-    newTab: async (tab) => {
-      const { terminal } = JSON.parse(await command("herdr-app", ["do", "tab.new", JSON.stringify(tab)]));
-      save({ workers: [...running(Date.now()), { terminal, at: Date.now() }] });
+    /** Takes places under the limit. Gives a function that frees those not used. */
+    reserve: (n) => {
+      const at = Date.now(), place = `${at}-${Math.random()}`;
+      save({ workers: [...running(at), ...Array.from({ length: n }, () => ({ place, at }))] });
+      return Object.assign(() => save({ workers: running(Date.now()).filter((w) => w.place !== place) }), { place });
+    },
+    newTab: async (tab, { place }) => {
+      const terminal = await newLocalTab(tab);
+      const list = running(Date.now()), taken = list.findIndex((w) => w.place === place);
+      save({ workers: [...list.filter((_w, i) => i !== taken), { terminal, at: Date.now() }] });
       return terminal;
     },
-    send: async (message) => {
-      const to = harness().coordinator;
-      if (!to) throw new Error("The coordinator is not running.");
-      await command("sh", [`${folder}/tell.sh`, to, message]);
-    },
+    nudge: () => { nudge(); },
     leave: (message) => { // named as report.sh does, so they are read in order
       const name = (Date.now() / 1000).toFixed(3).replace(".", "-");
       return writeTextFile(`${inbox(folder)}/Reports/${name}.md`, `${message}\n`, null);

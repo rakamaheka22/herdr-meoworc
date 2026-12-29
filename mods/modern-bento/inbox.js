@@ -6,7 +6,7 @@ import { inboxItems, preview } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { cardActions, Cards, openCard } from "./harness.js";
 import { ago, shortFolder } from "./model.js";
-import { openCoordinator } from "./coordinator.js";
+import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { page, pill, programIcon } from "./ui.js";
 import { Hold } from "./watch.js";
@@ -39,12 +39,14 @@ export class InboxPage {
     cx.spawn(async (cx) => {
       try {
         const result = await work(cardActions());
-        if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}. The coordinator knows.`;
+        if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}: ${result.reason} The coordinator will be told.`;
         if (this.writing === item.key) this.stopWriting();
       } catch (e) {
         this.errors.set(item.key, e.message);
       }
       await this.cards.reload(cx);
+      const lost = this.errors.get(item.key);
+      if (lost && !this.cards.list.some((c) => c.name === item.name && c.answer === null && c.started === null)) this.notice = lost; // its card is not listed any more
       this.busy.delete(item.key);
       cx.notify();
     });
@@ -152,6 +154,9 @@ export class InboxPage {
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .child(h_flex().flex_none().gap(6).children(pills))
       .when(needsSetup, (el) => el.child(this.setup()))
+      .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
+        .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for the coordinator, which is not running.`))
+        .child(pill("inbox-kept", "Open coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice ?? "")))
       .child(shown.length

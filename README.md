@@ -53,10 +53,10 @@ What to expect:
   project or runs most commands, and the coordinator shows "Needs you" until you answer. The Inbox never answers
   those prompts for you. Workers follow your own Claude Code settings.
 - **Its limits are a guard rail, not a wall.** Commands that open, close or type into terminals are
-  refused, and so are edits to `Preferences.md`. The rules match how a command is written, so an unusual
+  refused, and so are deleting or moving notes and edits to `Preferences.md`. The rules match how a command is written, so an unusual
   spelling may only be stopped by the permission prompt. Read what it asks before you allow it.
-- **Messages are not lost.** One that arrives while the coordinator is closed or waiting for you is
-  kept in `Inbox/Reports` until it reads it.
+- **Messages are not lost.** Each is saved in `Inbox/Reports`, and the coordinator is told to look. If it is
+  waiting for you, it is told again once it is free; if it is closed, the Inbox says that messages wait.
 - Notes are plain Markdown in your vault. If the vault syncs somewhere, so do they. The coordinator is
   told never to write passwords or keys in them.
 

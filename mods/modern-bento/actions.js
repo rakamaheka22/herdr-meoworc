@@ -13,7 +13,9 @@ Before you start, read these if they exist:
 - ${folder}/Preferences.md (how the person likes to work)
 
 You work for a coordinator. When you finish, or need a decision you should not make alone, report to it with:
-sh ${quoted(`${folder}/report.sh`)} "${worker.name}: what happened or what you need"
+sh ${quoted(`${folder}/report.sh`)} <<'REPORT'
+${worker.name}: what happened or what you need
+REPORT
 Then wait. Do not write in ${folder} yourself.`;
 }
 
@@ -28,10 +30,13 @@ export function makeActions(io) {
     try { await io.write(card.name, next, card.text); } catch { throw new Error(CHANGED); }
   }
 
-  /** The choice is already saved by now: a failure here must not look like "try again". */
+  /** Saves the message first and only then tells the coordinator to look, so none is lost or doubled. */
   async function finish(card, message) {
+    try { await io.leave(message); } catch (e) {
+      throw new Error(`This is saved in the card, but the coordinator could not be told: ${e.message}`);
+    }
     try { await io.archive(card.name); } catch { /* it stays in Inbox, marked, and is not listed */ }
-    try { await io.send(message); } catch { await io.leave(message); }
+    io.nudge();
   }
 
   async function answer(card, text) {
@@ -51,26 +56,34 @@ export function makeActions(io) {
     /** Opens a plan's workers. Marking the card comes first, so a second click finds it taken. */
     async start(shown) {
       const card = parseCard(shown.name, shown.text);
-      const may = canStart(card, io.running());
-      if (!may.ok) throw new Error(may.reason);
+      const check = () => { const may = canStart(card, io.running()); if (!may.ok) throw new Error(may.reason); };
+      check();
       for (const w of card.workers) {
         if (!(await io.isFolder(w.folder))) throw new Error(`There is no folder at ${w.folder}.`);
       }
-      await close(shown, (t) => withStarted(t, io.now()));
-
+      check(); // again, and with nothing awaited before the places are taken: another plan may have started
+      const release = io.reserve(card.workers.length);
       const opened = [], failed = [];
-      for (const w of card.workers) {
-        try {
-          const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: [w.agent], task: firstMessage(w, io.folder), focus: false });
-          opened.push(`${w.name} (${terminal})`);
-        } catch { failed.push(w.name); }
+      let reason = "", marked;
+      try {
+        await close(shown, (t) => (marked = withStarted(t, io.now())));
+        for (const w of card.workers) {
+          try {
+            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: [w.agent], task: firstMessage(w, io.folder), focus: false }, release);
+            opened.push(`${w.name} (${terminal})`);
+          } catch (e) { failed.push(w.name); reason ||= e.message; }
+        }
+      } finally { release(); }
+      if (!opened.length) {
+        await io.write(card.name, shown.text, marked); // so that Start can be pressed again
+        throw new Error(`Nothing was opened: ${reason}`);
       }
       await finish(card, [
         `The person started your plan "${card.title}".`,
         opened.length ? `Workers: ${opened.join(", ")}.` : "",
         failed.length ? `These could not be opened: ${failed.join(", ")}.` : "",
       ].filter(Boolean).join(" "));
-      return { failed };
+      return { failed, reason };
     },
   };
 }

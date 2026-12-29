@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { coordinatorPlan, localSpace, mailStep,
   counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
@@ -309,4 +309,37 @@ test("the Inbox follows a chosen tab too, and switching between it and the Board
   const go = (...seen) => { let state = null; return seen.map(([page, tab, agentTab]) => { const r = pageStep(state, { page, tab, agentTab, ...all }); state = r.state; return r.open; }); };
   assert.deepEqual(go(["inbox", "a", "a"], ["inbox", "b", "a"]), [null, "b"]);
   assert.deepEqual(go(["board", "a", "b"], ["inbox", "a", "b"], ["board", "a", "b"], ["board", "b", "b"]), [null, null, null, null]);
+});
+
+test("the coordinator is nudged once it is free, not over and over", () => {
+  let state = null;
+  const at = (now, files, status) => { const r = mailStep(state, { now, files, status }); state = r.state; return r.nudge; };
+  assert.equal(at(0, ["a"], "blocked"), false);
+  assert.equal(at(60_000, ["a"], "blocked"), false);
+  assert.equal(at(61_000, ["a"], "idle"), true);
+  assert.equal(at(66_000, ["a"], "idle"), false); // it was told
+  assert.equal(at(400_000, ["a"], "done"), true); // still there: once more
+  assert.equal(at(401_000, [], "idle"), false);
+  assert.equal(at(402_000, ["b"], "idle"), false); // the sender nudges first
+  assert.equal(at(420_000, ["b"], "working"), false); // it may be reading them now
+  assert.equal(at(425_000, ["b"], null), false); // not running
+  assert.equal(at(430_000, ["b"], "idle"), true);
+});
+
+test("new work opens in a space on this computer", () => {
+  const s = (id, machine, active = false) => ({ id, machine, active });
+  assert.equal(localSpace([s("a", null), s("b", null, true)]), "b");
+  assert.equal(localSpace([s("a", "server", true), s("b", null)]), "b");
+  assert.equal(localSpace([s("a", "server", true)]), null);
+  assert.equal(localSpace([]), null);
+});
+
+test("the coordinator is shown while its program runs, and continues only a conversation it had", () => {
+  const h = { coordinator: "t1", talked: true, seen: true };
+  assert.deepEqual(coordinatorPlan(h, { shell: false }), { show: true, again: true }); // a trust prompt, however old
+  assert.deepEqual(coordinatorPlan(h, { shell: true }), { show: false, again: true });
+  assert.deepEqual(coordinatorPlan(h, null), { show: false, again: true });
+  assert.equal(coordinatorPlan({ ...h, talked: false }, null).again, false); // closed before a word was said
+  assert.equal(coordinatorPlan({ ...h, seen: false }, null).again, false); // the last start ended at once
+  assert.deepEqual(coordinatorPlan({}, null), { show: false, again: false });
 });

@@ -15,14 +15,14 @@ You run in the harness folder, inside the person's notes vault. Everything you w
 - Never write passwords, tokens or keys in any note or card.
 - Do not read the rest of the vault unless the person asks for it.
 - For files, use only the Read, Glob, Grep, Write and Edit tools. Never read or write a file through the
-  shell: no `cat`, `ls`, `tail`, `sed` or heredoc. Run each shell command by itself, never joined with
+  shell: no `cat`, `ls`, `tail` or `sed`. Never delete or move a note or card. Run each shell command by itself, never joined with
   `;` or `&&`. This holds here even where other instructions say to batch commands: anything else
   stops you at a permission prompt until the person comes back.
 - Do not poll or wait in a loop. When you have nothing to do, stop; you are told when something happens.
 
 ## When you start, and whenever a message arrives
 
-Run `sh unread.sh` first. It prints what you missed while you were away or busy.
+Run `sh unread.sh` first. Every message is kept there; what you see typed is only a note that one waits.
 Messages from the Inbox begin with "Inbox answer to", "The person started" or "The person dismissed".
 Messages from workers begin with "Report from" and their address, such as t5.
 
@@ -73,8 +73,16 @@ Finished work uses `kind: done`: what changed, how it was checked, and what is l
 
 ## Workers
 
-- Message one with `sh tell.sh t5 'your message'`. If it says "Not sent", the worker ended or waits
-  for the person in its terminal; tell the person instead of trying again.
+- Message one as below, with the quotes around MESSAGE, so that every character arrives as written.
+  If it says "Not sent", the worker ended or waits for the person in its terminal; tell the person
+  instead of trying again. If it says "Not sure", look at its screen first.
+
+  ```
+  sh tell.sh t5 <<'MESSAGE'
+  your message
+  MESSAGE
+  ```
+
 - See who runs with `hc ls`, and a worker's screen with `hc read t5`.
 - When an answer arrives for a worker's question, pass it on in full.
 - Check a worker's claim before you call it done: ask what it ran and what the result was.

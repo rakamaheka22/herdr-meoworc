@@ -1,10 +1,9 @@
-import { agents, appHome, exec, notify, panes, run, spaces } from "herdr";
+import { agents, appHome, checking, notify, panes, run } from "herdr";
 import { coordinatorArgs } from "./coordinator-args.js";
-import { createHarness, folderExists, harness, saveCoordinator, unreadCount } from "./harness.js";
+import { createHarness, folderExists, harness, newLocalTab, nudge, save, saveCoordinator, unread } from "./harness.js";
+import { coordinatorPlan, mailStep } from "./model.js";
 import { openSetup } from "./setup.js";
 import { showPage } from "./ui.js";
-
-const STARTING = 15_000; // ms an agent may take before it reports a status
 
 /** The running coordinator as an agent, or null. */
 export const coordinator = () => agents().find((a) => a.address === harness()?.coordinator) ?? null;
@@ -20,12 +19,13 @@ export async function openCoordinator() {
     if (!h) return openSetup();
     if (!(await folderExists(h.folder))) return showPage("inbox"); // it says what is wrong
     const pane = panes().find((p) => p.terminal && p.terminal === h.coordinator);
-    const young = Date.now() - (h.startedAt ?? 0) < STARTING;
-    if (coordinator() || (pane && young && !pane.program?.shell)) {
+    // One that has not reported a status may be at a question, such as whether to trust the folder.
+    const plan = coordinatorPlan(h, pane ? { shell: pane.program?.shell === true } : null);
+    if (plan.show || coordinator()) {
       showPage("work");
       return run("pane.focus", { terminal: h.coordinator });
     }
-    await start(h, young);
+    await start(h, plan.again);
   } catch (e) {
     notify({ title: "The coordinator could not be opened", body: e.message });
   } finally {
@@ -33,18 +33,33 @@ export async function openCoordinator() {
   }
 }
 
-/** `failed`: the last start ended at once, as `--continue` does without an earlier conversation. */
-async function start(h, failed) {
+async function start(h, again) {
   const cut = h.folder.lastIndexOf("/");
   await createHarness(h.folder.slice(0, cut), h.folder.slice(cut + 1)); // brings its scripts up to date
-  const again = Boolean(h.startedAt) && !failed;
   const tab = {
     name: "Coordinator", folder: h.folder,
     argv: coordinatorArgs({ again, instructions: `${appHome()}/mods/modern-bento/coordinator.md` }),
-    ...((await unreadCount(h.folder)) > 0 ? { task: "Run sh unread.sh and carry on from there." } : {}),
+    ...((await unread(h.folder)).length ? { task: "Run sh unread.sh and carry on from there." } : {}),
   };
   showPage("work");
-  const r = await exec("herdr-app", ["do", spaces().length ? "tab.new" : "space.new", JSON.stringify(tab)], { timeout: 20_000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Herdr could not open a tab.");
-  await saveCoordinator(JSON.parse(r.stdout).terminal);
+  await saveCoordinator(await newLocalTab(tab));
+}
+
+/** Notes how the coordinator is doing and tells it about messages it missed. The top bar runs
+ *  it, as the one part always on screen. */
+export function followCoordinator(cx) {
+  let mail = null, busy = false;
+  cx.timer.every(5000, async () => {
+    const h = harness();
+    if (!h || busy || checking()) return;
+    busy = true;
+    try {
+      const status = coordinator()?.status ?? null;
+      const talked = h.talked || status === "working" || status === "done";
+      if (status && (!h.seen || talked !== h.talked)) save({ seen: true, talked });
+      const step = mailStep(mail, { now: Date.now(), files: await unread(h.folder), status });
+      mail = step.state;
+      if (step.nudge) await nudge();
+    } catch { /* the folder is away: the Inbox says so */ } finally { busy = false; }
+  });
 }

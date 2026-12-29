@@ -4,6 +4,7 @@ import { checking, keys, layout, panes, run, settings, spaces, window } from "he
 import { C } from "./palette.js";
 import { counts, longestWaiting, paneName, shortcut } from "./model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
+import { followCoordinator } from "./coordinator.js";
 import { Watch } from "./watch.js";
 import { badge, findNode, icon, page, stop } from "./ui.js";
 
@@ -12,6 +13,7 @@ const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the
 export class TopBar {
   constructor(cx) {
     this.watch = new Watch(cx);
+    followCoordinator(cx);
   }
 
   /** Hides the Activity card on a narrow canvas. Runs only when the line is crossed. */
