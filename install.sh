@@ -25,7 +25,7 @@ if [ "${1:-}" = --uninstall ]; then
   [ $ours = yes ] || fail "Nothing removed: $mod was not installed by this script."
   # Herdr keeps the last good copy of a layout that vanishes, and would be stuck on it.
   if grep -Eq "\"layout\"[[:space:]]*:[[:space:]]*\"$name\"" "$home/shared.json" 2>/dev/null; then
-    fail "Nothing removed: Modern Bento is showing. Switch to another layout first (ctrl-shift-l)."
+    fail "Nothing removed: Modern Bento is showing. Switch to another layout first: herdr-app do layout.switch '{\"name\":\"main\"}'"
   fi
   rm -f "$layout.json" "$layout.svg" "$home/layouts/.state/$name.json"
   rm -rf "$mod" "$home/data/$name"
@@ -55,6 +55,7 @@ cp "$src/layouts/$name.json" "$layout.json"
 cat <<TEXT
 Installed Modern Bento. Your current layout has not changed.
   Show it:   herdr-app do layout.switch '{"name":"$name"}'
-  Go back:   ctrl-shift-l
+  Go back:   herdr-app do layout.switch '{"name":"main"}'
+  Next one:  cmd-shift-l on macOS, ctrl-shift-l elsewhere
   In trouble: ctrl-alt-shift-escape returns to Herdr's own layout
 TEXT

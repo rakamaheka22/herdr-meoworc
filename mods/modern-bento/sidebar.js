@@ -1,50 +1,15 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, focused, openOverlay, run, setAgentOrder, setShared, shared, window } from "herdr";
+import { openOverlay, run, window } from "herdr";
 import { C } from "./palette.js";
-import { agentOrder, counts, pageStep, record, snapshot } from "./model.js";
+import { counts } from "./model.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
-import { icon, newWorker, openTab, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
+import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
-export const HISTORY = "modern-bento.history";
-
-/** Always on screen, so it also keeps the history and follows tab changes. */
+/** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
   constructor(cx) {
-    this.board = cx.focus_handle();
     this.commits = new Commits(cx);
-  }
-
-  watch(rows, list, cx) {
-    if (checking()) return;
-
-    const order = agentOrder(rows, list);
-    if (order.join() !== this.order) {
-      this.order = order.join();
-      setAgentOrder(order);
-    }
-
-    const now = snapshot(everyone());
-    if (this.seen) {
-      const before = shared(HISTORY);
-      const after = record(before, this.seen, now, Date.now());
-      if (after !== before) setShared(HISTORY, after);
-    }
-    this.seen = now;
-
-    const tab = rows.find((r) => r.active)?.id ?? null;
-    const agentTab = list.find((a) => a.address === focused()?.agent)?.tab ?? null;
-    const step = pageStep(this.step, { page: page(), tab, agentTab });
-    this.step = step.state;
-    if (step.open) openTab(step.open);
-
-    // Nothing on an agentless Board takes the keyboard, and a hidden shell must not get it.
-    // Herdr hands the keyboard to that shell just after the page changes, so take it later.
-    const alone = page() === "board" && list.length === 0;
-    if (alone && !this.alone) {
-      for (const ms of [50, 300]) cx.timer.after(ms, () => { if (this.alone) this.board.focus(); });
-    }
-    this.alone = alone;
   }
 
   row(r) {
@@ -99,15 +64,13 @@ export class Sidebar {
   }
 
   render(cx) {
-    const list = agents();
     const rows = crewRows();
-    this.watch(rows, list, cx);
     const count = counts(everyone());
     this.commits.watch(rows, cx);
     const w = window();
     const lights = w?.platform === "macos" && !w.fullscreen;
     const onBoard = page() !== "work";
-    return v_flex().size_full().min_h(0).track_focus(this.board)
+    return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
         .child(image("mods/modern-bento/icons/logo.png").w(23).h(26).flex_none())
         .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))

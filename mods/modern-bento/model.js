@@ -179,16 +179,22 @@ export function agentOrder(rows, agents) {
 }
 
 /** Decides when a tab change should open the Work page.
- *  Arriving on the Board, Herdr itself moves to the agent shown there: `settle` is
- *  the tab it may move to, once, without that counting as the person's choice. */
-export function pageStep(state, { page, tab, agentTab }) {
-  if (page !== "board") return { state: { page, tab, settle: null }, open: null };
-  if (state?.page !== "board") {
-    return { state: { page, tab, settle: tab === agentTab ? null : agentTab }, open: null };
-  }
-  if (tab === state.tab) return { state, open: null };
-  const open = tab && tab !== state.settle ? tab : null;
-  return { state: { page, tab, settle: null }, open };
+ *  On the Board, Herdr itself moves to the agent shown there: on arrival, when the first
+ *  agent starts, and when the shown one ends. `settle` is the tab it may move to, once,
+ *  without that counting as the person's choice.
+ *  `tabs` are all open tabs, `agentTabs` those with an agent. */
+export function pageStep(state, { page, tab, agentTab, agentTabs, tabs }) {
+  const next = (settle) => ({ page, tab, agentTabs, settle: settle === tab ? null : settle });
+  if (page !== "board") return { state: next(null), open: null };
+  if (state?.page !== "board") return { state: next(agentTab), open: null };
+
+  const was = state.tab;
+  const ended = was && (!tabs.includes(was) || (state.agentTabs.includes(was) && !agentTabs.includes(was)));
+  const first = state.agentTabs.length === 0 && agentTabs.length > 0;
+  if (tab === was) return { state: next(ended || first ? agentTab : state.settle), open: null };
+
+  const moved = !tab || ended || tab === state.settle || (first && tab === agentTab);
+  return { state: next(null), open: moved ? null : tab };
 }
 
 const BUBBLE_ORDER = ["working", "idle", "needs"]; // left, right, below; later ones draw on top

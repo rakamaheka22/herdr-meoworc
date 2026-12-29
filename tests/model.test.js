@@ -117,8 +117,10 @@ test("agentOrder follows row order, two agents in one tab included", () => {
 // Feeds a sequence of sightings through pageStep; returns which tabs it opened.
 const walk = (...seen) => {
   let state, opened = [];
+  // Every tab stays open and every agent keeps running throughout.
+  const tabs = [...new Set(seen.map((x) => x[1]).filter(Boolean))], agentTabs = [...new Set(seen.map((x) => x[2]).filter(Boolean))];
   for (const [page, tab, agentTab] of seen) {
-    const r = pageStep(state, { page, tab, agentTab });
+    const r = pageStep(state, { page, tab, agentTab, agentTabs, tabs });
     state = r.state;
     opened.push(r.open);
   }
@@ -272,4 +274,32 @@ test("workerRows gives every agent its own details, also two in one tab", () => 
 test("byUrgency lists who needs you first and plain terminals last", () => {
   const rows = ["idle", null, "working", "blocked", "done"].map((status, id) => ({ kind: "tab", id, status }));
   assert.deepEqual(byUrgency([{ kind: "space" }, ...rows]).map((r) => r.status), ["blocked", "done", "working", "idle", null]);
+});
+
+// [tab, agentTab, every tab with an agent, every tab]
+function onBoard(...sightings) {
+  let state = null; const opened = [];
+  for (const [tab, agentTab, agentTabs, tabs] of sightings) {
+    const r = pageStep(state, { page: "board", tab, agentTab, agentTabs, tabs });
+    state = r.state; if (r.open) opened.push(r.open);
+  }
+  return opened;
+}
+
+test("the Board stays when its tab closes and Herdr moves on", () => {
+  assert.deepEqual(onBoard(["a", "a", ["a", "b"], ["a", "b"]], ["b", "b", ["b"], ["b"]]), []);
+});
+test("the Board stays when its agent exits, at once or a moment later", () => {
+  assert.deepEqual(onBoard(["a", "a", ["a", "b"], ["a", "b"]], ["b", "b", ["b"], ["a", "b"]]), []);
+  assert.deepEqual(onBoard(["a", "a", ["a", "b"], ["a", "b"]], ["a", "b", ["b"], ["a", "b"]], ["b", "b", ["b"], ["a", "b"]]), []);
+});
+test("the Board stays when the first agent starts in another tab", () => {
+  assert.deepEqual(onBoard(["a", null, [], ["a", "b"]], ["b", "b", ["b"], ["a", "b"]]), []);
+  assert.deepEqual(onBoard(["a", null, [], ["a", "b"]], ["a", "b", ["b"], ["a", "b"]], ["b", "b", ["b"], ["a", "b"]]), []);
+});
+test("a choice still opens Work while agents come and go", () => {
+  const all = ["a", "b", "c"];
+  assert.deepEqual(onBoard(["a", "a", ["a", "b"], all], ["b", "b", ["a", "b"], all]), ["b"]);
+  assert.deepEqual(onBoard(["a", "a", ["a", "b"], all], ["b", "b", ["b"], all], ["c", "b", ["b"], all]), ["c"]);
+  assert.deepEqual(onBoard(["a", null, [], all], ["c", null, [], all]), ["c"]);
 });

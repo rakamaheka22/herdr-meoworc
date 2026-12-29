@@ -4,11 +4,16 @@ import { checking, keys, layout, panes, run, settings, spaces, window } from "he
 import { C } from "./palette.js";
 import { counts, longestWaiting, paneName, shortcut } from "./model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
+import { Watch } from "./watch.js";
 import { badge, findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
 
 export class TopBar {
+  constructor(cx) {
+    this.watch = new Watch(cx);
+  }
+
   /** Hides the Activity card on a narrow canvas. Runs only when the line is crossed. */
   resized(width) {
     const wide = width / (settings().zoom ?? 1) >= ACTIVITY_NEEDS;
@@ -69,11 +74,16 @@ export class TopBar {
       .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11.5).child(hint)));
   }
 
-  render() {
+  render(cx) {
+    this.watch.update(cx);
+    const alone = findNode(layout(), "sidebar")?.hidden === true;
+    const w = window();
+    const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here
     const { title, branch } = this.title();
     const work = page() === "work";
-    return h_flex().id("topbar").size_full().px(8).gap(10).items_center()
+    return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.board)
       .on_size_change(({ width }) => this.resized(width))
+      .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(work ? 20 : 26).font_semibold().text_color(C.charcoal).truncate().child(title))
         .when(Boolean(branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)

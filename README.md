@@ -21,7 +21,8 @@ herdr-app do layout.switch '{"name":"modern-bento"}'
 ```
 
 This copies one layout and one mod into `~/.config/herdr-app` (or `HERDR_APP_HOME`). Your
-other layouts, keys and settings are not touched. `ctrl-shift-l` switches back, and
+other layouts, keys and settings are not touched. To go back, run the same command
+with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for the next layout.
 `ctrl-alt-shift-escape` always returns to Herdr's own layout.
 
 Run `install.sh` again to update. It replaces the installed copy, so make changes here
@@ -30,7 +31,7 @@ rather than there. To remove it, switch to another layout and run `sh install.sh
 ## Good to know
 
 - **Finished** and **Activity** count only while this layout is open, because Herdr keeps no
-  history. They store daily totals for 14 days, never names or terminal text. Uninstalling
+  history. They store daily totals for the last 14 days with activity, never names or terminal text. Uninstalling
   leaves those totals in Herdr's `shared.json`.
 - The task is the terminal's title, which agents such as Claude Code keep up to date. The commit
   is the latest one in the agent's folder, whoever made it, read with `git log` every 15 seconds.

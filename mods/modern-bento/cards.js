@@ -4,7 +4,7 @@ import { agents, focused, panes, run, settings, shared } from "herdr";
 import { C } from "./palette.js";
 import { bubbles, byUrgency, counts, dots, paneName, today } from "./model.js";
 import { bubbleChart, dotMatrix, KIND, pillBar } from "./charts.js";
-import { HISTORY } from "./sidebar.js";
+import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { cardHeader, newWorker, pill, programIcon, showPage, STATUS, statusBadge, icon } from "./ui.js";
 
@@ -132,7 +132,8 @@ export class TerminalHead {
     const agent = agents().find((a) => a.address === focused()?.agent);
     const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.card);
     if (!agent) {
-      return row.child(div().flex_1().child(cardHeader("No agent running", "terminal", { dark: true })))
+      const left = panes().find((p) => p.terminal === focused()?.agent); // the shell of an agent that ended
+      return row.child(div().flex_1().min_w(0).child(cardHeader(paneName(left) ?? "No agent running", "terminal", { dark: true })))
         .child(pill("terminal-new", "New worker", { bg: C.charcoalRaised, fg: C.card, hover: "#444448", icon: "plus", onClick: newWorker }));
     }
     const [label, color] = STATUS[agent.status];
