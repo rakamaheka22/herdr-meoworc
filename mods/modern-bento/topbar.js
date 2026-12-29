@@ -1,9 +1,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
+import { checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
 import { C } from "./palette.js";
 import { counts, longestWaiting, paneName, shortcut } from "./model.js";
-import { badge, findNode, icon, page, showPage, stop } from "./ui.js";
+import { crewRows, everyone, openWorker } from "./crew.js";
+import { badge, findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
 
@@ -42,7 +43,7 @@ export class TopBar {
   }
 
   bell() {
-    const list = agents();
+    const list = everyone();
     const waiting = counts(list).needs;
     const label = waiting === 0 ? "No agent needs you" : "Go to the agent that has waited longest";
     const bell = h_flex().id("bell").size(40).relative().flex_none().items_center().justify_center().rounded_full().bg(C.card)
@@ -51,10 +52,10 @@ export class TopBar {
     if (!waiting) return bell;
     return bell.cursor_pointer().hover((s) => s.opacity(0.8))
       .on_click(() => {
-        const terminal = longestWaiting(agents());
+        const terminal = longestWaiting(everyone());
         if (!terminal) return;
-        showPage("work");
-        run("agent.focus", { terminal });
+        const row = crewRows().find((r) => r.address === terminal);
+        if (row) openWorker(row.kind === "tab" ? { ...row, kind: "agent" } : row);
       })
       .child(div().absolute().top(-4).right(-4).child(badge(waiting)));
   }

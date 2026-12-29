@@ -75,8 +75,69 @@ export function paneName(pane) {
   return pane.name || title || pane.program?.name || null;
 }
 
-/** The sidebar: machines (only if several), their spaces, and every tab. */
-export function workerRows(spaces, panes, machines) {
+/** What an agent says it is doing: its terminal's title, without the spinner in front.
+ *  Null when the title only repeats a name, a folder or a shell prompt. */
+export function taskText(title, names) {
+  const text = (title ?? "").replace(/^[^\p{L}\p{N}/~"'([#@]+/u, "").trim();
+  if (!text || /^[~/]/.test(text) || /^\S+@\S+:/.test(text)) return null;
+  return names.some((n) => n?.toLowerCase() === text.toLowerCase()) ? null : text;
+}
+
+/** Time since `ms`, as short as it gets. */
+export function ago(ms, now) {
+  if (ms == null) return "";
+  const min = Math.floor((now - ms) / 60e3);
+  return min < 1 ? "now" : min < 60 ? `${min}m` : min < 48 * 60 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
+}
+
+const look = (program) => ({ icon: program?.icon ?? null, tint: program?.tint ?? true });
+
+/** Every agent that has a pane, with what the lists show about it. */
+export function workers(agents, panes, spaces) {
+  const tabs = new Map(spaces.flatMap((s) => s.tabs.map((t) => [t.id, { ...t, machine: s.machine, place: s.name }])));
+  return agents.map((a) => {
+    const tab = tabs.get(a.tab);
+    const name = a.pane_name || (tab?.named ? tab.name : null) || a.program.name;
+    return {
+      address: a.address, tab: a.tab, status: a.status, since: a.since, name, place: tab?.place ?? "",
+      task: taskText(a.title, [a.address, name, a.program.name]),
+      cwd: panes.find((p) => p.pane === a.pane)?.cwd ?? null, machine: tab?.machine ?? null, ...look(a.program),
+    };
+  });
+}
+
+/** Live terminals without a pane: what an agent started, under that agent's tab, and
+ *  agents sent to the background (`tab` null). Plain terminals there are left out. */
+export function helpers(terminals, panes) {
+  const byAddress = new Map(terminals.map((k) => [k.address, k]));
+  const tabs = new Map(panes.map((p) => [p.terminal, p.tab]));
+  const out = [];
+  for (const k of terminals) {
+    if (k.state !== "live" || tabs.has(k.address)) continue;
+    let depth = 0, up = k;
+    const seen = new Set();
+    while (up?.parent && !tabs.has(up.address) && !seen.has(up.address)) {
+      seen.add(up.address);
+      up = byAddress.get(up.parent) ?? { address: up.parent };
+      depth++;
+    }
+    const tab = tabs.get(up.address) ?? null;
+    const status = { error: "blocked", done: "idle" }[k.status] ?? k.status ?? null;
+    if (!tab && !status) continue;
+    const name = k.name || k.template || k.program?.name || k.address;
+    const slash = k.address.lastIndexOf("/"); // "machine/t1" on another machine
+    out.push({
+      address: k.address, tab, depth: tab ? depth : 0, status, since: k.status_ms ?? k.created_ms ?? null, name, place: "",
+      task: taskText(k.title, [k.address, name, k.program?.name]),
+      cwd: k.cwd ?? null, machine: slash > 0 ? k.address.slice(0, slash) : null, ...look(k.program),
+    });
+  }
+  return out;
+}
+
+/** The sidebar: machines (only if several), their spaces, every tab, and under a tab
+ *  its other agents and its helpers. `crew` is workers(), `extra` is helpers(). */
+export function workerRows(spaces, panes, machines, extra = [], crew = []) {
   const rows = [];
   let machine;
   for (const s of spaces) {
@@ -86,16 +147,30 @@ export function workerRows(spaces, panes, machines) {
     }
     rows.push({ kind: "space", id: s.id, name: s.name });
     for (const t of s.tabs) {
+      const mine = crew.filter((w) => w.tab === t.id);
+      const lead = mine.find((w) => w.status === t.status) ?? mine[0];
       const own = panes.filter((p) => p.tab === t.id);
       const pane = own.find((p) => t.status && p.status === t.status) ?? own[0];
       rows.push({
-        kind: "tab", id: t.id, space: s.id, status: t.status, active: s.active === true && t.active,
-        name: t.named ? t.name : paneName(pane) ?? t.name,
-        icon: pane?.program?.icon ?? null, tint: pane?.program?.tint ?? true,
+        address: null, task: null, since: null, cwd: null, machine: s.machine, ...look(pane?.program), ...lead,
+        kind: "tab", id: t.id, space: s.id, place: s.name, status: t.status, active: s.active === true && t.active,
+        name: lead?.name ?? (t.named ? t.name : paneName(pane) ?? t.name),
       });
+      for (const w of mine) if (w !== lead) rows.push({ ...w, kind: "agent", depth: 1 });
+      for (const h of extra) if (h.tab === t.id) rows.push({ ...h, kind: "helper", place: s.name });
     }
   }
+  const loose = extra.filter((h) => !h.tab);
+  if (loose.length) rows.push({ kind: "machine", name: "In the background" }, ...loose.map((h) => ({ ...h, kind: "helper" })));
   return rows;
+}
+
+const URGENCY = ["blocked", "done", "working", "idle"];
+
+/** The rows that are workers, most urgent first; plain terminals last. */
+export function byUrgency(rows) {
+  const rank = (r) => (URGENCY.includes(r.status) ? URGENCY.indexOf(r.status) : URGENCY.length);
+  return rows.filter((r) => ["tab", "agent", "helper"].includes(r.kind)).sort((a, b) => rank(a) - rank(b));
 }
 
 export function agentOrder(rows, agents) {

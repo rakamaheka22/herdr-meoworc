@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles,
+  counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
 
@@ -190,4 +190,86 @@ test("neighbouring bubbles overlap slightly whatever their sizes", () => {
       assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r, `${c}: ${a.kind} and ${b.kind}`);
     }));
   }
+});
+
+// Terminals without a pane: helpers an agent started, or ones sent to the background.
+const term = (address, parent, more = {}) => ({ address, parent, state: "live", status: null, status_ms: null, name: null, program: { name: "Pi", icon: "pi.svg", tint: true }, ...more });
+
+test("helpers finds what has no pane, under the tab of the agent that started it", () => {
+  const own = [{ terminal: "t1", tab: "A" }];
+  const out = helpers([
+    term("t1", null, { status: "working" }),
+    term("t2", "t1", { status: "error", status_ms: 5, name: "tests" }),
+    term("t3", "t2"),
+    term("t4", "t1", { state: "exited", status: "blocked" }),
+    term("t5", null, { status: "done" }),
+    term("t6", null),
+  ], own);
+  assert.deepEqual(out.map((h) => [h.address, h.name, h.status, h.since, h.tab, h.depth]), [
+    ["t2", "tests", "blocked", 5, "A", 1],
+    ["t3", "Pi", null, null, "A", 2],
+    ["t5", "Pi", "idle", null, null, 0],
+  ]);
+});
+
+test("a helper that never changed status is timed from its start", () => {
+  const [h] = helpers([term("t2", "t1", { status: "working", created_ms: 7 })], [{ terminal: "t1", tab: "A" }]);
+  assert.equal(h.since, 7);
+});
+
+test("helpers survives terminals that name each other as parent", () => {
+  assert.deepEqual(helpers([term("a", "b"), term("b", "a")], []), []);
+});
+
+test("workerRows puts helpers under their tab and the rest in the background", () => {
+  const extra = [{ address: "t2", tab: "A", depth: 1, name: "x" }, { address: "t9", tab: null, depth: 0, name: "y" }];
+  const rows = workerRows([{ id: "s", name: "s", active: true, machine: null, tabs: [
+    { id: "A", name: "a", named: true, active: true, status: null }, { id: "B", name: "b", named: true, active: false, status: null }] }], [], [{ name: null }], extra);
+  assert.deepEqual(rows.map((r) => [r.kind, r.name]),
+    [["space", "s"], ["tab", "a"], ["helper", "x"], ["tab", "b"], ["machine", "In the background"], ["helper", "y"]]);
+});
+
+test("taskText keeps what the agent says it is doing and drops the rest", () => {
+  assert.equal(taskText("✳ Fix the login test", ["Claude Code"]), "Fix the login test");
+  assert.equal(taskText("⠐ Fix the login test", []), "Fix the login test");
+  assert.equal(taskText("✳ claude code", ["Claude Code"]), null);
+  for (const t of ["", null, undefined, "✳ ", "~/code/api", "/Users/me", "me@mac:~/code", "t1a"]) assert.equal(taskText(t, ["t1a"]), null, String(t));
+  assert.equal(taskText("Перевести текст", []), "Перевести текст");
+});
+
+test("ago is short, and empty when the time is unknown", () => {
+  const now = 1e12, min = 60e3;
+  assert.deepEqual([0, 59e3, min, 59 * min, 60 * min, 47 * 60 * min, 48 * 60 * min].map((d) => ago(now - d, now)), ["now", "now", "1m", "59m", "1h", "47h", "2d"]);
+  assert.equal(ago(now + 5000, now), "now"); // another machine's clock runs ahead
+  assert.equal(ago(null, now), "");
+});
+
+const pi = { name: "Pi", icon: "pi.svg", tint: true };
+const crewSpaces = [{ id: "s", name: "api", active: true, machine: "vps", tabs: [
+  { id: "A", name: "1", named: false, active: true, status: "blocked" }, { id: "B", name: "login", named: true, active: false, status: "idle" }, { id: "C", name: "3", named: false, active: false, status: null }] }];
+const crewPanes = [
+  { pane: "p1", terminal: "t1", tab: "A", cwd: "/a", status: "working", program: pi, title: "one" }, { pane: "p2", terminal: "t2", tab: "A", cwd: "/b", status: "blocked", program: pi, title: "two" },
+  { pane: "p3", terminal: "t3", tab: "B", cwd: "/a", status: "idle", program: pi, title: "" }, { pane: "p4", terminal: "t4", tab: "C", cwd: "/a", status: null, program: { name: "zsh" }, title: "" }];
+const crewAgents = [
+  { address: "t1", pane: "p1", tab: "A", status: "working", since: 1, program: pi, title: "one", pane_name: null },
+  { address: "t2", pane: "p2", tab: "A", status: "blocked", since: 2, program: pi, title: "two", pane_name: "db" },
+  { address: "t3", pane: "p3", tab: "B", status: "idle", since: null, program: pi, title: "", pane_name: null }];
+
+test("workers says who, where, since when and on what", () => {
+  const [one, two, three] = workers(crewAgents, crewPanes, crewSpaces);
+  assert.deepEqual([one.address, one.name, one.task, one.since, one.cwd, one.machine], ["t1", "Pi", "one", 1, "/a", "vps"]);
+  assert.equal(two.name, "db");
+  assert.deepEqual([three.name, three.task], ["login", null]);
+});
+
+test("workerRows gives every agent its own details, also two in one tab", () => {
+  const rows = workerRows(crewSpaces, crewPanes, [{ name: null }], [], workers(crewAgents, crewPanes, crewSpaces)).slice(1);
+  assert.deepEqual(rows.map((r) => [r.kind, r.name, r.address, r.status, r.task]), [
+    ["tab", "db", "t2", "blocked", "two"], ["agent", "Pi", "t1", "working", "one"],
+    ["tab", "login", "t3", "idle", null], ["tab", "zsh", null, null, null]]);
+});
+
+test("byUrgency lists who needs you first and plain terminals last", () => {
+  const rows = ["idle", null, "working", "blocked", "done"].map((status, id) => ({ kind: "tab", id, status }));
+  assert.deepEqual(byUrgency([{ kind: "space" }, ...rows]).map((r) => r.status), ["blocked", "done", "working", "idle", null]);
 });

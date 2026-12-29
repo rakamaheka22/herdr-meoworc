@@ -19,6 +19,19 @@ export function badge(n, { bg = C.lime, fg = C.charcoal } = {}) {
     .bg(bg).text_color(fg).text_size(11).font_semibold().child(String(n));
 }
 
+export const STATUS = {
+  working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime], idle: ["Idle", C.muted],
+};
+
+/** An agent's status in words. Idle stays quiet, on either background. */
+export function statusBadge(status, { dark } = {}) {
+  const [label, color] = STATUS[status] ?? [];
+  if (!label) return div();
+  const quiet = status === "idle";
+  return h_flex().h(18).px(7).flex_none().items_center().rounded_full().text_size(10.5).font_semibold()
+    .bg(quiet ? (dark ? C.charcoalRaised : C.soft) : color).text_color(quiet ? (dark ? "#C9CBD0" : C.label) : C.charcoal).child(label);
+}
+
 export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, onClick }) {
   return h_flex().id(id).h(40).px(14).gap(10).items_center().rounded_full().bg(bg).text_color(fg)
     .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(hover ?? bg)).accessibility_label(label)

@@ -1,9 +1,10 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, focused, machines, openOverlay, panes, run, setAgentOrder, setShared, shared, spaces, window } from "herdr";
+import { agents, checking, focused, openOverlay, run, setAgentOrder, setShared, shared, window } from "herdr";
 import { C } from "./palette.js";
-import { agentOrder, counts, pageStep, record, snapshot, workerRows } from "./model.js";
-import { icon, newWorker, openTab, page, pill, programIcon, showPage, stop } from "./ui.js";
+import { agentOrder, counts, pageStep, record, snapshot } from "./model.js";
+import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
+import { icon, newWorker, openTab, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
 export const HISTORY = "modern-bento.history";
 
@@ -11,6 +12,7 @@ export const HISTORY = "modern-bento.history";
 export class Sidebar {
   constructor(cx) {
     this.board = cx.focus_handle();
+    this.commits = new Commits(cx);
   }
 
   watch(rows, list, cx) {
@@ -22,7 +24,7 @@ export class Sidebar {
       setAgentOrder(order);
     }
 
-    const now = snapshot(list);
+    const now = snapshot(everyone());
     if (this.seen) {
       const before = shared(HISTORY);
       const after = record(before, this.seen, now, Date.now());
@@ -57,26 +59,27 @@ export class Sidebar {
       return div().id(`space-${r.id}`).px(12).pt(10).pb(4).text_size(12).font_semibold().text_color(C.muted).truncate()
         .on_mouse_down("right", menu("space", { id: r.id })).child(r.name);
     }
-    const shown = r.active && page() === "work";
+    const tab = r.kind === "tab";
+    const shown = tab && r.active && page() === "work";
     const ink = shown ? C.charcoal : C.card;
-    return h_flex().id(`tab-${r.id}`).h(34).flex_none().px(12).gap(10).items_center().rounded_full().cursor_pointer()
+    const quiet = shown ? C.label : C.muted;
+    const commit = this.commits.of(r);
+    const meta = facts(r, commit);
+    const tall = Boolean(r.task || meta);
+    const status = STATUS[r.status]?.[0];
+    const line = (text) => div().pl(25).text_size(11.5).text_color(quiet).truncate().child(text);
+    return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(12).py(tall ? 8 : 0).gap(3).justify_center()
+      .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
-      .text_size(13).text_color(ink).accessibility_label(`${r.name}${r.status ? `, ${r.status}` : ""}`).tooltip(r.name)
-      .on_click(() => openTab(r.id)).on_mouse_down("right", menu("tab", { id: r.id, space: r.space }))
-      .child(programIcon(r, 15, ink))
-      .child(div().flex_1().min_w(0).truncate().child(r.name))
-      .child(this.status(r.status));
-  }
-
-  status(status) {
-    if (status === "blocked") {
-      return h_flex().size(18).flex_none().items_center().justify_center().rounded_full().bg(C.lime)
-        .text_color(C.charcoal).text_size(11).font_bold().child("!");
-    }
-    const color = { working: C.lavender, done: C.lime, idle: C.muted }[status];
-    if (!color) return div();
-    const dot = div().size(8).mr(5).flex_none().rounded_full().bg(color);
-    return status === "working" ? dot.loop("opacity", { from: 0.4, to: 1, period: 1400 }) : dot;
+      .accessibility_label([r.name, status, r.task].filter(Boolean).join(", "))
+      .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
+      .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
+      .child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
+        .child(programIcon(r, 15, ink))
+        .child(div().flex_1().min_w(0).truncate().child(r.name))
+        .child(statusBadge(r.status, { dark: !shown })))
+      .when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
+      .when(Boolean(meta), (el) => el.child(line(meta)));
   }
 
   footer(count) {
@@ -97,9 +100,10 @@ export class Sidebar {
 
   render(cx) {
     const list = agents();
-    const rows = workerRows(spaces(), panes(), machines());
+    const rows = crewRows();
     this.watch(rows, list, cx);
-    const count = counts(list);
+    const count = counts(everyone());
+    this.commits.watch(rows, cx);
     const w = window();
     const lights = w?.platform === "macos" && !w.fullscreen;
     const onBoard = page() !== "work";

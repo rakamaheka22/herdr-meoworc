@@ -6,9 +6,10 @@ for whichever one you open.
 
 ![Drawing of the Board](layouts/modern-bento.svg)
 
-- **Sidebar:** every space and tab, with its status. There are no tabs along the top and
+- **Sidebar:** every space, tab and helper agent, with its status, task, latest commit and the
+  time since its status changed. There are no tabs along the top and
   no close buttons; right-click a worker for Rename, Close and the rest.
-- **Board:** agents by status, how many are working, how many finished today, activity
+- **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
@@ -31,6 +32,8 @@ rather than there. To remove it, switch to another layout and run `sh install.sh
 - **Finished** and **Activity** count only while this layout is open, because Herdr keeps no
   history. They store daily totals for 14 days, never names or terminal text. Uninstalling
   leaves those totals in Herdr's `shared.json`.
+- The task is the terminal's title, which agents such as Claude Code keep up to date. The commit
+  is the latest one in the agent's folder, whoever made it, read with `git log` every 15 seconds.
 - An agent appears once its program reports a status. Until then it is listed as a plain terminal.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.

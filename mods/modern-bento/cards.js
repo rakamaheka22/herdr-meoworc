@@ -2,10 +2,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, run, settings, shared } from "herdr";
 import { C } from "./palette.js";
-import { bubbles, counts, dots, paneName, today } from "./model.js";
+import { bubbles, byUrgency, counts, dots, paneName, today } from "./model.js";
 import { bubbleChart, dotMatrix, KIND, pillBar } from "./charts.js";
 import { HISTORY } from "./sidebar.js";
-import { cardHeader, newWorker, pill, programIcon, showPage, icon } from "./ui.js";
+import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
+import { cardHeader, newWorker, pill, programIcon, showPage, STATUS, statusBadge, icon } from "./ui.js";
 
 const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
 
@@ -26,35 +27,57 @@ class Sized {
 }
 
 export class AgentsCard extends Sized {
-  bar(kind, count) {
-    const share = Math.round((count[kind] / count.total) * 100);
-    return v_flex().flex_none().gap(7)
-      .child(h_flex().items_end().justify_between()
-        .child(metric(share, "%", 26))
-        .child(h_flex().gap(6).items_center().text_size(12.5).child(`${KIND[kind].label} · ${count[kind]}`)
-          .child(div().size(8).rounded_full().bg(KIND[kind].bg))))
-      .child(pillBar(count[kind] / count.total, KIND[kind].bg));
+  constructor(cx) {
+    super();
+    this.commits = new Commits(cx);
   }
 
-  render() {
-    const count = counts(agents());
+  share(kind, count) {
+    return v_flex().flex_1().min_w(0).gap(5).accessibility_label(`${KIND[kind].label}: ${count[kind]}`)
+      .child(metric(Math.round((count[kind] / count.total) * 100), "%", 22))
+      .child(pillBar(count[kind] / count.total, KIND[kind].bg))
+      .child(div().text_size(11.5).text_color(C.label).truncate().child(`${KIND[kind].label} · ${count[kind]}`));
+  }
+
+  row(r) {
+    const commit = this.commits.of(r);
+    const meta = [r.place, facts(r, commit)].filter(Boolean).join(" · ");
+    return h_flex().id(`worker-${r.kind}-${r.id ?? r.address}`).flex_none().px(8).py(7).gap(10).items_center().rounded(14).cursor_pointer()
+      .hover((s) => s.bg(C.soft)).on_click(() => openWorker(r))
+      .accessibility_label([r.name, STATUS[r.status]?.[0], r.task].filter(Boolean).join(", "))
+      .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
+      .child(h_flex().size(28).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 14, C.card)))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().text_size(13).font_medium().truncate().child(r.name))
+        .when(Boolean(r.task), (el) => el.child(div().text_size(11.5).truncate().child(r.task ?? "")))
+        .when(Boolean(meta), (el) => el.child(div().text_size(11.5).text_color(C.label).truncate().child(meta))))
+      .child(statusBadge(r.status));
+  }
+
+  render(cx) {
+    const count = counts(everyone());
+    const rows = byUrgency(crewRows());
+    this.commits.watch(rows, cx);
+    const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(rows.map((r) => this.row(r)));
     const body = card().child(cardHeader("Agents", "agents"));
     if (!count.total) {
-      return body.child(v_flex().flex_1().items_center().justify_center().gap(14)
+      return body.child(v_flex().flex_1().min_h(190).items_center().justify_center().gap(14)
         .child(div().text_size(18).font_medium().child("No agents running"))
         .child(div().text_size(13).text_color(C.label).child("Start one and its status shows up here."))
-        .child(pill("agents-new", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker })));
+        .child(pill("agents-new", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker })))
+        .when(rows.length > 0, (el) => el.child(list.flex_1()));
     }
     const { width, height } = this.size ?? { width: 0, height: 0 };
-    return body.child(div().px(6).pt(12).child(metric(count.total, count.total === 1 ? "agent" : "agents", 42)))
-      .child(this.measure(div().id("bubbles").flex_1().min_h(0).my(10)).child(bubbleChart(bubbles(count, width, height))))
-      .child(v_flex().flex_none().px(6).pb(4).gap(14).children(["working", "needs", "idle"].map((k) => this.bar(k, count))));
+    return body.child(div().flex_none().px(6).pt(12).child(metric(count.total, count.total === 1 ? "agent" : "agents", 42)))
+      .child(this.measure(div().id("bubbles").flex_1().min_h(110).max_h(190).my(8)).child(bubbleChart(bubbles(count, width, height))))
+      .child(h_flex().flex_none().px(6).pb(10).gap(14).children(["working", "needs", "idle"].map((k) => this.share(k, count))))
+      .child(list.flex_1());
   }
 }
 
 export class ActiveCard {
   render() {
-    const count = counts(agents());
+    const count = counts(everyone());
     return card().justify_between().child(cardHeader("Active", "bolt"))
       .child(div().px(6).pb(2).child(metric(count.working, `of ${count.total}`)));
   }
@@ -103,8 +126,6 @@ export class ActivityCard extends Daily {
         .children(["00", "06", "12", "18", "24"].map((h) => div().child(h))));
   }
 }
-
-const STATUS = { working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime], idle: ["Idle", C.muted] };
 
 export class TerminalHead {
   render() {
