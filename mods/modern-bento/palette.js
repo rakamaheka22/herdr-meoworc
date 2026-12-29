@@ -1,0 +1,13 @@
+// The look. Herdr's theme colours stay dark for terminals and menus; the light cards use these.
+export const C = {
+  charcoal: "#1E1E1E",
+  charcoalRaised: "#333336",
+  canvas: "#E8E9EB",
+  card: "#FFFFFF",
+  soft: "#F1F2F4", // icon circles and bar tracks on white
+  lime: "#D4EE5B",
+  lavender: "#B9B3F8",
+  muted: "#8A8D93", // on charcoal
+  label: "#63666B", // small text on white, where muted is too faint
+};
+export const S = { radius: 22, gap: 12, sidebar: 240 };
