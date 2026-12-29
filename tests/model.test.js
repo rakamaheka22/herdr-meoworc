@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles,
+  shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
 
 const at = (h, d = 10) => new Date(2027, 0, d, h).getTime();
@@ -149,4 +150,25 @@ test("bubbles skips zero counts, stays inside the box, and the largest count is 
     assert.ok(list[0].r > list[1].r && list[1].r > list[2].r);
   }
   assert.deepEqual(bubbles({ total: 2, working: 0, needs: 0, idle: 2 }, 300, 200).map((b) => b.kind), ["idle"]);
+});
+
+test("shortcut shows the first binding the way the platform writes it", () => {
+  assert.equal(shortcut("shift-cmd-p", true), "⇧⌘P");
+  assert.equal(shortcut("cmd-shift-p", true), "⇧⌘P");
+  assert.equal(shortcut("ctrl-shift-p ctrl-k", false), "Ctrl+Shift+P");
+  assert.equal(shortcut(undefined, true), "");
+});
+
+test("shortFolder shortens only the home folder itself", () => {
+  assert.equal(shortFolder("/home/me", "/home/me"), "~");
+  assert.equal(shortFolder("/home/me/code/api", "/home/me"), "~/code/api");
+  assert.equal(shortFolder("/home/mercy", "/home/me"), "/home/mercy");
+  assert.equal(shortFolder(null, "/home/me"), "");
+});
+
+test("inkOn picks the readable ink for a program's background", () => {
+  assert.equal(inkOn("#ffffff"), "dark");
+  assert.equal(inkOn("#D4EE5B"), "dark");
+  assert.equal(inkOn("#002b36"), "light");
+  assert.equal(inkOn("#0000ff"), "light");
 });

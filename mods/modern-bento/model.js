@@ -134,3 +134,32 @@ export function bubbles(count, width, height) {
     return { kind, value: count[kind], x: left + x * scale, y: top + y * scale, r };
   });
 }
+
+const MAC_KEYS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", super: "⌘", secondary: "⌘" };
+const PC_KEYS = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", super: "Super", secondary: "Ctrl" };
+
+/** The first of a binding's keys ("shift-cmd-p") as people read it ("⇧⌘P"). */
+export function shortcut(keys, mac) {
+  const first = (keys ?? "").split(/\s+/)[0];
+  if (!first) return "";
+  const names = mac ? MAC_KEYS : PC_KEYS;
+  const order = Object.keys(names); // the order platforms write modifiers in
+  const rank = (k) => (k in names ? order.indexOf(k) : order.length);
+  return first.split("-").sort((a, b) => rank(a) - rank(b)).map((k) => names[k] ?? (k.length === 1 ? k.toUpperCase() : k)).join(mac ? "" : "+");
+}
+
+export function shortFolder(cwd, home) {
+  if (!cwd) return "";
+  if (cwd === home) return "~";
+  return cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
+}
+
+/** "dark" or "light": which text colour contrasts more with #rrggbb. */
+export function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "dark" : "light";
+}
