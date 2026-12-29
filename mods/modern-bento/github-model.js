@@ -66,13 +66,13 @@ export function readIssues(data, now) {
 /** What went wrong, in a sentence for the person, or null. `result` is what `gh` gave, or the
  *  error of not being able to run it. `answer` is its parsed output, if any. */
 export function problem(result, answer) {
-  if (result instanceof Error) return "GitHub needs the gh command. Install it with: brew install gh";
+  if (result instanceof Error && /not found|no such file|os error 2/i.test(result.message)) return "GitHub needs the gh command. Install it with: brew install gh";
   const first = (text) => String(text ?? "").trim().split("\n")[0].slice(0, 200);
   if (answer?.data) {
     const said = answer.errors?.[0]?.message;
     return said || result.code !== 0 ? `GitHub sent not everything: ${first(said ?? result.stderr)}` : null;
   }
-  const err = result.stderr ?? "";
+  const err = result.stderr ?? result.message ?? "";
   if (/auth login|bad credentials|HTTP 401/i.test(err)) return "You are not signed in to GitHub. In a terminal, run: gh auth login";
   if (/rate limit/i.test(err)) return "GitHub's hourly limit is reached. The list loads again later.";
   if (/error connecting|could not resolve|no such host|timed? ?out|network/i.test(err)) return "There is no connection to GitHub.";

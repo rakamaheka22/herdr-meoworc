@@ -39,6 +39,12 @@ export async function unread(folder) {
   return r.stdout.split("\n").filter((n) => n.endsWith(".md"));
 }
 
+/** Keeps a message for the coordinator. Named as report.sh does, so they are read in order. */
+export function leave(folder, message) {
+  const name = (Date.now() / 1000).toFixed(3).replace(".", "-");
+  return writeTextFile(`${inbox(folder)}/Reports/${name}.md`, `${message}\n`, null);
+}
+
 /** Tells the coordinator to read them. It may take a minute: hc waits while the person is typing there. */
 export async function nudge() {
   const h = harness();
@@ -160,10 +166,7 @@ export function cardActions() {
       return terminal;
     },
     nudge: () => { nudge(); },
-    leave: (message) => { // named as report.sh does, so they are read in order
-      const name = (Date.now() / 1000).toFixed(3).replace(".", "-");
-      return writeTextFile(`${inbox(folder)}/Reports/${name}.md`, `${message}\n`, null);
-    },
+    leave: (message) => leave(folder, message),
     archive: (name) => archiveCard(folder, name),
   });
 }

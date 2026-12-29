@@ -1,12 +1,22 @@
 import { agents, appHome, checking, notify, panes, run } from "herdr";
 import { coordinatorArgs } from "./coordinator-args.js";
-import { createHarness, folderExists, harness, newLocalTab, noteAgents, nudge, save, saveCoordinator, unread } from "./harness.js";
+import { createHarness, folderExists, harness, leave, newLocalTab, noteAgents, nudge, save, saveCoordinator, unread } from "./harness.js";
 import { coordinatorPlan, mailStep } from "./model.js";
 import { openSetup } from "./setup.js";
 import { showPage } from "./ui.js";
 
 /** The running coordinator as an agent, or null. */
 export const coordinator = () => agents().find((a) => a.address === harness()?.coordinator) ?? null;
+
+/** Asks the coordinator for something. `told`: it runs, and so will read it soon. */
+export async function ask(message) {
+  const folder = harness()?.folder;
+  if (!folder) throw new Error("Choose where notes go first, on the Inbox page.");
+  if (!(await folderExists(folder))) throw new Error("The notes folder is not where it was. The Inbox page says more.");
+  await leave(folder, message);
+  nudge(); // not awaited: hc waits while the person is typing there
+  return { told: coordinator() !== null };
+}
 
 let opening = false;
 

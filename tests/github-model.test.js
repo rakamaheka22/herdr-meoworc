@@ -55,6 +55,9 @@ test("the queries only read, and ask for 50", () => {
 });
 test("problems are named", () => {
   assert.match(problem(new Error("No such file or directory")), /Install.*gh/);
+  assert.match(problem(new Error("gh: command not found")), /Install.*gh/);
+  assert.match(problem(new Error("the command timed out after 30000 ms")), /connection/);
+  assert.match(problem(new Error("odd")), /could not be read: odd/);
   const said = (stderr) => problem({ code: 1, stderr });
   assert.match(said("To get started with GitHub CLI, please run:  gh auth login"), /gh auth login/);
   assert.match(said("gh: Bad credentials (HTTP 401)"), /gh auth login/);
