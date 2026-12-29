@@ -95,6 +95,8 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   if (card.kind !== "plan") return no("Only a plan can be started.");
   const { workers } = card;
   if (!workers.length) return no("This plan has no workers.");
+  // Names become a tab, a note's file name and part of a command the worker runs.
+  if (!workers.every((w) => /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(w.name))) return no("A worker's name may only have letters, digits, spaces, dots and dashes.");
   if (new Set(workers.map((w) => w.name)).size < workers.length) return no("Two workers have the same name.");
   const lost = workers.find((w) => !w.folder.startsWith("/"));
   if (lost) return no(`The folder for ${lost.name} is not a full path.`);

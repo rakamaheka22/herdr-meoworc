@@ -74,5 +74,7 @@ test("what may start", () => {
   no(plan([worker("a", { folder: "code/a" })]), 0, /full path/i);
   no(plan([worker("a"), worker("b")]), 5, /6/);
   no(plan([worker("a", { agent: "rm" })]), 0, /agent/i);
+  for (const name of ["../x", "a/b", "$(x)", 'a"b', "a`b", "-x", "a\nb", "x".repeat(50)]) no(plan([worker(name, { folder: "/code" })]), 0, /name/i);
+  assert.deepEqual(canStart(plan([worker("Café api_2.0")]), 0), { ok: true });
   no({ ...plan([worker("a")]), kind: "question" }, 0, /plan/i);
 });
