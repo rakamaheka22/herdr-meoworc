@@ -303,3 +303,10 @@ test("a choice still opens Work while agents come and go", () => {
   assert.deepEqual(onBoard(["a", "a", ["a", "b"], all], ["b", "b", ["b"], all], ["c", "b", ["b"], all]), ["c"]);
   assert.deepEqual(onBoard(["a", null, [], all], ["c", null, [], all]), ["c"]);
 });
+
+test("the Inbox follows a chosen tab too, and switching between it and the Board opens nothing", () => {
+  const all = { agentTabs: ["a", "b"], tabs: ["a", "b"] };
+  const go = (...seen) => { let state = null; return seen.map(([page, tab, agentTab]) => { const r = pageStep(state, { page, tab, agentTab, ...all }); state = r.state; return r.open; }); };
+  assert.deepEqual(go(["inbox", "a", "a"], ["inbox", "b", "a"]), [null, "b"]);
+  assert.deepEqual(go(["board", "a", "b"], ["inbox", "a", "b"], ["board", "a", "b"], ["board", "b", "b"]), [null, null, null, null]);
+});

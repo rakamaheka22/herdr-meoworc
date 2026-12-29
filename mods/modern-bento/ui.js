@@ -59,7 +59,7 @@ export function findNode(node, id) {
   return null;
 }
 
-/** "board" or "work"; null when there is no window (`herdr-app check`). */
+/** "board", "inbox" or "work"; null when there is no window (`herdr-app check`). */
 export const page = () => findNode(layout(), "pages")?.active ?? null;
 export const showPage = (name) => run("layout.select", { stack: "pages", child: name });
 

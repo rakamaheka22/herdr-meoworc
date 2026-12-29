@@ -3,6 +3,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { openOverlay, run, window } from "herdr";
 import { C } from "./palette.js";
 import { counts } from "./model.js";
+import { inboxItems } from "./cards-model.js";
+import { Cards } from "./harness.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
@@ -10,6 +12,7 @@ import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge
 export class Sidebar {
   constructor(cx) {
     this.commits = new Commits(cx);
+    this.cards = new Cards(cx);
   }
 
   row(r) {
@@ -47,6 +50,14 @@ export class Sidebar {
       .when(Boolean(meta), (el) => el.child(line(meta)));
   }
 
+  menu(name, label, waiting) {
+    const on = page() === name;
+    return pill(`page-${name}`, label, {
+      bg: on ? C.card : C.charcoal, fg: on ? C.charcoal : C.card, hover: on ? C.card : C.charcoalRaised,
+      icon: name, badge: waiting, onClick: () => showPage(name),
+    });
+  }
+
   footer(count) {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
@@ -67,17 +78,16 @@ export class Sidebar {
     const rows = crewRows();
     const count = counts(everyone());
     this.commits.watch(rows, cx);
+    this.cards.watch(cx);
     const w = window();
     const lights = w?.platform === "macos" && !w.fullscreen;
-    const onBoard = page() !== "work";
     return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
         .child(image("mods/modern-bento/icons/logo.png").w(23).h(26).flex_none())
         .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))
-      .child(div().flex_none().px(4).child(pill("page-board", "Board", {
-        bg: onBoard ? C.card : C.charcoal, fg: onBoard ? C.charcoal : C.card, hover: onBoard ? C.card : C.charcoalRaised,
-        icon: "board", badge: count.needs, onClick: () => showPage("board"),
-      })))
+      .child(v_flex().flex_none().px(4).gap(4)
+        .child(this.menu("board", "Board", count.needs))
+        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length)))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
         .on_mouse_down("left", stop).children(rows.map((r) => this.row(r))))
       .child(this.footer(count));

@@ -5,16 +5,65 @@ import { openTab, page } from "./ui.js";
 
 export const HISTORY = "modern-bento.history";
 
+/** Keeps the keyboard on a page that shows no terminal, so typing never reaches a hidden one. */
+export class Hold {
+  /** `wanted`: whether that page is on show now. It is asked from a timer, because a hidden
+   *  page is not drawn and would never learn that it was left.
+   *  `own`: whether something of the page itself, such as a text box, has the keyboard. */
+  constructor(cx, wanted, own = () => false) {
+    this.handle = cx.focus_handle(); // the page must track it
+    this.wanted = wanted;
+    this.own = own;
+    cx.timer.every(150, () => this.check());
+  }
+
+  check() {
+    if (checking()) return;
+    const on = this.wanted();
+    if (this.on && !on) this.release();
+    this.on = on;
+    if (on) this.take();
+  }
+
+  /** Hands the keyboard to the terminal now on show, unless something else took it. */
+  release() {
+    if (page() === "inbox" || !this.handle.is_focused()) return;
+    const at = focused();
+    const terminal = page() === "board" ? at?.agent : at?.terminal;
+    if (terminal) run("pane.focus", { terminal });
+  }
+
+  /** Takes the keyboard when it is elsewhere: Herdr hands it to the hidden terminal when the
+   *  page changes or the palette closes. An open overlay keeps it; only `herdr-app status`
+   *  tells whether there is one. */
+  async take() {
+    if (this.asking || this.own() || this.handle.is_focused()) return;
+    this.asking = true;
+    try {
+      const { overlays, floats } = JSON.parse((await exec("herdr-app", ["status"], { timeout: 3000 })).stdout);
+      if (this.wanted() && !this.own() && !overlays.length && !Object.keys(floats ?? {}).length) this.handle.focus();
+    } catch { /* no answer: try again on the next tick */ } finally {
+      this.asking = false;
+    }
+  }
+}
+
+/** A Board without a live terminal. An agent that ended leaves its shell in the Board's
+ *  card: that one is not hidden. */
+function emptyBoard() {
+  const at = focused();
+  return page() === "board" && agents().length === 0 && !(at?.agent && at.agent === at.terminal);
+}
+
 /** What must go on whatever is hidden: history, agent order, following tab changes, and
  *  keeping the keyboard off a hidden shell. The top bar runs it, as the one part always on screen. */
 export class Watch {
   constructor(cx) {
-    this.board = cx.focus_handle();
-    cx.timer.every(300, () => this.guard());
+    this.hold = new Hold(cx, emptyBoard);
   }
 
-  /** Call on every render of an element that tracks `this.board`. */
-  update(cx) {
+  /** Call on every render of an element that tracks `this.hold.handle`. */
+  update() {
     if (checking()) return;
     const rows = crewRows(), list = agents();
 
@@ -40,35 +89,5 @@ export class Watch {
     });
     this.step = step.state;
     if (step.open) openTab(step.open);
-
-    // Nothing on an agentless Board takes the keyboard, and a hidden shell must not get it.
-    // Herdr hands the keyboard to that shell just after the page changes, so take it later.
-    // An agent that ended leaves its shell in the Board's card: that one is not hidden.
-    const at = focused();
-    const alone = page() === "board" && list.length === 0 && !(at?.agent && at.agent === at.terminal);
-    if (alone && !this.alone) cx.timer.after(50, () => { if (this.alone) this.board.focus(); });
-    if (!alone && this.alone) cx.timer.after(50, () => this.release());
-    this.alone = alone;
-  }
-
-  /** Hands the keyboard to the terminal now on show, unless something else took it. */
-  release() {
-    if (this.alone || !this.board.is_focused()) return;
-    const at = focused();
-    const terminal = page() === "board" ? at?.agent : at?.terminal;
-    if (terminal) run("pane.focus", { terminal });
-  }
-
-  /** Takes the keyboard back when it left the agentless Board, for instance as the palette
-   *  closed. An open overlay keeps it; only `herdr-app status` tells whether there is one. */
-  async guard() {
-    if (!this.alone || this.asking || this.board.is_focused()) return;
-    this.asking = true;
-    try {
-      const { overlays, floats } = JSON.parse((await exec("herdr-app", ["status"], { timeout: 3000 })).stdout);
-      if (this.alone && !overlays.length && !Object.keys(floats ?? {}).length) this.board.focus();
-    } catch { /* no answer: try again on the next tick */ } finally {
-      this.asking = false;
-    }
   }
 }

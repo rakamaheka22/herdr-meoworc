@@ -205,6 +205,16 @@
               ]
             },
             {
+              "id": "inbox",
+              "type": "block",
+              "content": {
+                "mod": "modern-bento",
+                "props": {
+                  "part": "inbox"
+                }
+              }
+            },
+            {
               "id": "work",
               "type": "row",
               "gap": 12,

@@ -23,7 +23,7 @@ export class TopBar {
   }
 
   title() {
-    if (page() !== "work") return { title: "Board" };
+    if (page() !== "work") return { title: page() === "inbox" ? "Inbox" : "Board" };
     const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.active);
     if (!tab) return { title: "No worker open" };
     const own = panes().filter((p) => p.tab === tab.id);
@@ -74,14 +74,14 @@ export class TopBar {
       .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11.5).child(hint)));
   }
 
-  render(cx) {
-    this.watch.update(cx);
+  render() {
+    this.watch.update();
     const alone = findNode(layout(), "sidebar")?.hidden === true;
     const w = window();
     const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here
     const { title, branch } = this.title();
     const work = page() === "work";
-    return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.board)
+    return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
       .on_size_change(({ width }) => this.resized(width))
       .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
       .child(v_flex().flex_1().min_w(0)
