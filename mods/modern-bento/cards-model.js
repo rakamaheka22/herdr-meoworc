@@ -2,7 +2,7 @@
 // Header values are JSON; plain text is accepted for simple ones, as people and agents write it.
 
 const KINDS = ["plan", "question", "done"];
-export const AGENTS = ["claude", "codex", "pi", "gemini", "opencode"]; // what a plan may start
+export const DEFAULT_AGENT = "opencode"; // for workers whose plan names none
 export const MAX_WORKERS = 6;
 
 const isText = (v) => typeof v === "string" && v.trim() !== "";
@@ -49,7 +49,7 @@ export function parseCard(name, text) {
     const title = readText(h.title, "title");
     if (!isText(title)) throw new Error("It has no title.");
     const workers = readList(h.workers, "workers", (w) => isText(w?.name) && isText(w.folder) && isText(w.task))
-      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : "claude", task: w.task }));
+      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : DEFAULT_AGENT, task: w.task }));
     return {
       name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
       workers, body: parts.body, answer: h.answer === undefined ? null : readText(h.answer, "answer"), started: readTime(h.started),
@@ -100,8 +100,6 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   if (new Set(workers.map((w) => w.name)).size < workers.length) return no("Two workers have the same name.");
   const lost = workers.find((w) => !w.folder.startsWith("/"));
   if (lost) return no(`The folder for ${lost.name} is not a full path.`);
-  const odd = workers.find((w) => !AGENTS.includes(w.agent));
-  if (odd) return no(`${odd.name} asks for an agent that plans cannot start: ${odd.agent}.`);
   if (running + workers.length > limit) return no(`That would be ${running + workers.length} workers from plans; the limit is ${limit}.`);
   return { ok: true };
 }
@@ -113,4 +111,14 @@ export function preview(body, max) {
   const cut = text.slice(0, max), space = cut.search(/\s\S*$/);
   const kept = `${(/\s/.test(text[max]) || space < 0 ? cut : cut.slice(0, space)).trimEnd()}…`;
   return kept.split("```").length % 2 ? kept : `${kept}\n\`\`\``; // an open code block would swallow the rest
+}
+
+/** The agent a plan means, from the ones Herdr can start. A card is written by an agent, so it
+ *  may pick from that list but never bring a command of its own. */
+export function agentFor(name, known) {
+  const plain = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const agent = known.find((a) => [a.key, a.name, a.run[0]].some((n) => plain(n) === plain(name)));
+  if (agent?.installed) return agent;
+  const there = known.filter((a) => a.installed).map((a) => a.name).join(", ");
+  throw new Error(`${agent ? `${agent.name} is not installed` : `Herdr does not know the agent ${name}`}. Installed: ${there || "none"}.`);
 }

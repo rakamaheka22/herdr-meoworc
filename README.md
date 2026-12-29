@@ -32,8 +32,11 @@ rather than there. To remove it, switch to another layout and run `sh install.sh
 ## The coordinator
 
 The coordinator is a Claude Code session you give goals to. It writes a plan into the Inbox;
-you press Start, and one worker opens for each project in the plan. Workers report back to it, and it
-puts what only you can decide into the Inbox. You need Claude Code installed and signed in.
+you press Start, and one worker opens for each project in the plan. Workers use OpenCode
+unless you ask for another agent, such as Claude Code, Codex or Antigravity: any agent that Herdr knows and
+that is installed works, and one plan can mix them. Workers report back to it, and it
+puts what only you can decide into the Inbox. The coordinator itself needs
+Claude Code, installed and signed in.
 
 Open **Inbox** and choose your Obsidian vault, or any folder. This creates one folder in it, `AI Harness`:
 
@@ -51,7 +54,7 @@ What to expect:
   Every worker, and the coordinator itself, uses your plan or API credit.
 - **You still approve things.** Claude Code asks you in the terminal before the coordinator reads a
   project or runs most commands, and the coordinator shows "Needs you" until you answer. The Inbox never answers
-  those prompts for you. Workers follow your own Claude Code settings.
+  those prompts for you. Workers follow your own settings for their agent.
 - **Its limits are a guard rail, not a wall.** Commands that open, close or type into terminals are
   refused, and so are deleting or moving notes and edits to `Preferences.md`. The rules match how a command is written, so an unusual
   spelling may only be stopped by the permission prompt. Read what it asks before you allow it.

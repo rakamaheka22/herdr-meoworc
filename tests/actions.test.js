@@ -12,6 +12,7 @@ function world(text, over = {}) {
   const w = { files: { "c.md": text }, log: [], sent: [], nudges: 0, places: 0, archived: [], tabs: [] };
   w.io = {
     folder: "/v/AI Harness", now: () => 5000, running: () => w.places, isFolder: async () => true,
+    agents: async () => [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], installed: true }, { key: "amp", name: "Amp", run: ["amp"], installed: false }],
     read: async (name) => w.files[name] ?? null,
     write: async (name, next, expected) => {
       await null;
@@ -148,4 +149,14 @@ test("dismiss opens nothing", async () => {
   await w.do.dismiss(w.card);
   assert.deepEqual([w.tabs, w.archived], [[], ["c.md"]]);
   assert.match(w.sent[0], /dismissed/i);
+});
+
+test("each worker starts with the agent its plan names", async () => {
+  const w = world(formatCard({ kind: "plan", title: "x", workers: [worker("a", { agent: "Claude Code" }), worker("b", { agent: "codex" })] }));
+  await w.do.start(w.card);
+  assert.deepEqual(w.tabs.map((t) => t.argv), [["claude"], ["codex", "--no-daemon"]]);
+});
+test("one agent that is not installed starts none of the workers", async () => {
+  const w = world(formatCard({ kind: "plan", title: "x", workers: [worker("a"), worker("b", { agent: "amp" })] }));
+  await refuses(w, () => w.do.start(w.card), /Amp is not installed/);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canStart, preview, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
+import { agentFor, canStart, preview, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
@@ -73,7 +73,6 @@ test("what may start", () => {
   no(plan([worker("a"), worker("a")]), 0, /same name/i);
   no(plan([worker("a", { folder: "code/a" })]), 0, /full path/i);
   no(plan([worker("a"), worker("b")]), 5, /6/);
-  no(plan([worker("a", { agent: "rm" })]), 0, /agent/i);
   for (const name of ["../x", "a/b", "$(x)", 'a"b', "a`b", "-x", "a\nb", "x".repeat(50)]) no(plan([worker(name, { folder: "/code" })]), 0, /name/i);
   assert.deepEqual(canStart(plan([worker("Café api_2.0")]), 0), { ok: true });
   no({ ...plan([worker("a")]), kind: "question" }, 0, /plan/i);
@@ -86,4 +85,26 @@ test("preview keeps short Markdown, cuts long text at a word, and never loads a 
   assert.equal(preview("see ![pic](https://example.com/p.png) and ![r][1]", 100), "see [pic](https://example.com/p.png) and [r][1]");
   assert.equal(preview("a\n\n```sh\nrun this now please", 19), "a\n\n```sh\nrun this…\n```");
   assert.equal(preview(undefined, 9), "");
+});
+
+const KNOWN = [
+  { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
+  { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], installed: true },
+  { key: "opencode", name: "OpenCode", run: ["opencode"], installed: true },
+  { key: "antigravity", name: "Antigravity", run: ["agy"], installed: true },
+  { key: "amp", name: "Amp", run: ["amp"], installed: false },
+];
+test("a worker uses OpenCode unless its plan names another agent", () => {
+  const card = parseCard("a.md", '---\nkind: plan\ntitle: x\nworkers: [{"name":"web","folder":"/w","task":"t"}]\n---\n');
+  assert.equal(card.workers[0].agent, "opencode");
+});
+test("an agent is found by any of its names and started Herdr's way", () => {
+  for (const n of ["claude", "Claude Code", "claude-code", " CLAUDE "]) assert.deepEqual(agentFor(n, KNOWN).run, ["claude"], n);
+  assert.deepEqual(agentFor("codex", KNOWN).run, ["codex", "--no-daemon"]);
+  for (const n of ["antigravity", "agy"]) assert.deepEqual(agentFor(n, KNOWN).run, ["agy"], n);
+});
+test("an agent that is unknown or not installed is refused, naming the ones there are", () => {
+  assert.throws(() => agentFor("rm", KNOWN), /rm.*Claude Code, Codex, OpenCode, Antigravity/);
+  assert.throws(() => agentFor("rm -rf /", KNOWN), /does not know/);
+  assert.throws(() => agentFor("amp", KNOWN), /Amp is not installed/);
 });

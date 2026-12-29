@@ -1,6 +1,6 @@
 import { agents, appHome, checking, notify, panes, run } from "herdr";
 import { coordinatorArgs } from "./coordinator-args.js";
-import { createHarness, folderExists, harness, newLocalTab, nudge, save, saveCoordinator, unread } from "./harness.js";
+import { createHarness, folderExists, harness, newLocalTab, noteAgents, nudge, save, saveCoordinator, unread } from "./harness.js";
 import { coordinatorPlan, mailStep } from "./model.js";
 import { openSetup } from "./setup.js";
 import { showPage } from "./ui.js";
@@ -38,7 +38,7 @@ async function start(h, again) {
   await createHarness(h.folder.slice(0, cut), h.folder.slice(cut + 1)); // brings its scripts up to date
   const tab = {
     name: "Coordinator", folder: h.folder,
-    argv: coordinatorArgs({ again, instructions: `${appHome()}/mods/modern-bento/coordinator.md` }),
+    argv: coordinatorArgs({ again, programs: await noteAgents(h.folder), instructions: `${appHome()}/mods/modern-bento/coordinator.md` }),
     ...((await unread(h.folder)).length ? { task: "Run sh unread.sh and carry on from there." } : {}),
   };
   showPage("work");

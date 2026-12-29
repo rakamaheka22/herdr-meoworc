@@ -1,5 +1,5 @@
 // What the Inbox's buttons do. Disk and Herdr come in as `io`, so Node can test the rules.
-import { canStart, parseCard, withAnswer, withStarted } from "./cards-model.js";
+import { agentFor, canStart, parseCard, withAnswer, withStarted } from "./cards-model.js";
 
 const CHANGED = "This card changed just now. Look again before you choose.";
 
@@ -61,15 +61,17 @@ export function makeActions(io) {
       for (const w of card.workers) {
         if (!(await io.isFolder(w.folder))) throw new Error(`There is no folder at ${w.folder}.`);
       }
+      const known = await io.agents();
+      const argv = card.workers.map((w) => agentFor(w.agent, known).run);
       check(); // again, and with nothing awaited before the places are taken: another plan may have started
       const release = io.reserve(card.workers.length);
       const opened = [], failed = [];
       let reason = "", marked;
       try {
         await close(shown, (t) => (marked = withStarted(t, io.now())));
-        for (const w of card.workers) {
+        for (const [i, w] of card.workers.entries()) {
           try {
-            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: [w.agent], task: firstMessage(w, io.folder), focus: false }, release);
+            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: argv[i], task: firstMessage(w, io.folder), focus: false }, release);
             opened.push(`${w.name} (${terminal})`);
           } catch (e) { failed.push(w.name); reason ||= e.message; }
         }

@@ -1,4 +1,4 @@
-import { appHome, checking, exec, home, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
+import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { parseCard } from "./cards-model.js";
 import { makeActions } from "./actions.js";
 import { localSpace } from "./model.js";
@@ -43,6 +43,15 @@ export async function unread(folder) {
 export async function nudge() {
   const h = harness();
   if (h?.coordinator) await exec("sh", [`${h.folder}/tell.sh`, h.coordinator, "Run sh unread.sh: a message is waiting."], { timeout: 200_000 }).catch(() => {});
+}
+
+/** Lists the installed agents where the coordinator can read them. Gives the commands of all known ones. */
+export async function noteAgents(folder) {
+  const known = await knownAgents().catch(() => []), path = `${folder}/.agents`;
+  const text = `Agents a plan can use, by name:\n${known.filter((a) => a.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
+  const before = await readTextFile(path);
+  if (before !== text) await writeTextFile(path, text, before);
+  return known.map((a) => a.run[0]);
 }
 
 /** Opens a tab on this computer and gives its terminal. Through the command, because run() does not say which it made. */
@@ -136,6 +145,7 @@ export function cardActions() {
     running: () => running(Date.now()).length,
     read: (name) => readTextFile(`${inbox(folder)}/${name}`),
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),
+    agents: () => knownAgents(),
     isFolder: async (path) => (await exec("test", ["-d", path])).code === 0,
     /** Takes places under the limit. Gives a function that frees those not used. */
     reserve: (n) => {

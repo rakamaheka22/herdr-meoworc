@@ -116,3 +116,8 @@ test("the coordinator may not remove or move notes, nor reach the whole terminal
   const { deny } = JSON.parse(coordinatorArgs({ again: false, instructions: "/m" }).at(-1)).permissions;
   for (const c of ["rm", "mv", "unlink", "hc connect"]) assert.ok(deny.includes(`Bash(${c} *)`), c);
 });
+
+test("the coordinator may not start any agent Herdr knows", () => {
+  const { deny } = JSON.parse(coordinatorArgs({ again: false, instructions: "/m", programs: ["agy", "claude", "amp"] }).at(-1)).permissions;
+  for (const c of ["agy", "claude", "amp", "opencode"]) assert.equal(deny.filter((d) => d === `Bash(${c} *)`).length, 1, c);
+});
