@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { address, decode, extras, keyFields, pageSize, ring, servers, shortAddress } from "../mods/modern-bento/preview-model.js";
+import { address, extras, keyFields, pageSize, ring, servers, shortAddress, steady } from "../mods/modern-bento/preview-model.js";
 
 const key = (k, m = {}, char) => ({ key: k, key_char: char, modifiers: { alt: false, control: false, platform: false, shift: false, ...m } });
 
@@ -43,11 +43,46 @@ test("a new picture goes on top of the others", () => {
   assert.deepEqual(ring([], 0), [0]);
 });
 
-test("pictures are decoded", () => {
-  for (const text of ["", "a", "ab", "abc", "ÿØÿ picture"]) {
-    const bytes = Buffer.from(text, "latin1");
-    assert.deepEqual([...decode(bytes.toString("base64"))], [...bytes]);
-  }
+// Messages that come over a line that may be cut, as { read, cut }.
+function line(cuts) {
+  let n = 0, now = 0, up = true;
+  const heard = [], opened = [];
+  return { heard, opened, at: () => now, pass: (ms) => { now += ms; }, take: {
+    read: async () => { n++; if (cuts(n)) up = false; if (!up) throw new Error("closed"); return n; },
+    again: async () => { opened.push(now); up = true; }, wait: async (ms) => { now += ms; }, now: () => now,
+  } };
+}
+
+test("a cut line is opened again, and nothing is said about it", async () => {
+  const l = line((n) => n === 3 || n === 6);
+  await steady({ ...l.take, hear: (m) => l.heard.push(m), alive: () => l.heard.length < 6 });
+  assert.deepEqual(l.heard, [1, 2, 4, 5, 7, 8]);
+  assert.equal(l.opened.length, 2);
+});
+
+test("a line that is cut over and over is given up", async () => {
+  const l = line(() => true);
+  await assert.rejects(steady({ ...l.take, hear: () => {}, alive: () => true }), /closed/);
+  assert.ok(l.opened.length >= 4 && l.opened.length < 20 && l.at() < 20_000, `${l.opened.length} times, ${l.at()} ms`);
+});
+
+test("cuts far apart never add up", async () => {
+  const l = line((n) => n % 2 === 0);
+  await steady({ ...l.take, hear: (m) => { l.heard.push(m); l.pass(60_000); }, alive: () => l.heard.length < 50 });
+  assert.equal(l.heard.length, 50);
+});
+
+test("no message waits for the work on the one before", async () => {
+  const l = line(() => false);
+  await steady({ ...l.take, hear: (m) => { l.heard.push(m); return new Promise(() => {}); }, alive: () => l.heard.length < 5 });
+  assert.equal(l.heard.length, 5);
+});
+
+test("a page that is gone is not opened again, and closing on purpose is no failure", async () => {
+  const l = line((n) => n === 2);
+  await assert.rejects(steady({ ...l.take, again: async () => { throw new Error("no such page"); }, hear: () => {}, alive: () => true }), /no such page/);
+  let on = true;
+  await steady({ ...l.take, read: async () => { on = false; throw new Error("closed"); }, hear: () => {}, alive: () => on });
 });
 
 test("servers, one for each port, without the agents themselves", () => {

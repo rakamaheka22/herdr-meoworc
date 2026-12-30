@@ -1,9 +1,10 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, focused, layout, run, setShared, shared, window } from "herdr";
+import { Buffer } from "buffer";
 import { unlink, writeFile } from "fs/promises";
 import { C } from "./palette.js";
-import { address, decode, keyFields, pageSize, ring, shortAddress } from "./preview-model.js";
+import { address, keyFields, pageSize, ring, shortAddress, steady } from "./preview-model.js";
 import { devServers, Tab } from "./preview-browser.js";
 import { findNode, icon, page, TextBox } from "./ui.js";
 
@@ -11,7 +12,7 @@ import { findNode, icon, page, TextBox } from "./ui.js";
 
 // Pictures are files. Herdr drops a changed one about 0.1 s after the write and reads it again, so each waits below the one on show until
 // that is over, and none is written again soon.
-const SLOTS = 10, SETTLE = 140, EVERY = 30;
+const SLOTS = 10, SETTLE = 140, EVERY = 66;
 const picture = (i) => `mods/modern-bento-screen/frame-${i}.jpg`;
 const FORGET = 120_000; // ms out of sight after which the browser ends
 const LINE = 40; // pixels in a line, for a wheel that counts lines
@@ -105,15 +106,18 @@ export class Preview {
     const tab = await Tab.open();
     if (this.closed) return tab.close();
     this.tab = tab;
-    this.size = this.pressed = this.main = null;
+    this.size = this.pressed = this.main = this.next = null;
+    this.crashed = false;
     try {
-      tab.send("Page.enable");
       this.fit(tab);
       tab.watch(true);
       this.go(tab, this.choice().url ?? url, cx);
-      while (this.tab === tab) await this.hear(tab, await tab.read(), cx);
+      await steady({
+        read: () => tab.read(), hear: (m) => this.hear(tab, m, cx), alive: () => this.tab === tab && !this.crashed, wait: (ms) => wait(cx, ms), now: () => Date.now(),
+        again: async () => { await tab.connect(); this.pressed = this.next = null; if (this.state !== "live") this.go(tab, this.wanted, cx); }, // its answer may be lost
+      });
     } catch (e) {
-      if (this.tab === tab) throw e; // else it was closed here
+      if (this.tab === tab) throw new Error("The preview's browser stopped answering. Starting it again…", { cause: e }); // else it was closed here
     } finally {
       if (this.tab === tab) this.tab = null;
       await Promise.all([this.ending, tab.close()]);
@@ -124,15 +128,14 @@ export class Preview {
       this.stack = [];
       for (const i of new Set([...old, this.slot])) await unlink(`${appHome()}/${picture(i)}`).catch(() => {}); // what the page showed is not kept
     }
+    if (this.crashed) throw new Error("The page crashed. Opening it again…");
   }
 
-  async hear(tab, m, cx) {
+  hear(tab, m, cx) {
     if (m.method === "Page.screencastFrame") {
-      tab.send("Page.screencastFrameAck", { sessionId: m.params.sessionId });
-      const now = Date.now();
-      if (this.retry || this.state === "unreachable") return; // the browser's own page about an error
-      if (now < this.due) { this.late = m.params.data; return; }
-      await this.draw(m.params.data, cx);
+      this.next?.done(); // an older one that was not drawn yet
+      this.next = { data: m.params.data, done: () => tab.send("Page.screencastFrameAck", { sessionId: m.params.sessionId }) };
+      this.paint(cx);
     } else if (m.id && m.id === this.asked) {
       const failed = m.result?.errorText;
       if (failed && failed !== "net::ERR_ABORTED") {
@@ -155,15 +158,30 @@ export class Preview {
       tab.send("Page.handleJavaScriptDialog", { accept: type === "alert" || type === "beforeunload" });
       this.problem = type === "beforeunload" ? null : `The page ${type === "alert" ? "says" : "asked, and got no for an answer"}: ${message.slice(0, 200)}`;
       cx.notify();
-    } else if (m.method === "Inspector.targetCrashed") throw new Error("The page crashed.");
+    } else if (m.method === "Inspector.targetCrashed") this.crashed = true;
+  }
+
+  /** Draws the newest picture, one at a time. The browser is told after each, so it sends no more than can be shown. */
+  async paint(cx) {
+    if (this.painting) return;
+    this.painting = true;
+    try {
+      while (this.next) {
+        if (this.due > Date.now()) await wait(cx, this.due - Date.now());
+        const { data, done } = this.next ?? {};
+        this.next = null;
+        // While a page cannot be reached, the pictures are the browser's own page about it.
+        if (data && !this.retry && this.state !== "unreachable") await this.draw(data, cx).catch(() => {});
+        done?.();
+      }
+    } finally { this.painting = false; }
   }
 
   async draw(data, cx) {
     const slot = this.slot;
     this.slot = (slot + 1) % SLOTS;
     this.due = Date.now() + EVERY;
-    this.late = null;
-    await writeFile(`${appHome()}/${picture(slot)}`, decode(data));
+    await writeFile(`${appHome()}/${picture(slot)}`, Buffer.from(data, "base64"));
     cx.timer.after(SETTLE, (cx) => {
       this.stack = ring(this.stack, slot);
       if (this.tab && !this.retry && this.state !== "live") this.set("live", cx);
@@ -209,7 +227,6 @@ export class Preview {
     if (hidden) return;
     this.fit(tab);
     if (this.retry && now >= this.retry) { this.retry = 0; this.asked = tab.go(this.wanted); }
-    else if (this.late && now >= this.due) cx.spawn((cx) => this.draw(this.late, cx)); // the last picture of a quick change
   }
 
   close() {

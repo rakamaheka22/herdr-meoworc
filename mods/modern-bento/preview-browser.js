@@ -20,19 +20,27 @@ export class Tab {
     if (code !== 0) throw new Error("The preview's browser did not start.");
     const base = `http://127.0.0.1:${stdout.trim()}`;
     const tab = await (await fetch(`${base}/json/new?about:blank`, { method: "PUT" })).json();
-    const it = new Tab(base, tab.id, await WebSocket.connect(tab.webSocketDebuggerUrl));
+    const it = new Tab(base, tab.id, tab.webSocketDebuggerUrl);
+    await it.connect();
     it.alone(); // the browser may still run with an earlier tab, as when this mod was reloaded
     return it;
   }
 
-  constructor(base, id, socket) {
+  constructor(base, id, url) {
     this.base = base;
     this.id = id;
-    this.socket = socket;
+    this.url = url;
     this.last = 0;
     this.closed = false;
+  }
+
+  /** Opens the line to the page, also after it was cut. What was set up over the old one is gone. */
+  async connect() {
+    this.socket = await WebSocket.connect(this.url);
     this.queue = Promise.resolve();
     this.buttons = 0;
+    this.send("Page.enable");
+    if (this.size) this.resize(this.size);
   }
 
   /** Closes every other page. The preview shows one. */
@@ -51,7 +59,8 @@ export class Tab {
   /** Sends a command and gives its number. Its answer comes from `read`, like everything else. */
   send(method, params = {}) {
     const id = ++this.last;
-    if (!this.closed) this.queue = this.queue.then(() => this.socket.write(JSON.stringify({ id, method, params }))).catch(() => {});
+    const { socket } = this;
+    if (!this.closed) this.queue = this.queue.then(() => socket.write(JSON.stringify({ id, method, params }))).catch(() => {});
     return id;
   }
 

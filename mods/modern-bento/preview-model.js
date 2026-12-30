@@ -30,20 +30,24 @@ export const extras = (tabs, id) => tabs.filter((t) => t.type === "page" && t.id
 /** The order the pictures lie in, bottom to top, with one put on top. */
 export const ring = (stack, slot) => [...stack.filter((i) => i !== slot), slot];
 
-const B64 = new Uint8Array(128);
-[..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].forEach((c, i) => { B64[c.charCodeAt(0)] = i; });
+const CALM = 10_000; // ms without a cut after which earlier ones are forgotten
+const CUTS = 8;
 
-/** Base64 as bytes. */
-export function decode(text) {
-  let end = text.length;
-  while (end && text[end - 1] === "=") end--;
-  const out = new Uint8Array((end * 3) >> 2);
-  for (let i = 0, o = 0, acc = 0, bits = 0; i < end; i++) {
-    acc = (acc << 6) | B64[text.charCodeAt(i)];
-    bits += 6;
-    if (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 255; }
+/** Hears every message until `alive()` says no. Herdr cuts a line on which messages wait for about 0.3 s, as when a page full of
+ *  adverts loads while something else is drawn. So `hear` is never waited for, and a cut line is opened again: the page
+ *  behind it goes on meanwhile. Fails when `again` does, or when the line is cut over and over. */
+export async function steady({ read, hear, again, alive, wait, now }) {
+  let cuts = 0, last = -Infinity;
+  while (alive()) {
+    try { hear(await read()); } catch (e) {
+      if (!alive()) return;
+      cuts = now() - last > CALM ? 1 : cuts + 1;
+      last = now();
+      if (cuts > CUTS) throw e;
+      await wait(50 * cuts);
+      if (alive()) await again();
+    }
   }
-  return out;
 }
 
 const AGENT = /^(\d+\.\d|claude|codex|opencode|antigravity|agy|gemini)/i; // Claude Code goes by its version
