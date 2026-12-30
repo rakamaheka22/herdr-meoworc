@@ -1,5 +1,6 @@
 // The only file that runs jira.py, which reads the person's own settings.
 import { appHome, exec, setShared, shared } from "herdr";
+import { countArrivals } from "./arrivals.js";
 import { sites } from "./ui.js";
 import { jiraProblem, LIST_FIELDS, readTickets, TICKETS } from "./jira-model.js";
 import { jiraDone, jiraItems, jiraNews } from "./news.js";
@@ -35,6 +36,7 @@ export async function ticketNews() {
   if (list?.items.length) {
     const whole = !list.more && list.items.length === r.answer.lists[0].issues.length;
     remember(jiraNews(known(), list.items, { now: Date.now(), complete: whole }));
+    countArrivals(jiraItems(known(), list.items).map((i) => ({ key: `${i.key}@${i.created}`, at: i.created })));
   }
   return { ...r, note: list?.more ? "You have more than 200 open tickets. Only the 200 updated last are watched for news." : null };
 }

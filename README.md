@@ -17,6 +17,8 @@ for whichever one you open.
   the coordinator for a review, a fix or the work itself.
 - **Kanban:** all work under Queued, Working, Needs you or Done. Choose a worker to see its branch, changes and
   latest lines, and to write to it.
+- **Ringkasan** (summary): what the coding agents used and cost each day, how full their limits are, plans to do and done,
+  what reached the Inbox, and the most active workers, repos and skills.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
 ## Install
@@ -118,6 +120,34 @@ Only `user` is required. The token needs `search:read` and the `history` and `re
   could read the same settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
+## Ringkasan: tokens and cost
+
+The numbers come from what OpenCode, Codex and Claude Code record on this computer. Nothing is fetched or sent.
+
+- **New tokens** are input that was not cached, input written to the cache, and output with thinking. **Cached** is input
+  read again from the cache, which costs much less.
+- **est.** marks a cost worked out from public API prices. OpenCode records its own cost and that is used. If you pay by
+  subscription, your bill is different. Some calls that Claude Code makes in the background are not in its records, so its
+  number can be some percent low.
+- **Prices** are in `mods/modern-bento/prices.json`, checked on 30 December 2026. A model without a price counts its tokens, and
+  the page names it. To add or change prices, for a million tokens in dollars, write `~/.config/herdr-app/modern-bento-prices.json`:
+
+  ```json
+  { "some-model": { "input": 1, "cached": 0.1, "output": 4, "fast": 2 } }
+  ```
+
+  `fast` is how many times more a request costs in fast (priority) mode; without it such requests cost the same. `long` can hold the
+  prices for long prompts, written like the outer ones. For a model that has a price already, what you leave out stays as it was.
+
+- **Usage limits** are what Claude Code and Codex saved last, with the time. They can be older than what the agent shows itself.
+- **To do and done** counts plans that reached the Inbox, and plans whose workers all reported that they are finished. Plans
+  from before this version have no "done". Slack mentions count on the day they were written, Jira news on the day it was first seen.
+- **A worker's own cost**, in the Kanban panel, shows only when its terminal's title matches exactly one session.
+- Other agents, such as Antigravity, keep no records that can be read here. The page says so while one runs.
+- Totals of the last 90 days are kept in `~/.config/herdr-app/data/modern-bento/usage`: session ids, folders, models, skill names, days and
+  counts, never titles, messages or logins. You can delete that folder at any time, and uninstalling
+  deletes it too. It is then counted again from what the agents still have, so sessions they deleted are lost from the numbers.
+
 ## Good to know
 
 - **Finished** and **Activity** count only while this layout is open, because Herdr keeps no
@@ -137,8 +167,7 @@ Only `user` is required. The token needs `search:read` and the `history` and `re
 holds the logic; the other files draw. After installing, check the mod with
 `herdr-app check ~/.config/herdr-app/mods/modern-bento`.
 
-Next: cost and statistics. The designs
-are in `docs/superpowers/specs`.
+The designs are in `docs/superpowers/specs`.
 
 ## Licences
 

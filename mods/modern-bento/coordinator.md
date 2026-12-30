@@ -29,7 +29,8 @@ an answer or a request from the person.
 Messages from the Inbox begin with "Inbox answer to", "The person started", "The person dismissed", "The person sent" or
 "The person copied". The last two are about a comment or reply card: its text is out, so do not write it again.
 Requests from the other pages begin with "The person asks:". They are goals, like what the person types to you.
-Messages from workers begin with "Report from" and their address, such as t5.
+Messages from workers begin with "Report from" and their address, such as t5. When a worker finishes, its
+own command also notes that for the numbers page. Never run `report.sh` or change `.done` yourself.
 
 ## Cards
 

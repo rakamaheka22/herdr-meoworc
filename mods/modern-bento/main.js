@@ -9,13 +9,14 @@ import { KanbanPage } from "./kanban.js";
 import { PullsPage } from "./pr.js";
 import { Setup } from "./setup.js";
 import { Sidebar } from "./sidebar.js";
+import { StatsPage } from "./stats.js";
 import { TopBar } from "./topbar.js";
 
 // Each block of the layout shows one part of this mod.
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
   agents: AgentsCard, active: ActiveCard, finished: FinishedCard, activity: ActivityCard,
-  inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, setup: Setup,
+  inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, stats: StatsPage, setup: Setup,
 };
 
 export default class ModernBento extends View {

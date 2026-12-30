@@ -66,3 +66,7 @@ test("an agent that ends during a send is judged by how the send went", () => {
     assert.equal(l.end(web, { ok, text: ok ? "Sent." : "Not sent." }), said);
   }
 });
+test("a comment or reply that waits to be sent needs the person", () => {
+  const c = columns([card("j", "comment"), card("r", "reply")], []);
+  assert.deepEqual([c.needs.length, c.queued.length + c.working.length + c.done.length], [2, 0]);
+});

@@ -1,7 +1,7 @@
 // Where all work stands, and what the worker panel says. No imports, so Node can test it.
 
 const COLUMN = { working: "working", blocked: "needs" }; // every other status is a rest
-const CARD = { plan: "queued", question: "needs", done: "done" };
+const CARD = { plan: "queued", question: "needs", comment: "needs", reply: "needs", done: "done" };
 
 /** Agents and open cards in four columns. Each agent is in exactly one. */
 export function columns(cards, agents) {

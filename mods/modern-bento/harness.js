@@ -30,6 +30,11 @@ export async function createHarness(vault, name) {
   const folder = await sh("init", vault, name.trim(), pickedFolder());
   if (harness()?.folder !== folder) setShared(KEY, { folder, workers: shared(KEY)?.workers ?? [] });
 }
+/** Brings the scripts in the folder up to date. */
+export function refreshHarness(folder) {
+  const cut = folder.lastIndexOf("/");
+  return createHarness(folder.slice(0, cut), folder.slice(cut + 1));
+}
 /** Remembers the coordinator's terminal, here and for the workers' report.sh. */
 export async function saveCoordinator(terminal) {
   save({ coordinator: terminal, seen: false });
@@ -155,6 +160,7 @@ export function cardActions() {
     read: (name) => readTextFile(`${inbox(folder)}/${name}`),
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),
     agents: () => knownAgents(),
+    refresh: () => refreshHarness(folder),
     isFolder: async (path) => (await exec("test", ["-d", path])).code === 0,
     /** Takes places under the limit. Gives a function that frees those not used. */
     reserve: (n) => {

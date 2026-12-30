@@ -345,7 +345,7 @@ test("the coordinator is shown while its program runs, and continues only a conv
 });
 
 test("every page but Work is the mod's own, and all follow a new tab alike", () => {
-  for (const p of ["board", "inbox", "pr", "issue", "kanban"]) {
+  for (const p of ["board", "inbox", "pr", "issue", "kanban", "stats"]) {
     assert.equal(ownPage(p), true, p);
     const at = (state, tab) => pageStep(state, { page: p, tab, agentTab: "a", agentTabs: ["a"], tabs: ["a", "b"] });
     const first = at(null, "a");

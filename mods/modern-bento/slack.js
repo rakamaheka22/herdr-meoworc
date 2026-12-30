@@ -1,5 +1,6 @@
 // The only file that runs slack.py, which reads the settings of the person's own watcher.
 import { appHome, exec, setShared, shared } from "herdr";
+import { countArrivals } from "./arrivals.js";
 import { slackDone, slackItems } from "./news.js";
 import { savePicked } from "./picked.js";
 import { readSlack, replyWay, slackProblem, threadText, threadUrl } from "./slack-model.js";
@@ -17,6 +18,7 @@ export async function messages() {
     const answer = await run("load"), { lists, leftOut } = readSlack(answer, Date.now());
     if (answer.ok) allowed = answer.allowed;
     if (/^https:\/\/[a-z0-9-]+(\.enterprise)?\.slack\.com$/.test(answer.site ?? "")) sites.add(site = answer.site);
+    countArrivals((lists.mentions?.items ?? []).map((i) => ({ key: `slack:${i.key}@${i.at}`, at: i.at })));
     return { lists, problem: slackProblem(answer), note: leftOut };
   } catch (e) {
     return { lists: {}, problem: slackProblem(asError(e)) };

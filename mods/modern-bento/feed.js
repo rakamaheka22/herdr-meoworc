@@ -10,12 +10,13 @@ export class Feed {
     this.load = load;
     this.state = { lists: null, asOf: null, loading: false, problem: null };
     this.tried = 0;
-    const look = (cx) => {
+    /** Loads when the last time was long ago and somebody would see it. */
+    this.look = (cx) => {
       if (checking() || !wanted() || window()?.visible === false || Date.now() - this.tried < EVERY) return;
       this.refresh(cx);
     };
-    cx.timer.after(500, look);
-    cx.timer.every(10_000, look);
+    cx.timer.after(500, this.look);
+    cx.timer.every(10_000, this.look);
   }
 
   refresh(cx) {
