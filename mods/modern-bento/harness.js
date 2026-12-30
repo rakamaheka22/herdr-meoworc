@@ -4,6 +4,7 @@ import { makeActions } from "./actions.js";
 import { postComment } from "./jira.js";
 import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
+import { postReply } from "./slack.js";
 
 const KEY = "modern-bento.harness";
 const script = () => `${appHome()}/mods/modern-bento/harness.sh`;
@@ -167,7 +168,7 @@ export function cardActions() {
       save({ workers: [...list.filter((_w, i) => i !== taken), { terminal, at: Date.now() }] });
       return terminal;
     },
-    post: (card) => postComment(card.ticket, sendText(card)),
+    post: (card) => (card.kind === "comment" ? postComment(card.ticket, sendText(card)) : postReply(card.thread, sendText(card))),
     nudge: () => { nudge(); },
     leave: (message) => leave(folder, message),
     archive: (name) => archiveCard(folder, name),

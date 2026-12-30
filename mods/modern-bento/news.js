@@ -41,3 +41,11 @@ export const jiraItems = (known, tickets) => tickets.flatMap((ticket) => {
   const k = known?.tickets?.[ticket.key];
   return k?.what ? [{ kind: "jira", key: `jira:${ticket.key}`, created: k.at, what: k.what, was: k.was, ticket }] : [];
 });
+
+/** Remembers that a thread is dealt with, up to its newest message. */
+export function slackDone(known, item, now) {
+  const kept = Object.entries(known ?? {}).filter(([, done]) => now - done.when < 7 * DAY);
+  return { ...Object.fromEntries(kept), [item.key]: { upTo: item.at, when: now } };
+}
+export const slackItems = (known, list, kind) =>
+  list.filter((i) => !(known?.[i.key]?.upTo >= i.at)).map((slack) => ({ kind, key: `${kind}:${slack.key}`, created: slack.at, slack }));

@@ -78,3 +78,7 @@ export function slackProblem(a) {
   if (a.ok) return `Slack did not send everything. ${why ?? `It said: ${a.detail}.`}`;
   return why ?? `Slack could not be read: ${a.detail || "it gave no reason"}`;
 }
+
+/** Only one channel may be written to; a text for any other is copied. slack.py checks it again. */
+export const replyWay = (thread, allowed) => (allowed && thread.split("/")[0] === allowed ? "send" : "copy");
+export const threadUrl = (thread, site) => { const [channel, ts] = thread.split("/"); return `${site ?? ""}/archives/${channel}/p${ts.replace(".", "")}`; };

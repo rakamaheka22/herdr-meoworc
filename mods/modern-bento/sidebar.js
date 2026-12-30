@@ -11,6 +11,7 @@ import { github } from "./github.js";
 import { readWaiting, WAITING } from "./github-model.js";
 import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
+import { mentions, messages } from "./slack.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
@@ -20,6 +21,7 @@ export class Sidebar {
     this.cards = new Cards(cx);
     this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
     this.tickets = new Feed(cx, ticketNews);
+    this.slack = new Feed(cx, messages);
   }
 
   row(r) {
@@ -109,7 +111,7 @@ export class Sidebar {
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .child(this.menu("board", "Board", count.needs))
-        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length))
+        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length + mentions(this.slack).length))
         .child(this.menu("pr", "Pull requests", this.reviews.state.lists?.waiting ?? 0))
         .child(this.menu("issue", "Issues"))
         .child(this.menu("kanban", "Kanban")))

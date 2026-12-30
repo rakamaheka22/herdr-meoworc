@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jiraDone, jiraItems, jiraNews } from "../mods/modern-bento/news.js";
+import { jiraDone, jiraItems, jiraNews, slackDone, slackItems } from "../mods/modern-bento/news.js";
 
 const DAY = 86_400_000;
 const t = (key, status = "To Do") => ({ key, status, title: `Secret ${key}`, url: `https://site.example/browse/${key}` });
@@ -58,4 +58,17 @@ test("news of a ticket that is not in the list any more is not shown", () => {
   const known = jiraNews(jiraNews(null, [], { now: 1, ...all }), [t("ABC-1")], { now: 2, ...all });
   assert.deepEqual(jiraItems(known, []), []);
   assert.deepEqual(jiraItems(null, [t("ABC-1")]), []);
+});
+
+const m = (key, at) => ({ key, at, text: "secret" });
+test("Done is remembered for 7 days, until something newer is said", () => {
+  let known = slackDone(null, m("C1/1", 5 * DAY), 6 * DAY);
+  assert.deepEqual(slackItems(known, [m("C1/1", 5 * DAY), m("C1/2", 5 * DAY)], "slack").map((i) => [i.kind, i.key, i.created]), [["slack", "slack:C1/2", 5 * DAY]]);
+  assert.equal(slackItems(known, [m("C1/1", 5 * DAY + 1)], "slack").length, 1);
+  known = slackDone(known, m("C1/2", 13 * DAY), 14 * DAY);
+  assert.deepEqual(Object.keys(known), ["C1/2"]);
+  assert.ok(!JSON.stringify(known).includes("secret"));
+});
+test("watched is a list of its own", () => {
+  assert.equal(slackItems(null, [m("C1/1", 1)], "watched")[0].kind, "watched");
 });

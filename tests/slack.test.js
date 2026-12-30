@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { plain, readSlack, slackProblem, threadText } from "../mods/modern-bento/slack-model.js";
+import { plain, readSlack, replyWay, slackProblem, threadText, threadUrl } from "../mods/modern-bento/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
 
 const helper = fileURLToPath(new URL("../mods/modern-bento/slack.py", import.meta.url));
@@ -90,8 +90,8 @@ test("Slack's marks become words", () => {
   assert.equal(plain("<@U0000MIA> <@U0000BOB> <@U0000BOB|bob> <#C1|web> <#C1> <!here> <!subteam^S1|@fe> <!subteam^S1> <https://x.example/a|this> <https://x.example/b> &lt;b&gt; &amp;amp;", names),
     "@Mia @someone @bob #web #channel @here @fe @group this (https://x.example/a) https://x.example/b <b> &amp;");
   for (const part of ["<", "<@", "<https://x|", "&lt;", "<!subteam^", "<#C1|"]) {
-    const from = performance.now(); plain(part.repeat(100_000 / part.length), names);
-    assert.ok(performance.now() - from < 100, part);
+    const from = process.cpuUsage(); plain(part.repeat(100_000 / part.length), names);
+    assert.ok(process.cpuUsage(from).user < 100_000, part);
   }
 });
 test("every problem has a sentence, without the token", async () => {
@@ -153,4 +153,16 @@ test("the token goes to Slack only", async () => {
     assert.equal(r.answer.ok, false, address);
     assert.match(slackProblem(r.answer), /address/);
   }
+});
+test("a reply card for another channel offers only to copy", () => {
+  assert.equal(replyWay("D00000MIA/1700000000.000100", "D00000MIA"), "send");
+  for (const allowed of ["C00000WEB", null, undefined, "", "D00000MI", "D"]) assert.equal(replyWay("D00000MIA/1700000000.000100", allowed), "copy", String(allowed));
+  assert.equal(threadUrl("D00000MIA/1700000000.000100", SITE), `${SITE}/archives/D00000MIA/p1700000000000100`);
+});
+test("a direct message is read with what was said around it, itself always included", async () => {
+  const at = ts(5), one = { user: "U0000MIA", ts: at, text: "asked" }, around = Array.from({ length: 40 }, (_x, i) => ({ user: "U0000MIA", ts: ts(4 - i / 20), text: `later ${i}` })).reverse();
+  const { answer } = await slack(["thread", "D00000MIA", at], { answers: { "conversations.replies": () => ({ ok: true, messages: [one] }), "conversations.history": () => ({ ok: true, messages: around }) } });
+  assert.equal(answer.messages[0].text, "asked");
+  assert.equal(answer.messages.length, 31);
+  assert.deepEqual(answer.messages.map((m) => m.ts), answer.messages.map((m) => m.ts).sort());
 });

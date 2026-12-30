@@ -199,7 +199,8 @@ def load(s):
 def thread(s, channel, ts):
     got = messages(s, "conversations.replies", channel=channel, ts=ts)
     if channel.startswith("D") and len(got) < 2:  # what was said around it
-        got = sorted(messages(s, "conversations.history", channel=channel, latest=f"{float(ts) + 86400:.6f}")[:30], key=lambda m: float(m["ts"]))
+        near = messages(s, "conversations.history", channel=channel, latest=f"{float(ts) + 86400:.6f}")[:30]
+        got = sorted({m["ts"]: m for m in near + got}.values(), key=lambda m: float(m["ts"]))
     style = ""
     if s["persona"]:
         try:

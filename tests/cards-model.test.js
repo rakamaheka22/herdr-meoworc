@@ -135,8 +135,9 @@ test("preview shows links as plain addresses: the theme's link colour cannot be 
 
 test("hostile text is drawn fast", () => {
   for (const part of ["[](a", "[", "[a](b ", "`", "```", "https://", "![x](<", "[](a>b", "http://.", "\n[a"]) {
-    const from = performance.now(); preview(part.repeat(30_000), 20_000);
-    assert.ok(performance.now() - from < 500, `${part}: ${Math.round(performance.now() - from)} ms`);
+    const from = process.cpuUsage(); preview(part.repeat(30_000), 20_000);
+    const ms = process.cpuUsage(from).user / 1000; // not the clock: other tests run at the same time
+    assert.ok(ms < 500, `${part}: ${Math.round(ms)} ms`);
   }
   assert.ok(preview("[a](https://x.test/1) ".repeat(9000), 20_000).length < 40_000);
 });

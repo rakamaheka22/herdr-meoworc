@@ -229,3 +229,11 @@ test("a copied reply is closed, and the coordinator knows the person sends it", 
   assert.equal(parseCard("c.md", w.files["c.md"]).answer, "copied");
   assert.match(w.sent[0], /sends .* themselves/);
 });
+test("a reply is sent by the same rules", async () => {
+  const text = "---\nkind: reply\ntitle: x\nthread: D0123ABCD/1700000000.000100\n---\nHi\n", log = {}, w = world(text, said({ ok: true }, log));
+  const both = await Promise.allSettled([w.do.send(w.card), w.do.send(w.card)]);
+  assert.deepEqual([both.filter((b) => b.status === "fulfilled").length, log.posts.length, log.posts[0].thread], [1, 1, "D0123ABCD/1700000000.000100"]);
+  const no = world(text, said({ ok: false, sure: true, detail: "Your settings do not allow sending in this channel." }));
+  await assert.rejects(no.do.send(no.card), /do not allow/);
+  assert.equal(no.files["c.md"], text);
+});
