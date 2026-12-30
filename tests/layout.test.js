@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+
+const root = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+const layout = () => JSON.parse(read("layouts/meoworc.json"));
+const nodes = (n) => [n, ...(n.children ?? []).flatMap(nodes)];
+
+test("node ids are unique", () => {
+  const ids = nodes(layout()).map((n) => n.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every(Boolean));
+});
+
+test("pages holds every page, starting on the board", () => {
+  const pages = nodes(layout()).find((n) => n.id === "pages");
+  assert.deepEqual([pages.type, pages.active, pages.children.map((c) => c.id)], ["stack", "board", ["board", "inbox", "pr", "issue", "kanban", "stats", "work"]]);
+});
+
+test("the Board has the sprint below the agents, and the pull requests above the terminal", () => {
+  const board = nodes(layout()).find((n) => n.id === "board"), [left, right] = board.children;
+  assert.deepEqual(left.children.map((c) => c.content.props.part), ["agents", "sprint"]);
+  assert.deepEqual([right.children[0].children.map((c) => c.id), right.children[1].id], [["card-pulls", "card-activity"], "card-terminal"]);
+});
+
+test("the preview stands beside every page, and starts closed", () => {
+  const body = nodes(layout()).find((n) => n.id === "body");
+  assert.deepEqual([body.type, body.children.map((c) => c.id), body.children[1].hidden], ["row", ["pages", "preview"], true]);
+});
+
+test("every part the layout asks for is one the mod has", () => {
+  const parts = [...read("mods/meoworc/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
+  const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
+  const used = contents.filter((c) => c?.mod === "meoworc").map((c) => c.props.part);
+  assert.equal(used.length, 14);
+  for (const part of used) assert.ok(parts.includes(part), part);
+});
+
+test("no terminal of this machine is named in the layout", () =>
+  assert.ok(nodes(layout()).every((n) => !n.content?.terminal)));
+
+test("the mod never docks itself into another layout", () =>
+  assert.equal(JSON.parse(read("mods/meoworc/mod.json")).place, "none"));
+
+test("the palette has the blueprint's colours", () => {
+  const source = read("mods/meoworc/palette.js");
+  for (const hex of ["#1E1E1E", "#E8E9EB", "#FFFFFF", "#D4EE5B", "#B9B3F8", "#8A8D93"]) assert.ok(source.includes(hex), hex);
+});
+
+test("the font ships with its licence, and the preview exists", () => {
+  for (const f of ["Regular", "Medium", "SemiBold", "Bold"]) assert.ok(existsSync(new URL(`mods/meoworc/fonts/PlusJakartaSans-${f}.ttf`, root)), f);
+  assert.match(read("mods/meoworc/fonts/OFL.txt"), /SIL OPEN FONT LICENSE/i);
+  assert.ok(existsSync(new URL(layout().preview, root)));
+});
