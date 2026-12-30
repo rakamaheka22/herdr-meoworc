@@ -28,7 +28,7 @@ test("a waiting agent, and a card nobody can read", () => {
   assert.deepEqual(facts({ broken: true, name: "x.md", reason: "The file is empty." }), ["x.md", "A card that cannot be read", null, "", "The file is empty."]);
 });
 test("an address is only what stands at the end like one", () => {
-  assert.deepEqual(["web, t5", "t5", "web (t5)", "mini/t12", "web, mini/t12", "the t5 team", "web", "", undefined, "web, t5; rm"].map(addressOf), ["t5", "t5", "t5", "mini/t12", "mini/t12", null, null, null, null, null]);
+  assert.deepEqual(["web, t5", "t5", "web (t5)", "mini/t12", "web, mini/t12", "the t5 team", "web", "", undefined, "web, t5; rm", "web, t3v", "t1b", "web, test"].map(addressOf), ["t5", "t5", "t5", "mini/t12", "mini/t12", null, null, null, null, null, "t3v", "t1b", null]);
 });
 test("reports of one worker, oldest first", () => {
   const files = [["1700000200-001.md", "Report from t5: Done\nAll pass\n"], ["1700000100-001.md", "Report from t5: Half way\n"], ["1700000300-001.md", "Report from t55: No\n"], ["1700000400-123.md", "Inbox answer to x\nReport from t5: quoted"], ["odd.md", "Report from t5: no time"], ["1700000500-001.md", null]]

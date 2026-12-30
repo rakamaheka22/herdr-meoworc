@@ -5,9 +5,10 @@ import { crewRows, everyone, openWorker } from "./crew.js";
 import { Cards, openFile } from "./harness.js";
 import { columns } from "./kanban-model.js";
 import { ago } from "./model.js";
-import { badge, page, programIcon, showPage, statusBadge, tag } from "./ui.js";
+import { badge, openInbox, page, programIcon, statusBadge, tag } from "./ui.js";
 import { Hold } from "./watch.js";
-import { shownFrom } from "./names.js";
+import { coordinator } from "./coordinator.js";
+import { LEAD, shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
 
 const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
@@ -33,11 +34,14 @@ export class KanbanPage {
   entry(entry, rows, now) {
     if (entry.card) {
       const c = entry.card, [label, color] = c.broken ? ["Cannot read", C.soft] : KIND[c.kind];
-      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [shownFrom(c.from ?? ""), ago(c.created, now)].filter(Boolean).join(" · "), () => showPage("inbox"));
+      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [shownFrom(c.from ?? ""), ago(c.created, now)].filter(Boolean).join(" · "), () => openInbox(entry.key));
     }
-    const a = entry.agent, row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
+    const a = entry.agent;
+    let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
+    const lead = a.address === coordinator()?.address;
+    if (lead) row = { ...row, name: LEAD };
     return this.box(entry, row.name, [programIcon(row, 15, C.charcoal), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
-      (_e, cx) => { this.panel.open({ ...row, status: a.status }, cx); }, this.panel.shows(row));
+      (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row));
   }
 
   render(cx) {

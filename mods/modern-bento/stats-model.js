@@ -285,11 +285,17 @@ export function todayLine(d, models, now) {
   return [`${amount(s)} today`, leftOut(s), ...ORDER.filter((a) => d.agents[a] === "unreadable").map((a) => `${agentName(a)} not read`)].filter(Boolean).join(" + ");
 }
 
-/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
-export function workerLine(d, models, address, live) {
+/** The session in a terminal, as "agent:id", or null when it is not certain which it is. */
+export function sessionAt(d, address, live) {
   const places = placesOf(d.sessions, d.rows), found = live.map((l) => [l.address, find(l, places)]);
   const key = found.find(([a]) => a === address)?.[1];
-  if (!key || found.filter(([, k]) => k === key).length > 1) return null;
+  return key && found.filter(([, k]) => k === key).length === 1 ? key : null;
+}
+
+/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
+export function workerLine(d, models, address, live) {
+  const key = sessionAt(d, address, live);
+  if (!key) return null;
   const sum = new Sum();
   for (const r of d.rows) if (rootOf(`${r.agent}:${r.session}`, d.sessions) === key) sum.add(r, cost(r, models));
   const s = sum.read();

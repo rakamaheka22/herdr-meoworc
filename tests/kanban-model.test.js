@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { columns, gitFacts, lastLines, Letters, sent, who } from "../mods/modern-bento/kanban-model.js";
+import { columns, gitFacts, Letters, placeOf, sent, who } from "../mods/modern-bento/kanban-model.js";
 
 const agent = (address, status, since = 1) => ({ address, status, since });
 const card = (name, kind, more = {}) => ({ name, kind, title: name, created: 1, answer: null, started: null, ...more });
@@ -28,8 +28,16 @@ test("git's answer in facts", () => {
   assert.equal(gitFacts("# branch.oid abcdef123456\n# branch.head (detached)\n").branch, "abcdef1");
   assert.equal(gitFacts(""), null);
 });
-test("the last lines leave out empty and drawn ones", () =>
-  assert.deepEqual(lastLines("one\n\n  ─────── \n│ two │\n╭──╮\nthree   \n", 2), ["│ two │", "three"]));
+test("which repository and worktree a folder belongs to", () => {
+  const at = (top, git, common) => `${top}\n${git}\n${common}\n`, main = at("/x/shop", "/x/shop/.git", "/x/shop/.git");
+  assert.deepEqual(placeOf(main, "git@github.com:team/web.git\n"), { repo: "team/web", worktree: null });
+  assert.deepEqual(placeOf(main, "https://user@github.com/team/web"), { repo: "team/web", worktree: null });
+  assert.deepEqual(placeOf(main, "ssh://git@git.example:22/a/b/web.git"), { repo: "b/web", worktree: null });
+  assert.deepEqual(placeOf(main, ""), { repo: "shop", worktree: null });
+  assert.deepEqual(placeOf(at("/y/fix login", "/x/shop/.git/worktrees/fix", "/x/shop/.git"), ""), { repo: "shop", worktree: "/y/fix login" });
+  assert.deepEqual(placeOf(at("/x/app/lib", "/x/app/.git/modules/lib", "/x/app/.git/modules/lib"), ""), { repo: "lib", worktree: null });
+  assert.equal(placeOf("", ""), null);
+});
 test("what became of a message is said plainly", () => {
   assert.deepEqual([sent(0).ok, sent(1).ok, sent(2).ok, sent(3).ok], [true, false, false, false]);
   assert.match(sent(1).text, /not sent/i); assert.match(sent(3).text, /may have arrived/i);
@@ -43,6 +51,17 @@ test("what is typed stays with its worker", () => {
   l.of(web).text = "";
   assert.equal(l.begin(api, "two"), true); assert.equal(l.begin(api, "two"), false); // once
   assert.equal(l.begin(web, "x"), true); // the other one is not held up
+});
+test("words for a worker and words about it stay apart", () => {
+  const l = new Letters(), about = { ...web, to: "lead" };
+  l.of(web).text = "do it"; l.of(about).text = "is it slow?";
+  assert.deepEqual([l.of(web).text, l.of(about).text], ["do it", "is it slow?"]);
+  assert.equal(l.begin(web, "do it"), true); assert.equal(l.begin(about, "is it slow?"), true);
+  l.end(about, { ok: true, text: "Sent." });
+  assert.deepEqual([l.of(web).text, l.of(about).text], ["do it", ""]);
+  l.of(about).text = "draft"; l.end(web, { ok: true, text: "Sent." });
+  assert.deepEqual(l.gone([web]), []);
+  assert.deepEqual(l.gone([]), ["web ended. Your message was not sent: draft"]);
 });
 test("a sent text goes, a failed one stays, and newer words are never taken", () => {
   const l = new Letters();

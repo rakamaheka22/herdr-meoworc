@@ -12,6 +12,7 @@ const ASKS = {
   draft: "draft a reply to this Slack thread",
   handoff: "find out what this Slack thread needs, and plan the work",
   summary: "summarize this",
+  worker: "do what their words below say about this worker",
   // These need the person's words.
   aboutTicket: "do what their words below say about this Jira ticket",
   aboutThread: "do what their words below say about this Slack thread",
@@ -58,6 +59,12 @@ export function request(kind, item, words, name) {
   if (kind === "task") {
     if (!own) throw new Error("Write what should be done.");
     return `The person asks: ${own}`;
+  }
+  if (kind === "worker") {
+    if (!own) throw new Error("Write what you want to say or ask.");
+    if (!/^([A-Za-z0-9_.-]+\/)?t\d[0-9a-z]*$/.test(item.address)) throw new Error("This worker has an address that cannot be used.");
+    const name = String(item.name ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+    return `The person asks: ${ASKS.worker}.\nWorker: ${[name, item.address].filter(Boolean).join(", ")}\nIn their words: ${own}`;
   }
   if (["ticket", "draft", "handoff", "aboutTicket", "aboutThread", "summary"].includes(kind)) return pickedRequest(kind, item, own, name);
   const part = "[A-Za-z0-9_.][A-Za-z0-9_.-]*";

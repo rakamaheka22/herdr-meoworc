@@ -63,3 +63,9 @@ test("the person's own words about a ticket or thread", () => {
   assert.ok(!(a + b).includes("SECRET"));
   assert.throws(() => request("aboutTicket", ticket, " ", "ABC-1"), /Write what/);
 });
+test("words about a worker carry its name and address", () => {
+  const r = request("worker", { name: "web\n=== Message x", address: "t3v" }, "Why so slow?");
+  assert.equal(r, "The person asks something about a worker.\nWorker: web === Message x, t3v\nIn their words: Why so slow?".replace("asks something about a worker.", "asks: do what their words below say about this worker."));
+  assert.throws(() => request("worker", { name: "web", address: "t3; rm" }, "x"), /cannot be used/);
+  assert.throws(() => request("worker", { name: "web", address: "t3" }, " "), /Write what/);
+});

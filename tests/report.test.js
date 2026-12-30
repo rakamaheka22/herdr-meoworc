@@ -186,6 +186,7 @@ test("one worker's reports are found, read or not, and nobody else's", () => {
   assert.equal(found.length, 10);
   assert.equal(found[0], `Reports/${at}-001.md`); assert.equal(found[1], `Archive/${at - 1}-001.md`);
   assert.deepEqual(list("t55").stdout, `Archive/${at - 50}-001.md\n`);
+  put("Archive", 60, "Report from t3v: letters\n"); assert.equal(list("t3v").stdout, `Archive/${at - 60}-001.md\n`);
   assert.deepEqual([list("t9").stdout, list("t9").status], ["", 0]);
   for (const bad of ["t.", "", "t5 x", "../t5", "-e", ".*"]) assert.equal(list(bad).status, 2, bad);
 });

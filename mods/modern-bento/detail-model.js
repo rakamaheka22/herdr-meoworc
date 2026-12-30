@@ -4,7 +4,7 @@ import { LEAD } from "./names.js";
 const NOTHING = { note: "", link: null, summary: "", text: "", jira: false };
 
 /** The terminal's address in who a card is from ("web, t5"), or null. */
-export const addressOf = (from) => /(?:^|[\s,(])((?:[\w.-]+\/)?t\d+)\)?$/.exec(from ?? "")?.[1] ?? null;
+export const addressOf = (from) => /(?:^|[\s,(])((?:[\w.-]+\/)?t\d[0-9a-z]*)\)?$/.exec(from ?? "")?.[1] ?? null;
 
 function aboutTicket({ what, was, ticket: t }) {
   const news = what === "new" ? "New for you" : what === "moved" ? `Moved from ${was} to ${t.status}` : "Updated";

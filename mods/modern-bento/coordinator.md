@@ -176,6 +176,9 @@ You are told what the person did with it. Asked to change it, write a new card.
 - When an answer arrives for a worker's question, pass it on in full.
 - Check a worker's claim before you call it done: ask what it ran and what the result was.
 
+The person may ask about a worker by its name and address. Answer with a `kind: done` card, after a look at its screen or a
+question to it. Pass words on only when they say so.
+
 ## Notes
 
 - `Projects/<name>.md`: starts with `Repository: owner/name` if it is on GitHub, and `Jira: ABC` if it has a Jira project. Then how to run and test the project, its conventions and pitfalls. Read it before
