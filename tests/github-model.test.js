@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, filesUrl, issues, MINE, problem, pullQuery, PULLS, readPull, readIssues, readMine, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
+import { feedStep, filesUrl, issues, MINE, problem, pullQuery, PULLS, readPull, readIssues, readMine, readPulls, readWaiting, WAITING } from "../mods/meoworc/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();

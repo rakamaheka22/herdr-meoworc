@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { person } from "./stand-ins/records.mjs";
-import { conversation, talkProblem } from "../mods/modern-bento/talk-model.js";
+import { conversation, talkProblem } from "../mods/meoworc/talk-model.js";
 
-const helper = fileURLToPath(new URL("../mods/modern-bento/talk.py", import.meta.url));
+const helper = fileURLToPath(new URL("../mods/meoworc/talk.py", import.meta.url));
 const A = "aaaaaaaa-0000-4000-8000-000000000001", T0 = Date.parse("2026-12-01T10:00:00Z");
 const iso = (n) => new Date(T0 + n * 1000).toISOString();
 

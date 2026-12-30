@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(new URL("../mods/modern-bento/harness.sh", import.meta.url));
+const script = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
 const run = (...args) => spawnSync("sh", [script, ...args], { encoding: "utf8" });
 const vault = () => { const v = join(mkdtempSync(join(tmpdir(), "bento vault ")), "My Notes"); mkdirSync(v); writeFileSync(join(v, "mine.md"), "mine"); return v; };
 const NAME = "AI Harness";

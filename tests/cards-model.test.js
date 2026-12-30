@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addresses, openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted, withWords } from "../mods/modern-bento/cards-model.js";
+import { addresses, openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted, withWords } from "../mods/meoworc/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });

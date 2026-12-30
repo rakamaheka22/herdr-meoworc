@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
-const MARKER = "mods/modern-bento/.installed-by-modern-bento";
+const MARKER = "mods/meoworc/.installed-by-meoworc";
 
 // A Herdr folder, in a path with a space, holding someone's own things.
 function herdrHome() {
@@ -20,13 +20,13 @@ const run = (home, args = [], source = repo) =>
   spawnSync("sh", [join(source, "install.sh"), ...args], { env: { ...process.env, HERDR_APP_HOME: home }, encoding: "utf8" });
 const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
   .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
-const mine = (line) => /^(mods\/modern-bento(-screen)?\/|layouts\/modern-bento\.)/.test(line);
+const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line);
 
 test("installs the mod and layout and nothing else", () => {
   const home = herdrHome(), before = tree(home);
   const r = run(home);
   assert.equal(r.status, 0, r.stderr);
-  for (const f of [MARKER, "mods/modern-bento-screen/main.js", "mods/modern-bento/preview.sh", "mods/modern-bento/main.js", "mods/modern-bento/fonts/OFL.txt", "layouts/modern-bento.json", "layouts/modern-bento.svg"]) {
+  for (const f of [MARKER, "mods/meoworc-screen/main.js", "mods/meoworc/preview.sh", "mods/meoworc/main.js", "mods/meoworc/fonts/OFL.txt", "layouts/meoworc.json", "layouts/meoworc.svg"]) {
     assert.ok(existsSync(join(home, f)), f);
   }
   assert.deepEqual(tree(home).filter((l) => !mine(l)), before);
@@ -36,17 +36,17 @@ test("installs the mod and layout and nothing else", () => {
 test("running it twice succeeds and removes files dropped from the source", () => {
   const home = herdrHome();
   run(home);
-  writeFileSync(join(home, "mods/modern-bento/old.js"), "gone upstream");
+  writeFileSync(join(home, "mods/meoworc/old.js"), "gone upstream");
   const r = run(home);
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(!existsSync(join(home, "mods/modern-bento/old.js")));
-  assert.ok(existsSync(join(home, "mods/modern-bento/main.js")));
+  assert.ok(!existsSync(join(home, "mods/meoworc/old.js")));
+  assert.ok(existsSync(join(home, "mods/meoworc/main.js")));
 });
 
 test("refuses and changes nothing when someone else's mod has the name", () => {
   const home = herdrHome();
-  mkdirSync(join(home, "mods/modern-bento"));
-  writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs");
+  mkdirSync(join(home, "mods/meoworc"));
+  writeFileSync(join(home, "mods/meoworc/main.js"), "theirs");
   const before = tree(home);
   const r = run(home);
   assert.equal(r.status, 1);
@@ -56,8 +56,8 @@ test("refuses and changes nothing when someone else's mod has the name", () => {
 
 test("refuses and changes nothing when someone else's folder has the preview's name", () => {
   const home = herdrHome();
-  mkdirSync(join(home, "mods/modern-bento-screen"));
-  writeFileSync(join(home, "mods/modern-bento-screen/main.js"), "theirs");
+  mkdirSync(join(home, "mods/meoworc-screen"));
+  writeFileSync(join(home, "mods/meoworc-screen/main.js"), "theirs");
   const before = tree(home);
   assert.equal(run(home).status, 1);
   assert.equal(run(home, ["--uninstall"]).status, 1);
@@ -67,17 +67,17 @@ test("refuses and changes nothing when someone else's folder has the preview's n
 test("a copy from before the preview is updated and removed", () => {
   const home = herdrHome(), before = tree(home);
   run(home);
-  rmSync(join(home, "mods/modern-bento-screen"), { recursive: true });
+  rmSync(join(home, "mods/meoworc-screen"), { recursive: true });
   assert.equal(run(home).status, 0);
-  assert.ok(existsSync(join(home, "mods/modern-bento-screen/main.js")));
-  writeFileSync(join(home, "mods/modern-bento-screen/frame-1.jpg"), "a picture");
+  assert.ok(existsSync(join(home, "mods/meoworc-screen/main.js")));
+  writeFileSync(join(home, "mods/meoworc-screen/frame-1.jpg"), "a picture");
   assert.equal(run(home, ["--uninstall"]).status, 0);
   assert.deepEqual(tree(home), before);
 });
 
 test("refuses and changes nothing when someone else's layout has the name", () => {
   const home = herdrHome();
-  writeFileSync(join(home, "layouts/modern-bento.json"), "theirs");
+  writeFileSync(join(home, "layouts/meoworc.json"), "theirs");
   const before = tree(home);
   assert.equal(run(home).status, 1);
   assert.deepEqual(tree(home), before);
@@ -87,32 +87,32 @@ test("refuses a mod folder that is a link, and leaves what it points to", () => 
   const home = herdrHome();
   const elsewhere = join(home, "../elsewhere");
   mkdirSync(elsewhere);
-  writeFileSync(join(elsewhere, ".installed-by-modern-bento"), "");
-  symlinkSync(elsewhere, join(home, "mods/modern-bento"));
+  writeFileSync(join(elsewhere, ".installed-by-meoworc"), "");
+  symlinkSync(elsewhere, join(home, "mods/meoworc"));
   assert.equal(run(home).status, 1);
   assert.equal(run(home, ["--uninstall"]).status, 1);
-  assert.ok(existsSync(join(elsewhere, ".installed-by-modern-bento")));
+  assert.ok(existsSync(join(elsewhere, ".installed-by-meoworc")));
 });
 
 test("uninstall removes everything it installed and leaves other files", () => {
   const home = herdrHome(), before = tree(home);
   run(home);
-  writeFileSync(join(home, "layouts/.state/modern-bento.json"), "{}");
-  mkdirSync(join(home, "data/modern-bento"), { recursive: true });
+  writeFileSync(join(home, "layouts/.state/meoworc.json"), "{}");
+  mkdirSync(join(home, "data/meoworc"), { recursive: true });
   const r = run(home, ["--uninstall"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(tree(home), before);
-  assert.ok(!existsSync(join(home, "data/modern-bento")));
+  assert.ok(!existsSync(join(home, "data/meoworc")));
 });
 
 test("the coordinator's files arrive, and uninstall leaves the notes in the vault", () => {
-  const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/modern-bento");
+  const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/meoworc");
   mkdirSync(vault);
   assert.equal(run(home).status, 0);
   for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
   assert.equal(spawnSync("sh", [join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
-  const choice = JSON.stringify({ layout: "main", "modern-bento.harness": { folder: join(vault, "AI Harness") } });
+  const choice = JSON.stringify({ layout: "main", "meoworc.harness": { folder: join(vault, "AI Harness") } });
   writeFileSync(join(home, "shared.json"), choice);
   const notes = tree(vault);
   const r = run(home, ["--uninstall"]);
@@ -125,20 +125,20 @@ test("the coordinator's files arrive, and uninstall leaves the notes in the vaul
 test("uninstall refuses while the layout is the one showing", () => {
   const home = herdrHome();
   run(home);
-  writeFileSync(join(home, "shared.json"), '{\n  "layout": "modern-bento",\n  "x": 1\n}');
+  writeFileSync(join(home, "shared.json"), '{\n  "layout": "meoworc",\n  "x": 1\n}');
   const before = tree(home);
   const r = run(home, ["--uninstall"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /Switch to another layout/);
   assert.deepEqual(tree(home), before);
-  writeFileSync(join(home, "shared.json"), '{"layout":"main","note":"modern-bento"}');
+  writeFileSync(join(home, "shared.json"), '{"layout":"main","note":"meoworc"}');
   assert.equal(run(home, ["--uninstall"]).status, 0);
 });
 
 test("uninstall refuses when it did not install the mod", () => {
   const home = herdrHome();
-  mkdirSync(join(home, "mods/modern-bento"));
-  writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs");
+  mkdirSync(join(home, "mods/meoworc"));
+  writeFileSync(join(home, "mods/meoworc/main.js"), "theirs");
   const before = tree(home);
   assert.equal(run(home, ["--uninstall"]).status, 1);
   assert.deepEqual(tree(home), before);
@@ -165,4 +165,39 @@ test("uninstall says that the saved numbers go too", () => {
   const home = herdrHome();
   run(home);
   assert.match(run(home, ["--uninstall"]).stdout, /saved Statistics numbers/);
+});
+
+/** What a copy from before the new name left. */
+function before(home, showing) {
+  for (const d of ["mods/modern-bento", "mods/modern-bento-screen", "data/modern-bento/usage"]) mkdirSync(join(home, d), { recursive: true });
+  for (const d of ["modern-bento", "modern-bento-screen"]) writeFileSync(join(home, "mods", d, ".installed-by-modern-bento"), "");
+  for (const f of ["layouts/modern-bento.json", "layouts/modern-bento.svg", "layouts/.state/modern-bento.json", "modern-bento-prices.json", "data/modern-bento/usage/kept"]) writeFileSync(join(home, f), "mine");
+  writeFileSync(join(home, "shared.json"), JSON.stringify({ layout: showing }));
+}
+const old = (home) => tree(home).filter((l) => l.includes("modern-bento"));
+test("a copy with the old name gives way, and what it kept moves along", () => {
+  const home = herdrHome(); before(home, "main");
+  const r = run(home);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(home, "data/meoworc/usage/kept"), "utf8"), "mine");
+  assert.equal(readFileSync(join(home, "meoworc-prices.json"), "utf8"), "mine");
+  assert.deepEqual(old(home), []);
+});
+test("the old layout stays while it is the one showing, and goes the next time", () => {
+  const home = herdrHome(); before(home, "modern-bento");
+  const r = run(home);
+  assert.match(r.stdout, /old name[\s\S]*run this again/);
+  assert.ok(existsSync(join(home, "layouts/modern-bento.json")) && existsSync(join(home, "mods/modern-bento")));
+  mkdirSync(join(home, "data/modern-bento/usage"), { recursive: true }); // it still ran
+  writeFileSync(join(home, "shared.json"), '{"layout":"meoworc"}');
+  assert.equal(run(home).status, 0);
+  assert.deepEqual(old(home), []);
+  assert.ok(!existsSync(join(home, "data/modern-bento")));
+  assert.equal(readFileSync(join(home, "data/meoworc/usage/kept"), "utf8"), "mine");
+});
+test("someone else's things with the old name stay", () => {
+  const home = herdrHome();
+  mkdirSync(join(home, "mods/modern-bento")); writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs"); writeFileSync(join(home, "layouts/modern-bento.json"), "theirs");
+  assert.equal(run(home).status, 0);
+  assert.equal(old(home).length, 2);
 });

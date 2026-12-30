@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addressOf, detailOf, readReports } from "../mods/modern-bento/detail-model.js";
+import { addressOf, detailOf, readReports } from "../mods/meoworc/detail-model.js";
 
 const to = { ticketUrl: (k) => `https://site.example/browse/${k}`, threadUrl: (t) => `https://team.slack.com/archives/${t}` };
 const card = (more) => ({ key: "card:a.md", name: "a.md", kind: "question", title: "Which one?", from: "web, t5", body: " Text ", summary: "", link: null, replies: [], workers: [], ...more });

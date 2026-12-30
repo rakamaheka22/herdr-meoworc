@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { coordinatorArgs } from "../mods/modern-bento/coordinator-args.js";
+import { coordinatorArgs } from "../mods/meoworc/coordinator-args.js";
 
-const harness = fileURLToPath(new URL("../mods/modern-bento/harness.sh", import.meta.url));
+const harness = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
 
 /** A harness folder, and an `hc` that knows one agent (t7) with the given status. */
 function setup(status, coordinator = "t7") {
@@ -181,7 +181,7 @@ test("one worker's reports are found, read or not, and nobody else's", () => {
   for (let i = 0; i < 12; i++) put(i % 2 ? "Archive" : "Reports", i, `Report from t5: number ${i}\n`);
   put("Archive", 50, "Report from t55: other\n"); put("Archive", 51, "Inbox answer to x\n  Report from t5: quoted\n");
   writeFileSync(join(s.dir, "Inbox/Archive/2026-01-01-1200-plan.md"), "Report from t5: a card\n");
-  const list = (address) => spawnSync("sh", [fileURLToPath(new URL("../mods/modern-bento/reports.sh", import.meta.url)), s.dir, address], { encoding: "utf8" });
+  const list = (address) => spawnSync("sh", [fileURLToPath(new URL("../mods/meoworc/reports.sh", import.meta.url)), s.dir, address], { encoding: "utf8" });
   const found = list("t5").stdout.trim().split("\n");
   assert.equal(found.length, 10);
   assert.equal(found[0], `Reports/${at}-001.md`); assert.equal(found[1], `Archive/${at - 1}-001.md`);

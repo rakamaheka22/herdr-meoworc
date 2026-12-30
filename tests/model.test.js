@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
   counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, stamp, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
-} from "../mods/modern-bento/model.js";
+} from "../mods/meoworc/model.js";
 
 const at = (h, d = 10) => new Date(2027, 0, d, h).getTime();
 const a = (address, status, since = 1) => ({ address, status, since, tab: "t-" + address });

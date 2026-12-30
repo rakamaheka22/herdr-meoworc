@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arrived, jiraDone, jiraItems, jiraNews, outsideState, slackDone, slackItems } from "../mods/modern-bento/news.js";
+import { arrived, jiraDone, jiraItems, jiraNews, outsideState, slackDone, slackItems } from "../mods/meoworc/news.js";
 
 const DAY = 86_400_000;
 const t = (key, status = "To Do") => ({ key, status, title: `Secret ${key}`, url: `https://site.example/browse/${key}` });

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Copies the Modern Bento layout into the Herdr app's folder, or removes it.
+# Copies the Meoworc layout into the Herdr app's folder, or removes it.
 #   sh install.sh [--uninstall]
+# A copy from when it was called modern-bento gives way; what it kept moves along.
 # HERDR_APP_HOME picks another folder than ~/.config/herdr-app.
 set -eu
 
@@ -8,7 +9,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 src=$(cd "$(dirname "$0")" && pwd)
 home=${HERDR_APP_HOME:-"$HOME/.config/herdr-app"}
-name=modern-bento
+name=meoworc
 mod=$home/mods/$name
 screen=$home/mods/$name-screen # the preview's pictures
 layout=$home/layouts/$name
@@ -26,13 +27,13 @@ if [ "${1:-}" = --uninstall ]; then
   [ $ours = yes ] || fail "Nothing removed: $mod was not installed by this script."
   # Herdr keeps the last good copy of a layout that vanishes, and would be stuck on it.
   if grep -Eq "\"layout\"[[:space:]]*:[[:space:]]*\"$name\"" "$home/shared.json" 2>/dev/null; then
-    fail "Nothing removed: Modern Bento is showing. Switch to another layout first: herdr-app do layout.switch '{\"name\":\"main\"}'"
+    fail "Nothing removed: Meoworc is showing. Switch to another layout first: herdr-app do layout.switch '{\"name\":\"main\"}'"
   fi
   rm -f "$layout.json" "$layout.svg" "$home/layouts/.state/$name.json"
   [ ! -f "$mod/preview.sh" ] || sh "$mod/preview.sh" quit "$home/data/$name/browser" || true
   if [ ! -L "$screen" ] && [ -f "$screen/$marker" ]; then rm -rf "$screen"; fi
   rm -rf "$mod" "$home/data/$name"
-  echo "Removed Modern Bento and its saved Statistics numbers. Herdr's shared.json still holds its daily totals (numbers only)
+  echo "Removed Meoworc and its saved Statistics numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are."
   exit 0
 fi
@@ -63,10 +64,26 @@ mv "$new" "$mod"
 cp "$src/layouts/$name.svg" "$layout.svg"
 cp "$src/layouts/$name.json" "$layout.json"
 
+# The old name. Its layout may only go when it is not showing: Herdr would be stuck on its last copy.
+was=modern-bento left=
+if [ ! -L "$home/mods/$was" ] && [ -f "$home/mods/$was/.installed-by-$was" ]; then
+  [ ! -d "$home/data/$was/browser" ] || sh "$mod/preview.sh" quit "$home/data/$was/browser" > /dev/null 2>&1 || true
+  if [ -d "$home/data/$was" ] && ! exists "$home/data/$name"; then mv "$home/data/$was" "$home/data/$name"; fi
+  if [ -f "$home/$was-prices.json" ] && ! exists "$home/$name-prices.json"; then mv "$home/$was-prices.json" "$home/$name-prices.json"; fi
+  if grep -Eq "\"layout\"[[:space:]]*:[[:space:]]*\"$was\"" "$home/shared.json" 2>/dev/null; then
+    left="The layout under its old name, $was, is still showing. Show the new one, then run this again to remove the old."
+  else
+    rm -f "$home/layouts/$was.json" "$home/layouts/$was.svg" "$home/layouts/.state/$was.json"
+    if [ ! -L "$home/mods/$was-screen" ] && [ -f "$home/mods/$was-screen/.installed-by-$was" ]; then rm -rf "$home/mods/$was-screen"; fi
+    rm -rf "$home/mods/$was" "$home/data/$was"
+  fi
+fi
+
 cat <<TEXT
-Installed Modern Bento. Your current layout has not changed.
+Installed Meoworc. Your current layout has not changed.
   Show it:   herdr-app do layout.switch '{"name":"$name"}'
   Go back:   herdr-app do layout.switch '{"name":"main"}'
   Next one:  cmd-shift-l on macOS, ctrl-shift-l elsewhere
   In trouble: ctrl-alt-shift-escape returns to Herdr's own layout
 TEXT
+[ -z "$left" ] || printf '%s\n' "$left"

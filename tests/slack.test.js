@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/modern-bento/slack-model.js";
+import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/meoworc/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
 
-const helper = fileURLToPath(new URL("../mods/modern-bento/slack.py", import.meta.url));
+const helper = fileURLToPath(new URL("../mods/meoworc/slack.py", import.meta.url));
 const TOKEN = "xoxp-made-up-for-tests", ME = "U0000ME", SITE = "https://team.slack.com";
 const NOW = Date.now(), HOUR = 3_600_000;
 const ts = (hoursAgo, n = 100) => `${Math.floor((NOW - hoursAgo * HOUR) / 1000)}.${String(n).padStart(6, "0")}`;
@@ -24,7 +24,7 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
   mkdirSync(dir);
   if (config !== null) writeFileSync(join(dir, "config.json"), typeof config === "string" ? config : JSON.stringify(config));
   if (env !== null) writeFileSync(join(dir, ".env"), env);
-  const child = spawn("python3", [helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MODERN_BENTO_SLACK: address ?? fake.url, ...(limit && { MODERN_BENTO_LIMIT: String(limit) }) } });
+  const child = spawn("python3", [helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: address ?? fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));

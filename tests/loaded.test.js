@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Loaded } from "../mods/modern-bento/loaded.js";
+import { Loaded } from "../mods/meoworc/loaded.js";
 
 const later = () => { let done; const p = new Promise((r) => { done = r; }); return { p, done }; };
 const cx = { notify() {}, spawn: (f) => f(cx) };

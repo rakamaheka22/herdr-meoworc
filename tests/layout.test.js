@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
-const layout = () => JSON.parse(read("layouts/modern-bento.json"));
+const layout = () => JSON.parse(read("layouts/meoworc.json"));
 const nodes = (n) => [n, ...(n.children ?? []).flatMap(nodes)];
 
 test("node ids are unique", () => {
@@ -30,9 +30,9 @@ test("the preview stands beside every page, and starts closed", () => {
 });
 
 test("every part the layout asks for is one the mod has", () => {
-  const parts = [...read("mods/modern-bento/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
+  const parts = [...read("mods/meoworc/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
   const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
-  const used = contents.filter((c) => c?.mod === "modern-bento").map((c) => c.props.part);
+  const used = contents.filter((c) => c?.mod === "meoworc").map((c) => c.props.part);
   assert.equal(used.length, 14);
   for (const part of used) assert.ok(parts.includes(part), part);
 });
@@ -41,15 +41,15 @@ test("no terminal of this machine is named in the layout", () =>
   assert.ok(nodes(layout()).every((n) => !n.content?.terminal)));
 
 test("the mod never docks itself into another layout", () =>
-  assert.equal(JSON.parse(read("mods/modern-bento/mod.json")).place, "none"));
+  assert.equal(JSON.parse(read("mods/meoworc/mod.json")).place, "none"));
 
 test("the palette has the blueprint's colours", () => {
-  const source = read("mods/modern-bento/palette.js");
+  const source = read("mods/meoworc/palette.js");
   for (const hex of ["#1E1E1E", "#E8E9EB", "#FFFFFF", "#D4EE5B", "#B9B3F8", "#8A8D93"]) assert.ok(source.includes(hex), hex);
 });
 
 test("the font ships with its licence, and the preview exists", () => {
-  for (const f of ["Regular", "Medium", "SemiBold", "Bold"]) assert.ok(existsSync(new URL(`mods/modern-bento/fonts/PlusJakartaSans-${f}.ttf`, root)), f);
-  assert.match(read("mods/modern-bento/fonts/OFL.txt"), /SIL OPEN FONT LICENSE/i);
+  for (const f of ["Regular", "Medium", "SemiBold", "Bold"]) assert.ok(existsSync(new URL(`mods/meoworc/fonts/PlusJakartaSans-${f}.ttf`, root)), f);
+  assert.match(read("mods/meoworc/fonts/OFL.txt"), /SIL OPEN FONT LICENSE/i);
   assert.ok(existsSync(new URL(layout().preview, root)));
 });

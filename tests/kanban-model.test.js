@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { columns, gitFacts, Letters, placeOf, sent, who } from "../mods/modern-bento/kanban-model.js";
+import { columns, gitFacts, Letters, placeOf, sent, who } from "../mods/meoworc/kanban-model.js";
 
 const agent = (address, status, since = 1) => ({ address, status, since });
 const card = (name, kind, more = {}) => ({ name, kind, title: name, created: 1, answer: null, started: null, ...more });

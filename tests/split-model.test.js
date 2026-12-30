@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Choice } from "../mods/modern-bento/split-model.js";
+import { Choice } from "../mods/meoworc/split-model.js";
 
 const a = { key: "a", n: 1 }, b = { key: "b", n: 1 };
 

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { claudeTitle, codexCount, codexMeta, codexRecord, codexSkill, codexTier, codexTurn, ocReply, person, reply, SECRET } from "./stand-ins/records.mjs";
 
-const helper = fileURLToPath(new URL("../mods/modern-bento/usage.py", import.meta.url));
+const helper = fileURLToPath(new URL("../mods/meoworc/usage.py", import.meta.url));
 const DAY = 86_400_000, NOON = new Date().setHours(12, 0, 0, 0) - DAY; // yesterday
 const dayOf = (t) => new Date(t).toLocaleDateString("sv");
 const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -258,9 +258,9 @@ test("plans, cards and finished plans on their days", async () => {
 test("when time runs out it keeps what it has and goes on the next time", async () => {
   const p = person();
   for (let i = 0; i < 30; i++) p.claude(`s${i}`, Array.from({ length: 1500 }, (_x, n) => reply(`m${i}-${n}`, NOON)));
-  let last = await load(p, { env: { MODERN_BENTO_LIMIT: "0.4" } });
+  let last = await load(p, { env: { MEOWORC_LIMIT: "0.4" } });
   assert.equal(last.partial, true);
-  for (let i = 0; i < 25 && last.partial; i++) last = await load(p, { env: { MODERN_BENTO_LIMIT: "0.6" } });
+  for (let i = 0; i < 25 && last.partial; i++) last = await load(p, { env: { MEOWORC_LIMIT: "0.6" } });
   assert.deepEqual([last.partial, sums(last.rows)[0]], [undefined, 45000]);
 });
 });

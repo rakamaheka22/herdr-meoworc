@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { faceOf, LEAD, LEAD_TITLE, PAGES, shownFrom } from "../mods/modern-bento/names.js";
-import { ownPage } from "../mods/modern-bento/model.js";
+import { faceOf, LEAD, LEAD_TITLE, PAGES, shownFrom } from "../mods/meoworc/names.js";
+import { ownPage } from "../mods/meoworc/model.js";
 
-const mod = new URL("../mods/modern-bento/", import.meta.url);
+const mod = new URL("../mods/meoworc/", import.meta.url);
 
 test("the pages, in the order of the menu", () => {
   assert.equal(LEAD, "C.A.T");

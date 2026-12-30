@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/modern-bento/stats-model.js";
+import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/meoworc/stats-model.js";
 
-const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
+const shipped = JSON.parse(readFileSync(new URL("../mods/meoworc/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
 const NOW = new Date(2026, 11, 30, 15).getTime(), TODAY = "2026-12-30", M = 1e6;
 const row = (more = {}) => ({ day: TODAY, agent: "codex", session: "s1", model: "gpt-6.2-sol", long: false, fast: false, cwd: "/code/web", repo: "/code/web", replies: 1, input: 0, write5: 0, write1h: 0, cached: 0, output: 0, cost: null, ...more });
@@ -30,7 +30,7 @@ test("the person's own prices win, a mistake in them is said", () => {
   assert.equal(cost(row({ cached: M }), own.models).dollars, 1);
   for (const text of ["{broken", "[]", '{"a": 5}', '{"a": {"input": "2", "output": 1}}', '{"a": {"input": -1, "output": 1}}']) {
     const r = readPrices(shipped, text);
-    assert.match(r.problem, /modern-bento-prices\.json/, text);
+    assert.match(r.problem, /meoworc-prices\.json/, text);
     assert.equal(cost(row({ input: M }), r.models).dollars, 2);
   }
 });

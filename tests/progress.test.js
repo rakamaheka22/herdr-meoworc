@@ -5,9 +5,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { progressWords, readProgress } from "../mods/modern-bento/progress-model.js";
+import { progressWords, readProgress } from "../mods/meoworc/progress-model.js";
 
-const mod = (f) => fileURLToPath(new URL(`../mods/modern-bento/${f}`, import.meta.url));
+const mod = (f) => fileURLToPath(new URL(`../mods/meoworc/${f}`, import.meta.url));
 function folder() {
   const dir = mkdtempSync(join(tmpdir(), "bento it's "));
   for (const f of ["progress.sh", "report.sh", "tell.sh"]) copyFileSync(mod(f), join(dir, f));

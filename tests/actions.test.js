@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeActions } from "../mods/modern-bento/actions.js";
-import { formatCard, parseCard } from "../mods/modern-bento/cards-model.js";
+import { makeActions } from "../mods/meoworc/actions.js";
+import { formatCard, parseCard } from "../mods/meoworc/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const planText = (...names) => formatCard({ kind: "plan", title: "Add login", from: "", created: 1, workers: names.map((n) => worker(n)), body: "Why\n" });

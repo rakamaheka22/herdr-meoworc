@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { address, extras, keyFields, pageSize, ring, servers, shortAddress, steady } from "../mods/modern-bento/preview-model.js";
+import { address, extras, keyFields, pageSize, ring, servers, shortAddress, steady } from "../mods/meoworc/preview-model.js";
 
 const key = (k, m = {}, char) => ({ key: k, key_char: char, modifiers: { alt: false, control: false, platform: false, shift: false, ...m } });
 
@@ -90,7 +90,7 @@ test("servers, one for each port, without the agents themselves", () => {
 });
 
 // A stand-in for Chrome: it writes its port into its profile and answers there, as Chrome does.
-const sh = fileURLToPath(new URL("../mods/modern-bento/preview.sh", import.meta.url));
+const sh = fileURLToPath(new URL("../mods/meoworc/preview.sh", import.meta.url));
 function browser() {
   const home = mkdtempSync(join(tmpdir(), "preview test ")), bin = join(home, "browser"), dir = join(home, "my profile");
   writeFileSync(join(home, "browser.mjs"), `
@@ -133,6 +133,6 @@ test("windows a page opened are found among the tabs", () => {
 });
 
 test("where the idea and some code come from is said", () => {
-  assert.match(readFileSync(new URL("../mods/modern-bento/LICENSE-over9k.txt", import.meta.url), "utf8"), /MIT License[\s\S]*Over9k authors/);
-  assert.ok(existsSync(new URL("../mods/modern-bento-screen/mod.json", import.meta.url)));
+  assert.match(readFileSync(new URL("../mods/meoworc/LICENSE-over9k.txt", import.meta.url), "utf8"), /MIT License[\s\S]*Over9k authors/);
+  assert.ok(existsSync(new URL("../mods/meoworc-screen/mod.json", import.meta.url)));
 });

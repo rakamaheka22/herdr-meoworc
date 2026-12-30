@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blocks, toMarkdown } from "../mods/modern-bento/text-model.js";
+import { blocks, toMarkdown } from "../mods/meoworc/text-model.js";
 
 const md = (t) => toMarkdown(t).trim(), jira = (t) => toMarkdown(t, { jira: true }).trim();
 

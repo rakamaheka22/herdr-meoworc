@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/modern-bento/jira-model.js";
+import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/meoworc/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
@@ -16,7 +16,7 @@ async function jira(args, { say = "", entry = {}, settings, limit, env = {} } = 
   mkdirSync(join(home, "opencode"));
   const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log, ...env }, enabled: true, ...entry } };
   if (settings !== null) writeFileSync(join(home, "opencode", "opencode.json"), settings ?? JSON.stringify({ mcp }));
-  const child = spawn("python3", [at("../mods/modern-bento/jira.py"), ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MODERN_BENTO_LIMIT: String(limit) }) } });
+  const child = spawn("python3", [at("../mods/meoworc/jira.py"), ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));

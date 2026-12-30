@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newest, readSummary, summaryName, summaryState } from "../mods/modern-bento/summary-model.js";
-import { request } from "../mods/modern-bento/requests.js";
+import { newest, readSummary, summaryName, summaryState } from "../mods/meoworc/summary-model.js";
+import { request } from "../mods/meoworc/requests.js";
 
 const T = 1_700_000_000_000, MIN = 60_000;
 const ticket = { kind: "jira", key: "jira:ABC-1", created: T, ticket: { key: "ABC-1", updated: T + 5, url: "https://site.example/browse/ABC-1", title: "SECRET" } };
