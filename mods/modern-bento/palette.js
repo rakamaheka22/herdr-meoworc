@@ -5,6 +5,9 @@ export const C = {
   canvas: "#E8E9EB",
   card: "#FFFFFF",
   soft: "#F1F2F4", // icon circles and bar tracks on white
+  line: "#DADCE0", // between the rows of a list, on white
+  link: "#6B4FD8", // lavender, dark enough for text on white
+  linkBack: "#B9B3F866", // behind an address in a longer text
   lime: "#D4EE5B",
   lavender: "#B9B3F8",
   muted: "#8A8D93", // on charcoal

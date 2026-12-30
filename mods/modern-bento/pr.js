@@ -12,7 +12,7 @@ import { ago } from "./model.js";
 import { pullAction } from "./requests.js";
 import { detail, factLines, link, row, section, splitView, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
-import { button, empty, openLink, page, prose, Sized, tag } from "./ui.js";
+import { button, empty, lined, openLink, page, prose, Sized, tag } from "./ui.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { review: "To review", mine: "Mine", drafts: "Drafts" };
@@ -61,9 +61,9 @@ export class PullsPage extends Sized {
           .child(button("pr-again", "Try again", { onClick: (_e, cx) => this.details.again(item, cx) }))] : []),
         ...(more ? [
           section("Description", more.body.trim() ? prose(`${item.key}-text`, more.body, 20_000) : div().text_color(C.label).child("It has no description.")),
-          section(more.commits.length === 1 ? "1 commit" : `${more.commits.length + more.more} commits`, ...more.commits.map((c) => h_flex().gap(10).items_start().text_size(12.5)
+          section(more.commits.length === 1 ? "1 commit" : `${more.commits.length + more.more} commits`, ...lined(more.commits.map((c) => h_flex().py(2).gap(10).items_start().text_size(12.5)
             .child(div().w(62).flex_none().text_color(C.label).child(c.id)).child(div().flex_1().min_w(0).child(c.title))
-            .child(div().flex_none().text_color(C.label).child([c.who, ago(c.at, now)].filter(Boolean).join(" · ")))),
+            .child(div().flex_none().text_color(C.label).child([c.who, ago(c.at, now)].filter(Boolean).join(" · "))))),
             ...(more.more ? [div().text_size(12.5).text_color(C.label).child(`${more.more} older on GitHub`)] : [])),
         ] : loading ? [div().text_color(C.label).child("Loading the description and commits…")] : []),
       ],

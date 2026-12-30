@@ -176,6 +176,9 @@ export function preview(body, max) {
   return all.length <= max || text.split("```").length % 2 ? text : `${text}\n\`\`\``; // an open code block would swallow the rest
 }
 
+/** Where the addresses stand that preview() wrote: [from, to] each. */
+export const addresses = (text) => [...text.matchAll(/`(https?:\/\/[^`\s]+)`/g)].map((m) => [m.index + 1, m.index + 1 + m[1].length]);
+
 /** The agent a plan means, from the ones Herdr can start. A card is written by an agent, so it
  *  may pick from that list but never bring a command of its own. */
 export function agentFor(name, known) {

@@ -2,7 +2,7 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
 import { C } from "./palette.js";
-import { openable, preview } from "./cards-model.js";
+import { addresses, openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
 import { Typing } from "./model.js";
 
@@ -100,6 +100,9 @@ export const tag = (label, color) =>
 
 export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
+/** The rows of a list with a line between them. */
+export const lined = (rows, color = C.line) => rows.map((el, i) => (i === rows.length - 1 ? el : v_flex().flex_none().pb(2).border_b_1().border_color(color).child(el)));
+
 /** An empty page's sentence. */
 export const empty = (title, text) => v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
   .child(div().text_size(18).font_medium().child(title)).child(div().max_w(420).text_center().text_size(13).text_color(C.label).child(text));
@@ -158,7 +161,8 @@ function cleaned(id, text, max, jira) {
 
 /** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. */
 export function prose(id, text, max, { jira = false } = {}) {
-  const view = (key, part) => TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink);
+  // Herdr has no way to colour a link inside a text, but it can paint behind it.
+  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.linkBack), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink));
   const parts = cleaned(id, text, max, jira);
   if (parts.length === 1 && !parts[0].rows) return view(id, parts[0].text);
   return v_flex().gap(10).children(parts.map(({ text: part, rows }, i) => (rows ? table(rows, (n, cell) => view(`${id}-${i}-${n}`, cell)) : view(`${id}-${i}`, part))));

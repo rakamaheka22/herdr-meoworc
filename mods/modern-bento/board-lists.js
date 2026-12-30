@@ -10,7 +10,7 @@ import { MINE, readMine } from "./github-model.js";
 import { sprint } from "./jira.js";
 import { sprintLabel } from "./jira-model.js";
 import { ago, stamp } from "./model.js";
-import { canOpen, cardHeader, clock, icon, openLink, page, Sized, tag } from "./ui.js";
+import { canOpen, cardHeader, clock, icon, lined, openLink, page, Sized, tag } from "./ui.js";
 
 const small = (text) => div().text_size(11.5).text_color(C.label).child(text);
 
@@ -26,7 +26,7 @@ function listCard({ id, narrow, title, glyph, about, feed, list, none, row }) {
         .tooltip(state.loading ? "Loading…" : asOf ? `As of ${clock(asOf)}. Load again` : "Load again").accessibility_label("Load again").on_click((_e, cx) => feed.refresh(cx))
         .child(icon("refresh", 14, state.loading ? C.muted : C.charcoal))))
     .when(Boolean(state.problem), (el) => el.child(div().id(`${id}-problem`).flex_none().mt(8).px(12).py(7).rounded(12).bg(C.lime).text_size(12).child(state.problem ?? "")))
-    .child(items.length ? v_flex().id(`${id}-list`).flex_1().min_h(0).mt(8).gap(2).overflow_y_scrollbar().mode("hover").children(items.map(row))
+    .child(items.length ? v_flex().id(`${id}-list`).flex_1().min_h(0).mt(8).gap(2).overflow_y_scrollbar().mode("hover").children(lined(items.map(row)))
       : v_flex().flex_1().min_h(0).items_center().justify_center().gap(4).child(div().text_size(14).font_medium().child(head)).child(small(text).text_center()));
 }
 
@@ -43,7 +43,7 @@ export class SprintCard extends Sized {
 
   row(t) {
     return linkRow(t, `${t.key}, ${t.title}, ${t.status}`)
-      .child(h_flex().gap(8).items_center().child(div().flex_none().text_size(12).text_color(C.label).child(t.key))
+      .child(h_flex().gap(8).items_center().child(div().flex_none().text_size(12).text_color(C.link).underline().child(t.key))
         .when(Boolean(t.status), (el) => el.child(h_flex().flex_1().min_w(0).justify_end().child(h_flex().h(20).px(8).min_w(0).max_w(190).items_center().rounded_full().bg(PHASE[t.phase]).text_size(11).font_semibold().child(div().min_w(0).truncate().child(t.status))))))
       .child(div().text_size(13).font_medium().truncate().child(t.title));
   }
@@ -70,7 +70,7 @@ export class MyPullsCard extends Sized {
     return linkRow(p, `${p.title}, ${p.draft ? "draft, " : ""}${said}`)
       .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(p.title))
         .when(p.draft, (el) => el.child(tag("Draft", C.canvas))).child(tag(said, color)))
-      .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).underline().child(p.url.replace("https://", "")))
+      .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).text_color(C.link).underline().child(p.url.replace("https://", "")))
         .child(small(`${stamp(p.updated, now)} · ${ago(p.updated, now)}`).flex_none()))
       .when(p.labels.length > 0, (el) => el.child(h_flex().flex_wrap().gap(5).children(p.labels.map((l) => this.label(l)))));
   }

@@ -9,7 +9,7 @@ import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { face } from "./avatar.js";
-import { cardHeader, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
+import { cardHeader, lined, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 export const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
 
@@ -49,7 +49,7 @@ export class AgentsCard {
     const count = counts(everyone());
     const rows = byUrgency(crewRows());
     this.commits.watch(rows, cx);
-    const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(rows.map((r) => this.row(r)));
+    const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(rows.map((r) => this.row(r))));
     const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
     const body = card().child(h_flex().flex_none().gap(8).items_center().child(div().flex_1().min_w(0).child(cardHeader("Agents", "agents")))
       .when(Boolean(spent), (el) => el.child(div().id("agents-spent").flex_none().px(8).py(5).rounded(10).text_size(12).text_color(C.label).cursor_pointer().hover((s) => s.bg(C.soft))

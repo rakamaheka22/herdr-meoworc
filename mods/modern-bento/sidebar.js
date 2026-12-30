@@ -14,7 +14,7 @@ import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { mentions, messages } from "./slack.js";
 import { LEAD, PAGES } from "./names.js";
 import { face } from "./avatar.js";
-import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
+import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 
 const FACE = 48;
 
@@ -64,6 +64,11 @@ export class Sidebar {
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
         .child(statusBadge(r.status, { dark: !shown })))));
+  }
+
+  /** A line ends each worker but the last. The names of spaces and machines have none. */
+  list(rows) {
+    return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1 ? this.row(r) : lined([this.row(r), div()], C.charcoalRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -124,7 +129,7 @@ export class Sidebar {
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(withoutLead(rows, coordinator()?.address).map((r) => this.row(r))))
+        .on_mouse_down("left", stop).children(this.list(withoutLead(rows, coordinator()?.address))))
       .child(this.footer(count));
   }
 }

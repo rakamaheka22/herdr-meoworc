@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
-import { button, canOpen, openLink, tag } from "./ui.js";
+import { button, canOpen, lined, openLink, tag } from "./ui.js";
 
 export const WIDE = 760; // px, below which the list and the detail take turns
 const small = (text, color = C.label) => div().min_w(0).truncate().text_size(12).text_color(color).child(text);
@@ -19,7 +19,7 @@ export function turn(box, choice, change) {
 
 /** One short card. `tags`: [[label, color]]. */
 export const row = ({ id, title, facts, tags = [], age, on, onClick }) =>
-  v_flex().id(id).flex_none().p(12).gap(5).rounded(16).cursor_pointer().bg(on ? C.lime : C.card).hover((s) => s.bg(on ? C.lime : C.soft))
+  v_flex().id(id).flex_none().p(10).gap(5).rounded(14).cursor_pointer().bg(on ? C.lime : C.card).hover((s) => s.bg(on ? C.lime : C.soft))
     .accessibility_label([...tags.map(([label]) => label), title, facts].filter(Boolean).join(", ")).on_click(onClick)
     .when(tags.length > 0 || Boolean(age), (el) => el.child(h_flex().gap(6).items_center().children(tags.map(([label, color]) => tag(label, on && color === C.lime ? C.card : color)))
       .child(div().flex_1()).child(small(age ?? "", on ? C.charcoal : C.label).flex_none())))
@@ -35,7 +35,7 @@ export const factLines = (list) => v_flex().flex_none().gap(5).children(list.fil
 
 /** An address, to press where links may lead there. */
 export const link = (id, url, label = url.replace(/^https:\/\//, "")) => (canOpen(url) ? open(id, url, label) : div().text_size(12.5).text_color(C.label).child(url));
-const open = (id, url, label) => div().id(id).min_w(0).truncate().text_size(12.5).underline().cursor_pointer().hover((s) => s.opacity(0.7))
+const open = (id, url, label) => div().id(id).min_w(0).truncate().text_size(12.5).text_color(C.link).underline().cursor_pointer().hover((s) => s.opacity(0.7))
   .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(label);
 
 /** The detail's card: `body` scrolls, `foot` stays below it. */
@@ -48,10 +48,11 @@ export const detail = ({ id, title, body, foot = [] }) =>
 /** `items` drawn with `row(item, on)`, and `open(item)` beside them. */
 export function splitView({ id, choice, width, items, row: draw, open }) {
   const wide = (width ?? WIDE) >= WIDE, { item, listing } = choice;
-  const list = v_flex().id(`${id}-list`).min_h(0).gap(6).overflow_y_scrollbar().mode("hover").children(items.map((i) => draw(i, wide && i.key === item?.key)));
+  const list = v_flex().min_h(0).p(8).rounded(22).bg(C.card).child(v_flex().id(`${id}-list`).flex_1().min_h(0).gap(2).overflow_y_scrollbar().mode("hover")
+    .children(lined(items.map((i) => draw(i, wide && i.key === item?.key)))));
   const beside = item !== null && (wide || !listing);
   return h_flex().flex_1().min_h(0).gap(12).items_stretch()
-    .when(wide || !beside, (el) => el.child(wide ? list.w(300).flex_none() : list.flex_1()))
+    .when(wide || !beside, (el) => el.child(wide ? list.w(316).flex_none() : list.flex_1()))
     .when(beside, (el) => el.child(v_flex().flex_1().min_w(0).min_h(0).gap(8)
       .when(!wide, (e) => e.child(h_flex().flex_none().child(button(`${id}-back`, "Back", { onClick: (_e, cx) => { choice.listing = true; cx.notify(); } }))))
       .child(div().flex_1().min_h(0).child(beside ? open(item) : div()))));

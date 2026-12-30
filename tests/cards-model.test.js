@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted, withWords } from "../mods/modern-bento/cards-model.js";
+import { addresses, openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted, withWords } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
@@ -200,4 +200,10 @@ test("a card may bring a summary and a link", () => {
 test("words in the box go along with a pressed reply", () => {
   assert.equal(withWords("Yes, run it", "  "), "Yes, run it");
   assert.equal(withWords("Yes, run it", " Only on staging "), "Yes, run it. In their words: Only on staging");
+});
+
+test("the addresses in a text are found where they stand", () => {
+  const text = preview("See [the page](https://x.test/a) or https://x.test/b, not `npm i`.\n\n```\ncurl https://x.test/c\n```", 500);
+  assert.deepEqual(addresses(text).map(([from, to]) => text.slice(from, to)), ["https://x.test/a", "https://x.test/b"]);
+  assert.deepEqual(addresses(""), []);
 });

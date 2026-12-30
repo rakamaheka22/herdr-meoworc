@@ -7,7 +7,7 @@ import { feedAge, feedEmpty } from "./feed-bar.js";
 import { crewRows, openWorker } from "./crew.js";
 import { harness } from "./harness.js";
 import { amount, barHeights, dayLabel, dayTip, money, moment, priceText, repoWords, skillWords, summary, tokens, workerWords } from "./stats-model.js";
-import { cardHeader, clock, empty, filterPill, page, Sized } from "./ui.js";
+import { cardHeader, clock, empty, filterPill, page, Sized, lined } from "./ui.js";
 import { liveAgents, usageFeed } from "./usage.js";
 import { Hold } from "./watch.js";
 
@@ -82,12 +82,12 @@ export class StatsPage extends Sized {
   /** Five rows, the first with a full bar. `rows`: {name, value, big, words, onClick}. */
   board(id, title, glyph, rows, none) {
     const most = Math.max(1, ...rows.map((r) => r.value));
-    return card(id).flex_1().child(cardHeader(title, glyph)).child(v_flex().gap(4).children(rows.map((r, i) =>
+    return card(id).flex_1().child(cardHeader(title, glyph)).child(v_flex().gap(3).children(lined(rows.map((r, i) =>
       v_flex().id(`${id}-${i}`).px(6).py(5).gap(5).rounded(12).tooltip(r.tip ?? r.name).accessibility_label(`${i + 1}. ${r.name}: ${r.big}, ${r.words}`)
         .when(Boolean(r.onClick), (el) => el.cursor_pointer().hover((s) => s.bg(C.soft)).on_click(r.onClick ?? (() => {})))
         .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(r.name)).child(div().flex_none().text_size(13).font_semibold().child(r.big)))
         .child(div().h(4).w_full().rounded_full().bg(C.soft).child(div().h(4).min_w(4).w(`${Math.round((r.value / most) * 100)}%`).rounded_full().bg(i === 0 ? C.charcoal : C.lavender)))
-        .child(div().truncate().text_size(11.5).text_color(C.label).child(r.words)))))
+        .child(div().truncate().text_size(11.5).text_color(C.label).child(r.words))))))
       .when(!rows.length, (el) => el.child(div().px(6).child(small(none))));
   }
 
