@@ -3,6 +3,7 @@ import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, settings } from "herdr";
 import { C } from "./palette.js";
 import { openable, preview } from "./cards-model.js";
+import { blocks, toMarkdown } from "./text-model.js";
 import { Typing } from "./model.js";
 
 export const icon = (name, size, color) => svg(`mods/modern-bento/icons/${name}.svg`).size(size).flex_none().text_color(color);
@@ -136,6 +137,26 @@ export class TextBox {
 export const sites = new Set(["https://github.com"]);
 export const openLink = (url, cx) => { if (openable(url, [...sites])) cx.open_url(url); };
 
-/** Text an agent or a stranger wrote. */
-export const prose = (id, text, max) => TextView.markdown(id, preview(text, max)).raw_html(false).selectable(true).text_color(C.charcoal)
-  .on_link_click(openLink);
+const clean = new Map(); // id -> its last text: hovering draws a page many times
+function cleaned(id, text, max, jira) {
+  const known = clean.get(id);
+  if (known?.text === text && known.max === max) return known.out;
+  const out = blocks(preview(toMarkdown((text ?? "").slice(0, max * 4), { jira }), max));
+  if (clean.size > 200) clean.clear();
+  clean.set(id, { text, max, out });
+  return out;
+}
+
+/** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. */
+export function prose(id, text, max, { jira = false } = {}) {
+  const view = (key, part) => TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink);
+  const parts = cleaned(id, text, max, jira);
+  if (parts.length === 1 && !parts[0].rows) return view(id, parts[0].text);
+  return v_flex().gap(10).children(parts.map(({ text: part, rows }, i) => (rows ? table(rows, (n, cell) => view(`${id}-${i}-${n}`, cell)) : view(`${id}-${i}`, part))));
+}
+
+/** Herdr's own tables take the terminal's dark colours, which nobody can read on a white card. */
+const table = (rows, cell) => v_flex().rounded(10).overflow_hidden().border_1().border_color(C.canvas).text_size(12.5)
+  .children(rows.slice(0, 60).map((row, y) => h_flex().items_stretch().bg(y ? C.card : C.soft).when(y > 0, (el) => el.border_t_1().border_color(C.canvas)).when(y === 0, (el) => el.font_semibold())
+    .children(row.slice(0, 12).map((text, x) => div().flex_1().min_w(0).px(10).py(6).child(cell(`${y}-${x}`, text))))))
+  .when(rows.length > 60, (el) => el.child(div().px(10).py(6).text_color(C.label).child(`${rows.length - 60} more rows`)));
