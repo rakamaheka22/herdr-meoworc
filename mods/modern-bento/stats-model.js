@@ -186,9 +186,10 @@ function notesOf(d, live) {
 export function summary(d, models, { range, now, harness = null, live = [], arrivals = {} }) {
   const list = lastDays(now, range === "30" ? 30 : 7), week = new Set(lastDays(now, 7)), shown = new Set(range === "today" ? list.slice(-1) : list);
   const all = d.rows.map((r) => [r, cost(r, models)]), rows = all.filter(([r]) => shown.has(r.day));
-  const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0, estimated: [] }]));
+  const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0, estimated: [], sums: new Map() }]));
   for (const [r, paid] of all) {
     const day = days.get(r.day);
+    if (day) get(day.sums, r.agent, () => new Sum()).add(r, paid);
     if (day && paid.dollars > 0) {
       day.byAgent[r.agent] = (day.byAgent[r.agent] ?? 0) + paid.dollars;
       day.dollars += paid.dollars;
@@ -201,7 +202,8 @@ export function summary(d, models, { range, now, harness = null, live = [], arri
   }
   const t = total.read();
   return {
-    range, days: [...days.values()], total: { ...t, unpriced: t.unpriced.length },
+    range, total: { ...t, unpriced: t.unpriced.length, text: amount(t).replace(/ est\.$/, ""), leftOut: leftOut(t) },
+    days: [...days.values()].map(({ sums, ...day }) => ({ ...day, says: Object.fromEntries([...sums].map(([a, s]) => [a, s.read()]).filter(([, s]) => s.fresh + s.cached > 0 || s.dollars > 0).map(([a, s]) => [a, priceText(s)])) })),
     agents: [...agents].map(([agent, s]) => ({ ...s.read(), agent, name: agentName(agent), state: d.agents[agent] ?? "ok", kept: d.rows.some((r) => r.agent === agent) })),
     workers: workersOf(rows, d, { harness, live }), repos: reposOf(d, week), skills: skillsOf(d, shown),
     tasks: tasksOf(d.tasks, arrivals, list),
@@ -291,4 +293,10 @@ export function workerLine(d, models, address, live) {
   for (const r of d.rows) if (rootOf(`${r.agent}:${r.session}`, d.sessions) === key) sum.add(r, cost(r, models));
   const s = sum.read();
   return s.fresh + s.cached > 0 ? workerWords(s) : null;
+}
+
+/** What each agent cost on a day, as `summary` gives it. */
+export function dayTip(day, agents) {
+  const said = agents.filter((a) => Object.hasOwn(day.says, a.agent)).map((a) => `${a.name} ${day.says[a.agent]}`);
+  return [dayLabel(day.day), ...(said.length ? said : ["nothing"])].join(" · ");
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/modern-bento/stats-model.js";
+import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/modern-bento/stats-model.js";
 
 const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
@@ -52,7 +52,7 @@ test("the days of a range, empty ones too", () => {
   const d = data([row({ input: M }), row({ day: "2026-12-24", input: M, agent: "opencode", cost: 1 }), row({ day: "2026-12-23", input: M })]);
   const week = sum(d), today = sum(d, { range: "today" }), month = sum(d, { range: "30" });
   assert.deepEqual([week.days.length, week.days[0].day, week.days.at(-1).day], [7, "2026-12-24", TODAY]);
-  assert.deepEqual([week.days[0], week.days[1].dollars, week.days.at(-1).byAgent], [{ day: "2026-12-24", byAgent: { opencode: 1 }, dollars: 1, estimated: [] }, 0, { codex: 2 }]);
+  assert.deepEqual([week.days[0], week.days[1].dollars, week.days.at(-1).byAgent], [{ day: "2026-12-24", byAgent: { opencode: 1 }, dollars: 1, estimated: [], says: { opencode: "$1.00" } }, 0, { codex: 2 }]);
   assert.deepEqual([week.total.dollars, today.total.dollars, today.days.length, month.days.length, month.total.dollars], [3, 2, 7, 30, 5]);
   assert.equal(new Set(summary(d, models, { range: "30", now: new Date(2026, 10, 10, 0, 5).getTime(), live: [] }).days.map((x) => x.day)).size, 30);
 });
@@ -191,4 +191,12 @@ test("a day says which of its costs are estimates", () => {
   const s = sum(data([row({ agent: "opencode", cost: 1, input: 5 }), row({ input: M, day: "2026-12-29" })]), { range: "today" });
   assert.equal(s.total.estimated, false);
   assert.deepEqual(s.days.slice(-2).map((d) => d.estimated), [["codex"], []]);
+});
+test("the total and each day say what they leave out", () => {
+  const none = row({ model: "codex-auto-review", input: 51 * M }), free = row({ agent: "opencode", model: "free-one", cost: 0, input: 5 }), paid = row({ input: M });
+  const of = (...rows) => { const s = sum(data(rows), { range: "today" }); return [s.total.text, s.total.leftOut, dayTip(s.days.at(-1), s.agents)]; };
+  assert.deepEqual(of(none), ["no price", "", "Wed 30 Dec · Codex no price"]);
+  assert.deepEqual(of(free), ["$0 recorded", "", "Wed 30 Dec · OpenCode $0 recorded"]);
+  assert.deepEqual(of(none, free, paid), ["$2.00", "1 model without a price + 1 model recorded as $0", "Wed 30 Dec · OpenCode $0 recorded · Codex $2.00 est. + 1 model without a price"]);
+  assert.deepEqual(of(), ["$0.00", "", "Wed 30 Dec · nothing"]);
 });
