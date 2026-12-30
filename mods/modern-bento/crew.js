@@ -1,5 +1,6 @@
 import { agents, checking, exec, machines, panes, run, spaces, terminals, window } from "herdr";
 import { ago, helpers, workerRows, workers } from "./model.js";
+import { harness } from "./harness.js";
 import { openTab, showPage } from "./ui.js";
 
 /** Agents with a pane, and those without: helpers, and agents sent to the background. */
@@ -7,7 +8,7 @@ export const everyone = () => [...agents(), ...helpers(terminals(), panes()).fil
 
 export const crewRows = () => {
   const own = panes(), all = spaces();
-  return workerRows(all, own, machines(), helpers(terminals(), own), workers(agents(), own, all));
+  return workerRows(all, own, machines(), helpers(terminals(), own), workers(agents(), own, all, harness()?.coordinator));
 };
 
 /** Opens one row of the lists at full size. */

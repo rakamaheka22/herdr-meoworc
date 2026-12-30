@@ -28,14 +28,14 @@ export class KanbanPage {
   box(entry, title, aside, foot, onClick, on) {
     return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
       .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title).on_click(onClick)
-      .child(h_flex().gap(8).items_center().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
+      .child(h_flex().gap(8).items_start().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
       .when(Boolean(foot), (el) => el.child(div().truncate().text_size(12).text_color(C.label).child(foot)));
   }
 
   entry(entry, rows, now) {
     if (entry.card) {
       const c = entry.card, [label, color] = c.broken ? ["Cannot read", C.soft] : KIND[c.kind];
-      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [shownFrom(c.from ?? ""), ago(c.created, now)].filter(Boolean).join(" · "), () => openInbox(entry.key));
+      return this.box(entry, c.broken ? c.name : c.title, [div().flex_1().min_w(0).truncate().text_size(12).text_color(C.label).child(shownFrom(c.from ?? "")), tag(label, color)], ago(c.created, now), () => openInbox(entry.key));
     }
     const a = entry.agent;
     let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };

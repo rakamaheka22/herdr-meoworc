@@ -177,10 +177,12 @@ export class WorkerPanel {
       .accessibility_label(`Write to ${label}`).on_click((_e, cx) => this.address(to, cx)).child(label);
     return v_flex().w(360).flex_none().min_h(0).p(16).gap(12).rounded(22).bg(C.card)
       .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48))
-        .child(div().flex_1().min_w(0).truncate().text_size(16).font_semibold().child(row.name)).child(statusBadge(row.status))
+        .child(v_flex().flex_1().min_w(0).gap(1).child(div().truncate().text_size(16).font_semibold().child(row.name))
+          .when(Boolean(row.task), (el) => el.child(div().id("panel-task").truncate().text_size(12.5).text_color(C.label).tooltip(row.task ?? "").child(row.task ?? ""))))
+        .child(statusBadge(row.status))
         .child(button("panel-close", "Close", { onClick: close })))
       .child(v_flex().id("panel-body").flex_1().min_h(60).gap(14).overflow_y_scrollbar().mode("hover").text_size(12.5)
-        .child(factLines([["Task", row.task], ["Since", ago(row.since, now)], ["Used", used], ["Repository", place?.repo ?? (row.cwd && shortFolder(row.cwd, home()))], ["Branch", branch],
+        .child(factLines([["Since", ago(row.since, now)], ["Used", used], ["Repository", place?.repo ?? (row.cwd && shortFolder(row.cwd, home()))], ["Branch", branch],
           ["Worktree", place?.worktree && shortFolder(place.worktree, home())], ["Changes", git && (git.changed ? `${git.changed} file${git.changed === 1 ? "" : "s"}` : "none")],
           ["Session", id && h_flex().id("panel-session").gap(6).items_center().cursor_pointer().tooltip("Copy the session id").accessibility_label("Copy the session id")
             .on_click((_e, cx) => { cx.write_to_clipboard(id); this.copied = id; cx.notify(); })

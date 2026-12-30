@@ -1,4 +1,6 @@
-// Counts, recorded history, ordering and geometry. No imports, so Node can test it.
+// Counts, recorded history, ordering and geometry. Imports nothing from Herdr, so Node can test it.
+
+import { LEAD } from "./names.js";
 
 const DAYS_KEPT = 14;
 const BUCKETS = 12; // two hours each
@@ -92,14 +94,14 @@ export function ago(ms, now) {
 
 const look = (program) => ({ icon: program?.icon ?? null, tint: program?.tint ?? true });
 
-/** Every agent that has a pane, with what the lists show about it. */
-export function workers(agents, panes, spaces) {
+/** Every agent that has a pane, with what the lists show about it. `lead`: the coordinator's address. */
+export function workers(agents, panes, spaces, lead = null) {
   const tabs = new Map(spaces.flatMap((s) => s.tabs.map((t) => [t.id, { ...t, machine: s.machine, place: s.name }])));
   return agents.map((a) => {
     const tab = tabs.get(a.tab);
-    const name = a.pane_name || (tab?.named ? tab.name : null) || a.program.name;
+    const name = a.address === lead ? LEAD : a.pane_name || (tab?.named ? tab.name : null) || a.program.name;
     return {
-      address: a.address, tab: a.tab, status: a.status, since: a.since, name, place: tab?.place ?? "",
+      address: a.address, tab: a.tab, status: a.status, since: a.since, name, place: a.address === lead ? "" : tab?.place ?? "",
       task: taskText(a.title, [a.address, name, a.program.name]),
       cwd: panes.find((p) => p.pane === a.pane)?.cwd ?? null, machine: tab?.machine ?? null, ...look(a.program),
     };
@@ -153,7 +155,7 @@ export function workerRows(spaces, panes, machines, extra = [], crew = []) {
       const pane = own.find((p) => t.status && p.status === t.status) ?? own[0];
       rows.push({
         address: null, task: null, since: null, cwd: null, machine: s.machine, ...look(pane?.program), ...lead,
-        kind: "tab", id: t.id, space: s.id, place: s.name, status: t.status, active: s.active === true && t.active,
+        kind: "tab", id: t.id, space: s.id, place: lead?.place ?? s.name, status: t.status, active: s.active === true && t.active,
         name: lead?.name ?? (t.named ? t.name : paneName(pane) ?? t.name),
       });
       for (const w of mine) if (w !== lead) rows.push({ ...w, kind: "agent", depth: 1 });

@@ -133,7 +133,8 @@ export class TerminalHead {
         .child(pill("terminal-new", "New worker", { bg: C.charcoalRaised, fg: C.card, hover: "#444448", icon: "plus", onClick: newWorker }));
     }
     const [label, color] = STATUS[agent.status];
-    const name = paneName(panes().find((p) => p.pane === agent.pane)) ?? agent.program.name;
+    const known = crewRows().find((r) => r.address === agent.address);
+    const name = known?.name ?? paneName(panes().find((p) => p.pane === agent.pane)) ?? agent.program.name;
     const open = () => {
       showPage("work");
       run("agent.focus", { terminal: agent.address });
@@ -141,7 +142,7 @@ export class TerminalHead {
     return row
       .child(face(agent.address, agent.program, 40))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(agent.space_name))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(known?.task ?? agent.space_name))
       .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))
       .child(h_flex().id("open-work").size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoalRaised)
         .cursor_pointer().hover((s) => s.bg("#444448")).tooltip("Open full size").accessibility_label("Open full size")

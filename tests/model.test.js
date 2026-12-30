@@ -377,3 +377,12 @@ test("the coordinator's own row leaves the list, with a heading that has nothing
   const all = [{ kind: "machine" }, space(1), space(2), tab("t2")];
   assert.deepEqual(withoutLead(all, undefined), all); // an empty space of the person's own stays
 });
+
+test("the coordinator has its name in every list, whatever its tab was called", () => {
+  const pane = { pane: "p1", tab: "b1", terminal: "t1", cwd: "/notes" };
+  const agent = { address: "t1", tab: "b1", pane: "p1", status: "idle", since: 1, title: "Plan the week", program: { name: "Claude Code" } };
+  const spaces = [{ id: "s1", name: "Coordinator", tabs: [{ id: "b1", name: "Coordinator", named: true, status: "idle" }] }];
+  const names = (lead) => workerRows(spaces, [pane], [], [], workers([agent], [pane], spaces, lead)).filter((r) => r.kind === "tab").map((r) => [r.name, r.place, r.task]);
+  assert.deepEqual(names("t1"), [["J.A.R.V.I.S", "", "Plan the week"]]);
+  assert.deepEqual(names(null), [["Coordinator", "Coordinator", "Plan the week"]]);
+});
