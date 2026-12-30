@@ -33,6 +33,9 @@ test("each worker keeps one avatar, and those opened together have different one
   assert.equal(faceOf("t3v", "t3v"), "cat");
   assert.equal(faceOf("t3v", null), faceOf("t3v", "t1"));
   assert.equal(new Set(["t1y", "t1z", "t20", "t21", "t22"].map((a) => faceOf(a, null))).size, 5);
+  const all = Array.from({ length: 50 }, (_x, i) => faceOf(`t${(100 + i).toString(36)}`, null)), turns = new Set();
+  for (let i = 0; i < 50; i += 5) { assert.equal(new Set(all.slice(i, i + 5)).size, 5); turns.add(all.slice(i, i + 5).join()); }
+  assert.ok(turns.size > 4, "the order looks picked at random");
   assert.equal(faceOf("studio/t7", null), faceOf("t7", null));
   assert.equal(faceOf(null, null), null);
   assert.equal(faceOf(undefined, undefined), null);

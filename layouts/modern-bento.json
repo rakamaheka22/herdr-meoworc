@@ -23,8 +23,8 @@
     "foreground": "#F4F4F5",
     "muted": "#B4B7BD",
     "dim": "#8A8D93",
-    "accent": "#D4EE5B",
-    "accent_foreground": "#1E1E1E",
+    "accent": "#6B4FD8",
+    "accent_foreground": "#FFFFFF",
     "solid": "#D4EE5B",
     "solid_foreground": "#1E1E1E"
   },

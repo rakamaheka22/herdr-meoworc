@@ -155,7 +155,7 @@ export function workerRows(spaces, panes, machines, extra = [], crew = []) {
       const own = panes.filter((p) => p.tab === t.id);
       const pane = own.find((p) => t.status && p.status === t.status) ?? own[0];
       rows.push({
-        address: null, task: null, since: null, cwd: null, machine: s.machine, ...look(pane?.program), ...lead,
+        address: null, terminal: pane?.terminal ?? null, task: null, since: null, cwd: null, machine: s.machine, ...look(pane?.program), ...lead,
         kind: "tab", id: t.id, space: s.id, place: lead?.place ?? s.name, status: t.status, active: s.active === true && t.active,
         name: lead?.name ?? (t.named ? t.name : paneName(pane) ?? t.name),
       });

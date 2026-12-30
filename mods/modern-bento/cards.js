@@ -37,7 +37,7 @@ export class AgentsCard {
       .hover((s) => s.bg(C.soft)).on_click(() => openWorker(r))
       .accessibility_label([r.name, STATUS[r.status]?.[0], r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
-      .child(r.status && r.address ? face(r.address, r, 48)
+      .child(r.address ?? r.terminal ? face(r.address ?? r.terminal, r, 48)
         : h_flex().size(48).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 20, C.card)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).text_size(13).font_medium().truncate().child(r.name)).child(statusBadge(r.status)))

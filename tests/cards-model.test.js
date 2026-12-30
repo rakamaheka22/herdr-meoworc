@@ -82,7 +82,7 @@ test("preview keeps short Markdown, cuts long text at a word, and never loads a 
   assert.equal(preview("  **a** `b`\n", 100), "**a** `b`");
   assert.equal(preview("one two three", 9), "one two…");
   assert.equal(preview("x".repeat(20), 9), `${"x".repeat(9)}…`);
-  assert.equal(preview("see ![pic](https://example.com/p.png) and ![r][1]", 100), "see pic (`https://example.com/p.png`) and [r][1]");
+  assert.equal(preview("see ![pic](https://example.com/p.png) and ![r][1]", 100), "see pic (<https://example.com/p.png>) and [r][1]");
   assert.equal(preview("a\n\n```sh\nrun this now please", 19), "a\n\n```sh\nrun this…\n```");
   assert.equal(preview(undefined, 9), "");
 });
@@ -125,10 +125,11 @@ test("replies over several lines are read", () => {
   assert.equal(plan.broken, true); assert.match(plan.reason, /workers/);
 });
 
-test("preview shows links as plain addresses: the theme's link colour cannot be read on white", () => {
+test("preview shows where a link leads, and each address is a link", () => {
   const p = (t) => preview(t, 999);
-  assert.equal(p("a [name](https://x.test/a?b=1 \"T\") and https://x.test/b, <https://x.test/c>."), "a name (`https://x.test/a?b=1`) and `https://x.test/b`, `https://x.test/c`.");
-  assert.equal(p("[doc](docs/a.md) [1]: https://x.test"), "doc (`docs/a.md`) [1]: `https://x.test`");
+  assert.equal(p("a [name](https://x.test/a?b=1 \"T\") and https://x.test/b, <https://x.test/c>."), "a name (<https://x.test/a?b=1>) and <https://x.test/b>, <https://x.test/c>.");
+  assert.equal(p("[doc](docs/a.md) [1]: https://x.test"), "doc (`docs/a.md`) [1]: <https://x.test>");
+  assert.equal(p("[[ABC-1] nested](https://x.test/a) and [https://x.test/a](https://x.test/a)"), "[ABC-1] nested (<https://x.test/a>) and <https://x.test/a>");
   for (const code of ["`https://x.test`", "```\ncurl https://x.test\n[a](b)\n```"]) assert.equal(p(code), code);
   assert.equal(p("- [ ] todo [x] and a[0](b)"), "- [ ] todo [x] and a0 (`b`)");
 });
@@ -144,7 +145,7 @@ test("hostile text is drawn fast", () => {
 test("only links to github.com may open", () => {
   assert.equal(openable("https://github.com/team/web"), true);
   for (const u of ["HTTPS://evil.test", "https://github.com.evil.test/", "https://github.com@evil.test/", "http://github.com/a", "file:///etc", "", null]) assert.equal(openable(u), false, String(u));
-  assert.equal(preview("<HTTPS://x.test/a>", 99), "`HTTPS://x.test/a`");
+  assert.equal(preview("<HTTPS://x.test/a>", 99), "<HTTPS://x.test/a>");
 });
 
 const draft = (head, body = "Hi") => `---\ntitle: "Tell Mia"\n${head}\n---\n${body}`;
@@ -206,4 +207,9 @@ test("the addresses in a text are found where they stand", () => {
   const text = preview("See [the page](https://x.test/a) or https://x.test/b, not `npm i`.\n\n```\ncurl https://x.test/c\n```", 500);
   assert.deepEqual(addresses(text).map(([from, to]) => text.slice(from, to)), ["https://x.test/a", "https://x.test/b"]);
   assert.deepEqual(addresses(""), []);
+  const more = "www.x.test/a, mia@x.test. `www.x.test` awww.x ```\nwww.x.test\n```";
+  assert.deepEqual(addresses(more).map(([from, to]) => more.slice(from, to)), ["www.x.test/a", "mia@x.test"]);
+  const named = "a [ref][1] and b[0][2]\n\n[1]: https://x.test/c";
+  assert.deepEqual(addresses(named).map(([from, to]) => named.slice(from, to)), ["ref"]);
+  for (const part of ["www.", "[a][b]", "a@", "a.", "<https://", "`", "a@a."]) { const from = process.cpuUsage(); addresses(part.repeat(10_000)); assert.ok(process.cpuUsage(from).user < 500_000, part); }
 });

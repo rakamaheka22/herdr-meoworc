@@ -3,6 +3,7 @@ export const C = {
   charcoal: "#1E1E1E",
   charcoalRaised: "#333336",
   canvas: "#E8E9EB",
+  column: "#D9DBDF", // behind the cards of a column, a little darker than the canvas
   card: "#FFFFFF",
   soft: "#F1F2F4", // icon circles and bar tracks on white
   line: "#DADCE0", // between the rows of a list, on white

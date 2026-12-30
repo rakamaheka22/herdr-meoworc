@@ -48,7 +48,7 @@ export class Sidebar {
     const meta = facts(r, commit);
     const tall = Boolean(r.task || meta);
     const status = STATUS[r.status]?.[0];
-    const agent = Boolean(r.status && r.address);
+    const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
     const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? ""))).when(Boolean(meta), (el) => el.child(line(meta)));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
@@ -57,7 +57,7 @@ export class Sidebar {
       .accessibility_label([r.name, status, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
-      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
+      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)

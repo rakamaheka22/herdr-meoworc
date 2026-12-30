@@ -160,11 +160,15 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   return { ok: true };
 }
 
-/** Links become addresses to copy, outside of code: Herdr draws links in a colour that cannot be read on white.
+/** A link shows its address, so that nobody is led elsewhere by its name. What is no web address becomes code.
  *  Every part has a limit: anyone can write an issue, and an open-ended pattern would freeze the page on hostile text. */
 const plainLinks = (text) => text.replace(
-  /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|!?\[([^\]\n]{0,500})\]\([ \t]{0,9}<?([^)\s>]{1,2000})(?:[>\s][^)\n]{0,500})?\)|<?(https?:\/\/[^\s<>()`]{0,2000}[^\s<>()`.,;:!?])>?/gi,
-  (all, code, name, target, bare) => code ?? (target ? `${name} (\`${target}\`)` : `\`${bare}\``));
+  /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|!?\[((?:[^[\]\n]|\[[^[\]\n]{0,100}\]){0,500})\]\([ \t]{0,9}<?([^)\s>]{1,2000})(?:[>\s][^)\n]{0,500})?\)|<?(https?:\/\/[^\s<>()`]{0,2000}[^\s<>()`.,;:!?])>?/gi,
+  (all, code, name, target, bare) => {
+    if (code || bare) return code ?? `<${bare}>`;
+    const to = /^https?:\/\/[^\s<>`]+$/i.test(target) ? `<${target}>` : `\`${target}\``;
+    return name === target ? to : `${name} (${to})`;
+  });
 
 /** Links the regular expression above does not know stay links. Only these may open. */
 export const openable = (url, sites = ["https://github.com"]) => sites.some((s) => String(url).startsWith(`${s}/`));
@@ -177,8 +181,16 @@ export function preview(body, max) {
   return all.length <= max || text.split("```").length % 2 ? text : `${text}\n\`\`\``; // an open code block would swallow the rest
 }
 
-/** Where the addresses stand that preview() wrote: [from, to] each. */
-export const addresses = (text) => [...text.matchAll(/`(https?:\/\/[^`\s]+)`/g)].map((m) => [m.index + 1, m.index + 1 + m[1].length]);
+/** Where the links stand in what preview() wrote, outside of code: [from, to] each. */
+export function addresses(text) {
+  const known = new Set([...text.matchAll(/^ {0,3}\[([^[\]\n]{1,100})\]:/gm)].map((m) => m[1].toLowerCase()));
+  return [...text.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`|<(https?:\/\/[^\s<>]{1,2000})>|(?<![\w./@-])(www\.[^\s<>()`]{1,500}[^\s<>()`.,;:!?]|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,4})|\[([^[\]\n]{1,200})\]\[([^[\]\n]{1,100})\]/gi)]
+  .flatMap((m) => {
+    if (m[4] && !known.has(m[4].toLowerCase())) return [];
+    const link = m[1] ?? m[2] ?? m[3], from = m.index + (m[2] ? 0 : 1);
+    return link ? [[from, from + link.length]] : [];
+  });
+}
 
 /** The agent a plan means, from the ones Herdr can start. A card is written by an agent, so it
  *  may pick from that list but never bring a command of its own. */

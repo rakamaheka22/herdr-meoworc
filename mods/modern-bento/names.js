@@ -9,10 +9,16 @@ export const PAGES = [["board", "Board"], ["stats", "Statistics"], ["inbox", "In
 /** Who a card is from, as shown. */
 export const shownFrom = (from) => (/^coordinator$/i.test(from) ? LEAD : from);
 
-/** The picture of the agent in a terminal: always the same for one address. Addresses count up, so workers opened one
- *  after the other differ. */
+/** The picture of the worker in a terminal: picked as if at random, but always the same for one address. Addresses count up;
+ *  each five in a row get the five pictures in an order of their own, so workers opened together differ. */
 export function faceOf(address, lead) {
   if (!address) return null;
   if (address === lead) return "cat";
-  return `worker-${((parseInt(address.replace(/^.*\/?t(?=[0-9a-z]*$)/, ""), 36) || 0) % 5) + 1}`;
+  const n = parseInt(address.replace(/^(?:.*\/)?t/, ""), 36) || 0, left = [1, 2, 3, 4, 5];
+  let seed = Math.floor(n / 5) + 1, pick;
+  for (let i = 0; i <= n % 5; i++) {
+    seed = (seed * 48271) % 2147483647;
+    [pick] = left.splice(Math.floor((seed / 2147483647) * 1e4) % left.length, 1);
+  }
+  return `worker-${pick}`;
 }

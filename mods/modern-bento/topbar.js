@@ -47,7 +47,7 @@ export class TopBar {
     const own = panes().filter((p) => p.tab === tab.id), rows = crewRows();
     const pane = own.find((p) => p.focused) ?? own[0];
     const agent = agents().find((a) => a.pane === pane?.pane), row = agent && rows.find((r) => r.address === agent.address);
-    return { title: agent && agent.address === coordinator()?.address ? LEAD_TITLE : row?.name ?? (tab.named ? tab.name : paneName(pane) ?? tab.name), task: row?.task, branch: pane?.branch, agent };
+    return { title: agent && agent.address === coordinator()?.address ? LEAD_TITLE : row?.name ?? (tab.named ? tab.name : paneName(pane) ?? tab.name), task: row?.task, branch: pane?.branch, terminal: pane?.terminal, program: pane?.program };
   }
 
   round(id, label, glyph, { on, onClick }) {
@@ -86,12 +86,12 @@ export class TopBar {
     const alone = findNode(layout(), "sidebar")?.hidden === true;
     const w = window();
     const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here
-    const { title, task, branch, agent } = this.title();
+    const { title, task, branch, terminal, program } = this.title();
     const work = page() === "work";
     return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
       .on_size_change(({ width }) => this.resized(width))
       .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
-      .when(Boolean(agent), (el) => el.child(face(agent?.address, agent?.program, 48)))
+      .when(Boolean(terminal), (el) => el.child(face(terminal, program, 48)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(work ? 20 : 26).font_semibold().text_color(C.charcoal).truncate().child(title))
         .when(Boolean(task || branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)
