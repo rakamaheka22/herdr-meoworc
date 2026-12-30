@@ -1,6 +1,6 @@
 # Modern Bento, step 4: Slack and Jira
 
-Status: draft, waiting for approval. Builds on steps 2 (coordinator, Inbox) and 3 (PR, Issue, Kanban).
+Status: approved 2026-12-30. Builds on steps 2 (coordinator, Inbox) and 3 (PR, Issue, Kanban).
 
 ## Why
 
