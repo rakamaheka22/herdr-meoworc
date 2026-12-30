@@ -16,7 +16,7 @@ import { LEAD, PAGES } from "./names.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
-const FACE = 64;
+const FACE = 32;
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
@@ -58,7 +58,8 @@ export class Sidebar {
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
       .when(agent, (el) => el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
-        .child(text(v_flex().flex_1().min_w(0).gap(3).child(div().truncate().font_medium().child(r.name)).child(h_flex().child(statusBadge(r.status, { dark: !shown })))))))
+        .child(text(v_flex().flex_1().min_w(0).gap(3)
+          .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
@@ -71,13 +72,13 @@ export class Sidebar {
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
     const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").flex_none().px(8).py(6).mb(6).gap(12).items_center().rounded(38).bg(on ? C.card : C.charcoal).text_color(fg)
+    return h_flex().id("coordinator").flex_none().h(44).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
       .child(image("mods/modern-bento/icons/avatars/jarvis.jpg").size(FACE).flex_none().rounded_full())
-      .child(v_flex().flex_1().min_w(0).gap(4).child(div().truncate().font_semibold().child(LEAD))
-        .child(h_flex().child(agent ? statusBadge(agent.status, { dark: !on }) : div().text_size(11.5).text_color(C.muted).child("Not running"))));
+      .child(div().flex_1().min_w(0).truncate().child(LEAD))
+      .child(statusBadge(agent?.status, { dark: !on }));
   }
 
   menu(name, label, waiting) {

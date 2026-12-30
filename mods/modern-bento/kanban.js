@@ -41,7 +41,7 @@ export class KanbanPage {
     let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
     const lead = a.address === coordinator()?.address;
     if (lead) row = { ...row, name: LEAD };
-    return this.box(entry, row.name, [face(a.address, row, 36), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
+    return this.box(entry, row.name, [face(a.address, row, 32), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
       (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row));
   }
 
