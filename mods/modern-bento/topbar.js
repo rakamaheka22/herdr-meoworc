@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
+import { agents, checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
 import { C } from "./palette.js";
 import { counts, longestWaiting, paneName, shortcut } from "./model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
@@ -8,6 +8,7 @@ import { followCoordinator } from "./coordinator.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
 import { PAGES } from "./names.js";
+import { face } from "./avatar.js";
 import { badge, findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
@@ -37,7 +38,7 @@ export class TopBar {
     if (!tab) return { title: "No worker open" };
     const own = panes().filter((p) => p.tab === tab.id);
     const pane = own.find((p) => p.focused) ?? own[0];
-    return { title: tab.named ? tab.name : paneName(pane) ?? tab.name, branch: pane?.branch };
+    return { title: tab.named ? tab.name : paneName(pane) ?? tab.name, branch: pane?.branch, agent: agents().find((a) => a.pane === pane?.pane) };
   }
 
   round(id, label, glyph, { on, onClick }) {
@@ -76,10 +77,10 @@ export class TopBar {
 
   search() {
     const hint = shortcut(keys().find((k) => k.section === "global" && k.action === "app.palette")?.keys, window()?.platform === "macos");
-    return h_flex().id("search").h(40).w(230).flex_shrink_1().min_w(120).px(14).gap(10).items_center().rounded_full().bg(C.card)
-      .text_color(C.label).text_size(13).cursor_pointer().hover((s) => s.text_color(C.charcoal)).accessibility_label("Search or run")
+    return h_flex().id("search").h(40).px(14).gap(10).flex_none().items_center().rounded_full().bg(C.card)
+      .text_color(C.label).text_size(13).cursor_pointer().hover((s) => s.text_color(C.charcoal)).tooltip("Search or run").accessibility_label("Search or run")
       .on_mouse_down("left", stop).on_click(() => run("app.palette"))
-      .child(icon("search", 17, C.charcoal)).child(div().flex_1().min_w(0).truncate().child("Search or run"))
+      .child(icon("search", 17, C.charcoal))
       .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11.5).child(hint)));
   }
 
@@ -88,11 +89,12 @@ export class TopBar {
     const alone = findNode(layout(), "sidebar")?.hidden === true;
     const w = window();
     const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here
-    const { title, branch } = this.title();
+    const { title, branch, agent } = this.title();
     const work = page() === "work";
     return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
       .on_size_change(({ width }) => this.resized(width))
       .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
+      .when(Boolean(agent), (el) => el.child(face(agent?.address, agent?.program, 64)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(work ? 20 : 26).font_semibold().text_color(C.charcoal).truncate().child(title))
         .when(Boolean(branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)

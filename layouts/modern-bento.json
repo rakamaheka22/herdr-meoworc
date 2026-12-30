@@ -64,7 +64,7 @@
           "id": "topbar",
           "type": "block",
           "size": {
-            "px": 56
+            "px": 68
           },
           "window_drag": true,
           "content": {

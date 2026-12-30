@@ -3,6 +3,7 @@ import { h_flex } from "gpui-base";
 import { home, panes, props } from "herdr";
 import { C } from "./palette.js";
 import { inkOn, paneName, shortFolder } from "./model.js";
+import { face } from "./avatar.js";
 import { icon, programIcon } from "./ui.js";
 
 const STATUS = { working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime] };
@@ -18,7 +19,7 @@ export class PaneHeader {
     const quiet = dark ? C.charcoal : C.muted;
     const [label, color] = STATUS[p.status] ?? [];
     return h_flex().size_full().px(8).gap(8).items_center().text_size(12.5).text_color(quiet)
-      .child(programIcon(p.program, 15, ink))
+      .child(p.status && p.terminal ? face(p.terminal, p.program, 26) : programIcon(p.program, 15, ink))
       .child(div().min_w(0).truncate().font_medium().text_color(ink).child(paneName(p) ?? ""))
       .child(div().flex_1().min_w(0).truncate().child(shortFolder(p.cwd, home())))
       .when(Boolean(p.branch), (el) => el.child(h_flex().flex_none().gap(4).items_center().child(icon("branch", 13, quiet)).child(p.branch ?? "")))

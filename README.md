@@ -9,6 +9,7 @@ for whichever one you open.
 - **Sidebar:** every space, tab and helper agent, with its status, task, latest commit and the
   time since its status changed. There are no tabs along the top and
   no close buttons; right-click a worker for Rename, Close and the rest.
+  Every worker has one of five avatars and keeps it; the small mark on it is its program. J.A.R.V.I.S has its own.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
 - **Overview:** what the coding agents used and cost each day, how full their limits are, plans to do and done,

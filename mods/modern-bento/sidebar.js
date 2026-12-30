@@ -13,7 +13,10 @@ import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { mentions, messages } from "./slack.js";
 import { LEAD, PAGES } from "./names.js";
+import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
+
+const FACE = 64;
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
@@ -45,19 +48,21 @@ export class Sidebar {
     const meta = facts(r, commit);
     const tall = Boolean(r.task || meta);
     const status = STATUS[r.status]?.[0];
-    const line = (text) => div().pl(25).text_size(11.5).text_color(quiet).truncate().child(text);
-    return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(12).py(tall ? 8 : 0).gap(3).justify_center()
+    const agent = Boolean(r.status && r.address);
+    const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
+    const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? ""))).when(Boolean(meta), (el) => el.child(line(meta)));
+    return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
       .accessibility_label([r.name, status, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
-      .child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
+      .when(agent, (el) => el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
+        .child(text(v_flex().flex_1().min_w(0).gap(3).child(div().truncate().font_medium().child(r.name)).child(h_flex().child(statusBadge(r.status, { dark: !shown })))))))
+      .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
-        .child(statusBadge(r.status, { dark: !shown })))
-      .when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
-      .when(Boolean(meta), (el) => el.child(line(meta)));
+        .child(statusBadge(r.status, { dark: !shown })))));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -66,12 +71,13 @@ export class Sidebar {
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
     const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").h(36).px(14).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
+    return h_flex().id("coordinator").flex_none().px(8).py(6).mb(6).gap(12).items_center().rounded(38).bg(on ? C.card : C.charcoal).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
-      .child(icon("coordinator", 17, fg)).child(div().flex_1().min_w(0).truncate().child(LEAD))
-      .child(statusBadge(agent?.status, { dark: !on }));
+      .child(image("mods/modern-bento/icons/avatars/jarvis.jpg").size(FACE).flex_none().rounded_full())
+      .child(v_flex().flex_1().min_w(0).gap(4).child(div().truncate().font_semibold().child(LEAD))
+        .child(h_flex().child(agent ? statusBadge(agent.status, { dark: !on }) : div().text_size(11.5).text_color(C.muted).child("Not running"))));
   }
 
   menu(name, label, waiting) {

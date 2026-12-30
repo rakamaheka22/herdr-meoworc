@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { LEAD, PAGES, shownFrom } from "../mods/modern-bento/names.js";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { faceOf, LEAD, PAGES, shownFrom } from "../mods/modern-bento/names.js";
 import { ownPage } from "../mods/modern-bento/model.js";
 
 const mod = new URL("../mods/modern-bento/", import.meta.url);
@@ -26,4 +26,14 @@ test("no old name is shown to the person", () => {
     });
   }
   assert.deepEqual(old, []);
+});
+
+test("each worker keeps one avatar, and those opened together have different ones", () => {
+  assert.equal(faceOf("t3v", "t3v"), "jarvis");
+  assert.equal(faceOf("t3v", null), faceOf("t3v", "t1"));
+  assert.equal(new Set(["t1y", "t1z", "t20", "t21", "t22"].map((a) => faceOf(a, null))).size, 5);
+  assert.equal(faceOf("studio/t7", null), faceOf("t7", null));
+  assert.equal(faceOf(null, null), null);
+  assert.equal(faceOf(undefined, undefined), null);
+  for (const a of ["t1", "t2", "t3", "t4", "t5", "x"]) assert.ok(existsSync(new URL(`icons/avatars/${faceOf(a, "x")}.jpg`, mod)), a);
 });
