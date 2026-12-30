@@ -93,7 +93,7 @@ A helper program reads the agents' own files and prints totals. It only reads th
 
 | Agent | Tokens | Skills | Limit |
 |---|---|---|---|
-| Claude Code | its session files | yes | the copy in its settings file, that field only |
+| Claude Code | its session files; its own total for a session was used only to check the counting | yes | the copy in its settings file, that field only |
 | Codex | its session files | yes | in its session files |
 | OpenCode | its database, opened read-only | yes | none found |
 
