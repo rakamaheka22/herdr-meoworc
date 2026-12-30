@@ -10,7 +10,7 @@ import { Hold } from "./watch.js";
 import { WorkerPanel } from "./worker-panel.js";
 
 const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
-const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], done: ["Done", C.soft] };
+const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], comment: ["To send", C.lime], reply: ["To send", C.lime], done: ["Done", C.soft] };
 
 /** Where all work stands. A column says what is true, so nothing here can be dragged. */
 export class KanbanPage {
