@@ -7,14 +7,14 @@ const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: 
 
 test("a plan survives being written and read", () => {
   const card = plan([worker("web"), worker("api", { agent: "codex" })]);
-  assert.deepEqual(parseCard("a.md", formatCard(card)), { name: "a.md", ...card });
+  assert.deepEqual(parseCard("a.md", formatCard(card)), { name: "a.md", summary: "", link: null, ...card });
 });
 
 test("a question written by hand, with only what it needs", () => {
   const text = '---\nkind: question\ntitle: "Run the migration?"\nreplies: ["Yes", "Show me", "No"]\n---\nIt adds a column.\n';
   assert.deepEqual(parseCard("q.md", text), {
     name: "q.md", kind: "question", title: "Run the migration?", from: "", created: null, replies: ["Yes", "Show me", "No"],
-    workers: [], body: "It adds a column.\n", answer: null, started: null });
+    workers: [], summary: "", link: null, body: "It adds a column.\n", answer: null, started: null });
 });
 
 test("plain and dated values, as an agent or Obsidian may write them", () => {
@@ -187,4 +187,13 @@ test("only known sites open", () => {
   for (const u of ["https://site.example/browse/ABC-1", "https://github.com/team/web", "https://old.example/jira/browse/A-1"]) assert.equal(openable(u, sites), true, u);
   for (const u of ["https://site.example.evil/", "http://site.example/", "https://site.example@evil/", "https://site.example", "https://old.example/x", "javascript:x"]) assert.equal(openable(u, sites), false, u);
   assert.equal(openable("https://site.example/browse/ABC-1"), false);
+});
+test("a card may bring a summary and a link", () => {
+  const card = (more) => parseCard("a.md", `---\nkind: question\ntitle: x\n${more}---\nText\n`);
+  assert.deepEqual([card("").summary, card("").link], ["", null]);
+  const c = card('summary: "Two \\"ways\\""\nlink: https://github.com/a/b/pull/1\n');
+  assert.deepEqual([c.summary, c.link], ['Two "ways"', "https://github.com/a/b/pull/1"]);
+  assert.equal(card('link: "https://github.com/a/b/pull/1"\n').link, "https://github.com/a/b/pull/1");
+  for (const bad of ["javascript:x", "http://e.x/1", "https://a@e.x/1", "https://e.x/a b", '"open']) assert.deepEqual([card(`link: ${bad}\n`).link, card(`link: ${bad}\n`).broken], [null, undefined], bad);
+  assert.equal(card('summary: "never closed\n').summary, "");
 });

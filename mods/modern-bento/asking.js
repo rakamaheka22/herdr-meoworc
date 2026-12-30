@@ -9,7 +9,7 @@ import { LEAD } from "./names.js";
 import { button, clock } from "./ui.js";
 
 /** What is saved for the agents to read, before they are told. */
-const PICK = { ticket: pickTicket, draft: pickThread, handoff: pickThread };
+const PICK = { ticket: pickTicket, draft: pickThread, handoff: pickThread, aboutTicket: pickTicket, aboutThread: pickThread };
 
 /** A page's requests to the coordinator, and what it says about them. */
 export class Asking {
@@ -18,11 +18,11 @@ export class Asking {
     this.notice = null;
   }
 
-  /** Sends one request per press. Gives whether it was kept for the coordinator. */
-  async send(cx, kind, item, words = "") {
+  /** Sends one request per press. Gives whether it was kept for the coordinator. `once`: the same button rests then. */
+  async send(cx, kind, item, words = "", once = Boolean(item)) {
     const key = item?.key ?? "task";
-    if (item && this.asked.at(key) !== null) return false;
-    if (item) this.asked.add(key); // before anything is awaited, so that a second press finds it
+    if (once && this.asked.at(key) !== null) return false;
+    if (once) this.asked.add(key); // before anything is awaited, so that a second press finds it
     cx.notify();
     try {
       const name = await PICK[kind]?.(item);
@@ -31,7 +31,7 @@ export class Asking {
       this.kept = true;
       return true;
     } catch (e) {
-      if (item) this.asked.drop(key);
+      if (once) this.asked.drop(key);
       this.notice = e.message;
       return false;
     } finally {

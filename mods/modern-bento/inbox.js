@@ -1,51 +1,90 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { home } from "herdr";
+import { checking, home, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { byAge, inboxItems, sendText } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
+import { detailOf } from "./detail-model.js";
 import { feedAge } from "./feed-bar.js";
 import { Feed } from "./feed.js";
 import { cardActions, Cards, openCard } from "./harness.js";
+import { history, historyName } from "./history.js";
 import { newTickets, ticketDone, ticketNews, ticketUrl } from "./jira.js";
+import { Loaded } from "./loaded.js";
 import { ago, shortFolder } from "./model.js";
 import { outsideState } from "./news.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
-import { button, clock, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
-import { LEAD, shownFrom } from "./names.js";
+import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
+import { Choice } from "./split-model.js";
+import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, tag, TextBox } from "./ui.js";
+import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
 const kindOf = (item) => (item.kind === "comment" || item.kind === "reply" ? "draft" : item.kind);
 const ONWAY = 60_000; // ms in which a text may still be on its way
-const LONG = 600; // characters of a card's text shown before "Open file"
+const LONG = 20_000; // characters of a card's text shown before "Open file"
 
-const newsTitle = ({ what, was, ticket }) =>
-  what === "new" ? `${ticket.key} is new for you` : what === "moved" ? `${ticket.key} moved from ${was} to ${ticket.status}` : `${ticket.key} was updated`;
+/** Where threads and tickets are. */
+const LINKS = { ticketUrl, threadUrl: (thread) => linkOf({ thread }) };
 
-export class InboxPage {
+export class InboxPage extends Sized {
   constructor(cx) {
+    super();
     this.cards = new Cards(cx);
     this.tickets = new Feed(cx, ticketNews);
     this.slack = new Feed(cx, messages);
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
-    this.writing = null; // the key of the card being replied to
-    this.box = new TextBox(`Write to ${LEAD}`, (cx) => this.reply(cx));
+    this.choice = new Choice();
+    this.past = new Loaded(({ item }) => history(item));
+    this.box = new TextBox(`Answer ${LEAD}, or say what to do with this`, (cx) => this.reply(cx));
     this.asking = new Asking();
     this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
+    cx.timer.every(300, (cx) => this.look(cx));
+  }
+
+  turn(change) { turn(this.box, () => this.choice, change); }
+
+  /** Loads what was said before about the open item, once somebody sees it. */
+  look(cx) {
+    const { item, listing } = this.choice;
+    if (!item || checking() || page() !== "inbox" || window()?.visible === false || (listing && (this.size?.width ?? WIDE) < WIDE) || !historyName(item)) return;
+    this.past.want(this.version(item), cx);
+  }
+  version(item) { return { key: item.key, updated: item.created ?? 0, item }; }
+
+  choose(item, cx) {
+    this.turn(() => this.choice.choose(item));
+    this.look(cx);
+    cx.notify();
+  }
+
+  /** Goes on after an item was dealt with. In a narrow window that is back to the list. */
+  leave(key) {
+    if (this.choice.item?.key !== key) return;
+    this.turn(() => { this.choice.next(); this.choice.listing = true; });
+  }
+
+  /** Another page asked for one item: the filter must not hide it. */
+  sent() {
+    const want = shared(INBOX_AT);
+    if (want && want.at !== this.wantedAt) { this.wantedAt = want.at; if (Date.now() - want.at < 15_000) { this.wanted = want.key; this.filter = "all"; } }
+    const item = this.wanted && this.items.find((i) => i.key === this.wanted);
+    if (item) { this.wanted = null; this.turn(() => this.choice.choose(item)); }
   }
 
   /** Runs one button of one card. Its buttons stay off until the card is gone or it failed. */
-  act(item, cx, work) {
+  act(item, cx, work, words = "") {
     if (this.busy.has(item.key)) return;
+    this.keep();
     this.busy.add(item.key);
     this.errors.delete(item.key);
     cx.notify();
@@ -53,13 +92,16 @@ export class InboxPage {
       try {
         const result = await work(cardActions());
         if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}: ${result.reason} ${LEAD} will be told.`;
-        if (this.writing === item.key) this.writing = null;
+        this.choice.sent(item.key, words);
+        if (this.choice.item?.key === item.key) this.box.value = this.choice.text;
       } catch (e) {
         this.errors.set(item.key, e.message);
       }
       await this.cards.reload(cx);
       const lost = this.errors.get(item.key);
-      if (lost && !this.cards.list.some((c) => c.name === item.name && c.answer === null && c.started === null)) this.notice = lost; // its card is not listed any more
+      const listed = this.cards.list.some((c) => c.name === item.name && c.answer === null && c.started === null);
+      if (lost && !listed) this.notice = lost;
+      if (!listed) this.leave(item.key);
       this.busy.delete(item.key);
       cx.notify();
     });
@@ -79,14 +121,23 @@ export class InboxPage {
     });
   }
 
-  /** Asks the coordinator about a ticket or thread. It leaves the list once the request is kept. */
+  /** Keeps what stands in the box with its item. */
+  keep() { this.choice.text = this.box.value; }
+
+  /** Asks the coordinator about a ticket or thread, with the words in the box. It leaves the list once the request is
+   *  kept, unless it was only words: then the person decides when it is done. */
   hand(item, kind, cx) {
     if (this.busy.has(item.key)) return;
+    this.keep();
+    const words = this.choice.item?.key === item.key ? this.choice.text : "", stays = kind.startsWith("about");
     this.busy.add(item.key);
     this.errors.delete(item.key);
     cx.spawn(async (cx) => {
-      if (await this.asking.send(cx, kind, item.ticket ?? item.slack)) {
-        this.done(item);
+      if (await this.asking.send(cx, kind, item.ticket ?? item.slack, words, !stays)) {
+        this.keep();
+        this.choice.sent(item.key, words);
+        this.box.value = this.choice.text;
+        if (!stays) this.done(item);
         this.notice = `${LEAD} will answer with a plan or a question here.`;
       } else if (this.asking.notice) this.errors.set(item.key, this.asking.notice);
       this.busy.delete(item.key);
@@ -94,19 +145,19 @@ export class InboxPage {
     });
   }
 
-  done(item) { if (item.ticket) ticketDone(item.ticket.key); else threadDone(item.slack); }
-
-  reply(cx) {
-    const item = this.items.find((i) => i.key === this.writing);
-    const text = this.box.value;
-    if (item && text.trim()) this.act(item, cx, (a) => a.answer(item, text));
+  done(item) {
+    if (item.ticket) ticketDone(item.ticket.key); else threadDone(item.slack);
+    this.leave(item.key);
   }
 
-  write(item, cx) {
-    this.writing = this.writing === item.key ? null : item.key;
-    this.box.value = "";
-    if (this.writing) this.box.focus();
-    cx.notify();
+  /** Whether words can be sent about an item: an agent's own prompt is answered in its terminal only. */
+  takesWords(item) { return !this.choice.gone && !item.broken && item.kind !== "waiting" && !item.sending; }
+
+  reply(cx) {
+    const { item } = this.choice, text = this.box.value;
+    if (!item || !text.trim() || !this.takesWords(item)) return;
+    if (item.ticket?.key || item.slack) this.hand(item, item.slack ? "aboutThread" : "aboutTicket", cx);
+    else this.act(item, cx, (a) => a.answer(item, text), text);
   }
 
   button(item, id, label, { strong, onClick }) {
@@ -117,7 +168,6 @@ export class InboxPage {
     const b = (id, label, onClick, strong) => this.button(item, id, label, { strong, onClick });
     const answer = (text) => (_e, cx) => this.act(item, cx, (a) => a.answer(item, text));
     const dismiss = (label) => b("dismiss", label, (_e, cx) => this.act(item, cx, (a) => a.dismiss(item)));
-    const write = (label) => b("write", label, (_e, cx) => this.write(item, cx));
     if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true),
       b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", (_e, cx) => { this.done(item); cx.notify(); })];
     if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)),
@@ -127,26 +177,26 @@ export class InboxPage {
       const row = crewRows().find((r) => r.address === item.agent.address);
       if (row) openWorker(row.kind === "tab" ? { ...row, kind: "agent" } : row);
     }, true)];
-    if (kindOf(item) === "draft") return this.sending(item, b, write, dismiss);
+    if (kindOf(item) === "draft") return this.sending(item, b, dismiss);
     const more = item.body.length > LONG ? [b("file", "Open file", () => openCard(item.name))] : [];
     if (item.kind === "plan") {
       const n = item.workers.length;
-      return [b("start", n === 1 ? "Start 1 worker" : `Start ${n} workers`, (_e, cx) => this.act(item, cx, (a) => a.start(item)), true), write("Change…"), dismiss("Dismiss"), ...more];
+      return [b("start", n === 1 ? "Start 1 worker" : `Start ${n} workers`, (_e, cx) => this.act(item, cx, (a) => a.start(item)), true), dismiss("Dismiss"), ...more];
     }
     const replies = item.replies.map((r, i) => b(`reply-${i}`, r, answer(r), i === 0));
-    return item.kind === "done" ? [...replies, b("ok", "OK", answer("OK"), !replies.length), write("Reply…"), ...more] : [...replies, write("Reply…"), dismiss("Dismiss"), ...more];
+    return item.kind === "done" ? [...replies, b("ok", "OK", answer("OK"), !replies.length), ...more] : [...replies, dismiss("Dismiss"), ...more];
   }
 
   /** The buttons of a text to send. */
-  sending(item, b, write, dismiss) {
+  sending(item, b, dismiss) {
     const act = (work) => (_e, cx) => this.act(item, cx, work);
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
     const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
     if (item.sending) return [look, b("arrived", "It arrived", act((a) => a.arrived(item))), b("again", "Send again", act((a) => a.again(item)))];
     const copy = (_e, cx) => { cx.write_to_clipboard(sendText(item)); openLink(url, cx); this.act(item, cx, (a) => a.copied(item)); };
-    if (!comment && !canSend(item)) return [b("copy", "Copy and open thread", url && copy, true), write("Change…"), dismiss("Do not send")];
-    return [b("send-out", comment ? "Send to Jira" : "Send to Slack", act((a) => a.send(item)), true), write("Change…"), dismiss("Do not send"), look];
+    if (!comment && !canSend(item)) return [b("copy", "Copy and open thread", url && copy, true), dismiss("Do not send")];
+    return [b("send-out", comment ? "Send to Jira" : "Send to Slack", act((a) => a.send(item)), true), dismiss("Do not send"), look];
   }
 
   /** A text to send, whole and as it is. */
@@ -154,7 +204,7 @@ export class InboxPage {
     // Before the first good load it is not known where a reply may go: then its buttons rest.
     const early = item.kind === "reply" && !linkOf(item);
     return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(item.kind === "comment" ? `Comment on ${item.ticket}, in your name` : early ? "Slack has to load once before this can go out." : canSend(item) ? "Slack reply, in your name" : "Slack reply, for you to paste and send"))
-      .child(div().id(`${item.key}-draft`).max_h(320).overflow_y_scrollbar().px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
+      .child(div().id(`${item.key}-draft`).px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
       .when(Boolean(item.sending) && Date.now() - item.sending >= ONWAY, (el) => el.child(div().text_size(12.5).font_medium().child("It is not certain that this arrived. Look there before you send it again.")));
   }
 
@@ -167,27 +217,51 @@ export class InboxPage {
         .child(div().text_size(12.5).child(w.task)));
   }
 
-  card(item, now) {
-    const [tag, color] = TAG[item.broken ? "broken" : item.kind];
+  /** An item with what only the window knows. */
+  about(item) {
     const agent = item.agent && crewRows().find((r) => r.address === item.agent.address);
-    const title = item.broken ? item.name : item.kind === "jira" ? newsTitle(item) : item.slack ? `${item.slack.who} in ${item.slack.channel}` : agent ? `${agent.name} is waiting in its terminal` : item.title ?? "An agent is waiting";
-    const text = item.broken ? item.reason : item.slack ? item.slack.text : item.kind === "jira" || kindOf(item) === "draft" ? null : item.kind === "waiting" ? agent?.task : item.body?.trim();
-    const error = this.errors.get(item.key);
-    return v_flex().id(item.key).flex_none().p(16).gap(12).rounded(22).bg(C.card)
-      .child(h_flex().gap(10).items_start()
-        .child(h_flex().h(20).px(8).mt(1).flex_none().items_center().rounded_full().bg(color).text_size(11).font_semibold().child(tag))
-        .when(Boolean(agent), (el) => el.child(div().mt(3).child(programIcon(agent ?? {}, 15, C.charcoal))))
-        .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
-        .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([shownFrom(item.from ?? ""), ago(item.created, now)].filter(Boolean).join(" · "))))
-      .when(item.kind === "jira", (el) => el.child(div().text_size(13).child([item.ticket?.title, item.ticket?.type, item.ticket?.priority].filter(Boolean).join(" · "))))
-      .when(kindOf(item) === "draft" && !item.broken, (el) => el.child(kindOf(item) === "draft" && !item.broken ? this.draft(item) : div()))
-      .when(Boolean(text), (el) => el.child(div().text_size(13).child(prose(`${item.key}-text`, text, LONG))))
-      .when(item.workers?.length > 0, (el) => el.child(v_flex().gap(6).children((item.workers ?? []).map((w) => this.worker(w)))))
-      .child(h_flex().flex_wrap().gap(8).children(this.buttons(item)))
-      .when(this.writing === item.key, (el) => el.child(h_flex().gap(8).items_center()
-        .child((this.writing === item.key ? this.box.draw() : div()).flex_1())
-        .child(this.button(item, "send", "Send", { strong: true, onClick: (_e, cx) => this.reply(cx) }))))
-      .when(Boolean(error), (el) => el.child(div().text_size(12.5).font_medium().child(error ?? "")));
+    return detailOf(agent ? { ...item, worker: agent } : item, LINKS);
+  }
+
+  row(item, on, now) {
+    const { title, source, note } = this.about(item);
+    return row({ id: item.key, title, on, facts: item.slack ? item.slack.text.replace(/\s+/g, " ").slice(0, 200) : [source.replace(/^(Worker|Jira) · /, ""), note].filter(Boolean).join(" · "), tags: [TAG[item.broken ? "broken" : item.kind]], age: ago(item.created, now), onClick: (_e, cx) => this.choose(item, cx) });
+  }
+
+  /** What was said before. */
+  before(item, now) {
+    const name = historyName(item), of = this.past.of(item);
+    if (!name || (!of && this.choice.gone)) return [];
+    const again = button("past-again", "Try again", { onClick: (_e, cx) => this.past.again(this.version(item), cx) });
+    if (of?.problem) return [section(name, h_flex().gap(10).items_center().child(div().flex_1().min_w(0).text_color(C.label).child(of.problem)).child(again))];
+    if (!of?.value) return [section(name, div().text_color(C.label).child("Loading…"))];
+    const jira = item.kind === "jira", { entries } = of.value;
+    if (!entries.length) return item.kind === "jira" ? [section(name, div().text_color(C.label).child("None yet."))] : [];
+    return [section(name, ...entries.map((e, i) => v_flex().gap(3).px(12).py(9).rounded(14).bg(C.soft)
+      .child(div().text_size(11.5).text_color(C.label).child([e.who, e.at && ago(e.at, now)].filter(Boolean).join(" · ")))
+      .child(prose(`${item.key}-past-${i}`, e.text, 4000, { jira }))))];
+  }
+
+  detail(item, now) {
+    const d = this.about(item), [label, color] = TAG[item.broken ? "broken" : item.kind], { gone } = this.choice, error = this.errors.get(item.key), words = this.takesWords(item);
+    const text = d.jira ? this.past.of(item)?.value?.text ?? "" : d.text, mine = kindOf(item) === "draft" && !item.broken;
+    return detail({ id: `inbox-text-${item.key}`, title: d.title,
+      body: [
+        v_flex().flex_none().gap(7)
+          .child(h_flex().flex_wrap().gap(8).items_center().child(tag(label, color)).child(div().text_size(12.5).text_color(C.label).child([d.source, ago(item.created, now)].filter(Boolean).join(" · "))))
+          .when(Boolean(d.note), (el) => el.child(div().text_size(12.5).child(d.note)))
+          .children(d.link ? [link("inbox-link", d.link)] : []),
+        ...(d.summary ? [section(`Summary from ${LEAD}`, prose(`${item.key}-summary`, d.summary, 2000))] : []),
+        ...(mine ? [this.draft(item)] : text ? [section("Description", prose(`${item.key}-text`, text, LONG, { jira: d.jira }))] : []),
+        ...(item.workers?.length ? [section("Workers", ...item.workers.map((w) => this.worker(w)))] : []),
+        ...this.before(item, now),
+      ],
+      foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child("This is not in the Inbox any more."), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
+        ...(error ? [div().flex_none().text_size(12.5).font_medium().child(error)] : []),
+        ...(words ? [h_flex().flex_none().gap(8).items_center().child(this.box.draw().flex_1()).child(this.button(item, "send", "Send", { onClick: (_e, cx) => this.reply(cx) }))] : []),
+        h_flex().flex_none().flex_wrap().gap(8).children(this.buttons(item)),
+      ],
+    });
   }
 
   /** Setup is offered, never done by itself: a missing folder may just be a vault that moved. */
@@ -200,6 +274,9 @@ export class InboxPage {
       .child(pill("inbox-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: openSetup }));
   }
 
+  /** Whether the open item is among those of a filter. */
+  holds(filter) { return this.choice.item && (filter === "all" ? this.choice.item.kind !== "watched" : kindOf(this.choice.item) === filter); }
+
   /** What to say when Jira or Slack has nothing to show. */
   quiet({ lists, problem }, none) {
     return problem ? ["Not loaded", problem] : lists ? ["Nothing new", none] : ["Loading", "This can take some seconds."];
@@ -210,14 +287,20 @@ export class InboxPage {
     this.cards.watch(cx);
     this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets), ...mentions(this.slack)].sort(byAge);
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing
-    if (this.writing && !this.items.some((i) => i.key === this.writing)) this.writing = null;
+    this.sent();
     const now = Date.now();
     const pool = this.filter === "watched" ? others : this.items;
     const shown = pool.filter((i) => this.filter === "all" || kindOf(i) === this.filter);
+    const { choice } = this, open = choice.item && [...this.items, ...others].find((i) => i.key === choice.item.key);
+    this.keep();
+    const before = choice.item?.key;
+    choice.items(shown);
+    if (choice.gone && open) { choice.item = open; choice.gone = false; } // another filter hides it
+    if (choice.item?.key !== before && this.box.value !== choice.text) this.box.value = choice.text;
     const pills = Object.entries(FILTERS).map(([key, label]) => {
       const on = key === this.filter;
       const n = key === "all" ? this.items.length : key === "watched" ? others.length : this.items.filter((i) => kindOf(i) === key).length;
-      return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.filter = key; cx.notify(); });
+      return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.turn(() => { this.filter = key; if (!this.holds(key)) this.choice.item = null; this.choice.listing = true; }); cx.notify(); });
     });
     const feeds = { all: [this.tickets, this.slack], jira: [this.tickets], slack: [this.slack], watched: [this.slack] }[this.filter] ?? [];
     const from = this.filter === "all" ? null : feeds[0]?.state;
@@ -226,7 +309,7 @@ export class InboxPage {
     const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[this.filter])
       : [this.items.length ? "Nothing here" : "Nothing needs you", "Plans, questions and finished work show up here."];
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
-    return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
+    return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))
       .child(h_flex().flex_none().flex_wrap().gap(6).items_center().children(pills)
         .when(outside.count > 0, (el) => el.child(feedAge(age, outside.loading, (_e, cx) => feeds.forEach((f) => f.refresh(cx))))))
       .when(!needsSetup, (el) => el.child(h_flex().flex_none().gap(8).items_center()
@@ -239,8 +322,8 @@ export class InboxPage {
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice ?? "")))
       .children(outside.says.filter((s) => shown.length || s !== from?.problem).map((s) => h_flex().flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(s))))
-      .child(shown.length
-        ? v_flex().id("inbox-list").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover").children(shown.map((i) => this.card(i, now)))
+      .child(shown.length || choice.item
+        ? splitView({ id: "inbox", choice, width: this.size?.width, items: shown, row: (i, on) => this.row(i, on, now), open: (i) => this.detail(i, now) })
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
           .child(div().text_size(18).font_medium().child(quiet[0]))
           .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))

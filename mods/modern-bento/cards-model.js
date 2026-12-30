@@ -41,6 +41,14 @@ function readAnswer(raw) {
   return readText(raw, "answer") || null;
 }
 
+/** Lines a card can do without: a mistake in one must not hide the card. */
+function readExtras(h) {
+  let summary = "", link = "";
+  try { summary = readText(h.summary, "summary").trim(); } catch { /* it is left out */ }
+  try { link = readText(h.link, "link"); } catch { /* it is left out */ }
+  return { summary, link: /^https:\/\/[^\s@"<>]+$/.test(link) ? link : null };
+}
+
 /** Where a text to send goes: one place, in the only form it can have. */
 function readTarget(h, kind) {
   const [field, form, what] = kind === "comment" ? ["ticket", TICKET, "one Jira ticket, such as ABC-123"] : ["thread", THREAD, "one Slack thread"];
@@ -79,6 +87,7 @@ export function parseCard(name, text) {
     return {
       name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
       workers, body: parts.body, answer: readAnswer(h.answer), started: readTime(h.started),
+      ...readExtras(h),
       ...(sends && readTarget(h, kind)),
     };
   } catch (e) {

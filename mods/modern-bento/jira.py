@@ -2,6 +2,7 @@
 """Reads Jira, or posts one comment, through the mcp-atlassian server in the person's OpenCode settings.
 
   jira.py search <pages> <fields> <jql>...    up to 50 tickets a page
+  jira.py issue <KEY>                         its text and comments
   jira.py comment <KEY> <text>
 
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
@@ -10,6 +11,7 @@ import json, os, re, signal, subprocess, sys
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
 from outside import CONFIG, Problem, hide, late, run, secrets
 
+KEY = re.compile(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", re.A)
 UNSURE = re.compile(r"\b5\d\d\b|time[d ]*out|gateway|connection|remote end", re.I)
 CERTAIN = re.compile(r"\b40[0134]\b|authenticat|unauthori[sz]ed|forbidden|permission|not found|does not exist|unknown tool", re.I)
 
@@ -145,8 +147,20 @@ def main(args):
             if wrong and not any(lists):
                 raise wrong
             return {"site": server.site, "lists": lists, **({"problem": wrong.code, "detail": hide(wrong.detail)} if wrong else {})}
+        if args[:1] == ["issue"] and len(args) == 2 and KEY.fullmatch(args[1]):
+            server = Server("jira_get_issue", False)
+            server.open()
+            # update_history: looking here must not count as the person having looked in Jira.
+            text = server.call({"issue_key": args[1], "fields": "summary,description,comment", "comment_limit": 100, "update_history": False})
+            try:
+                issue = json.loads(text)
+            except ValueError:
+                issue = None
+            if not isinstance(issue, dict) or issue.get("key") != args[1]:
+                raise Problem("odd", "it was not that ticket")
+            return {"site": server.site, "issue": {k: issue.get(k) for k in ("key", "description", "comments")}}
         if args[:1] == ["comment"] and len(args) == 3:
-            if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", args[1]) or not args[2].strip():
+            if not KEY.fullmatch(args[1]) or not args[2].strip():
                 raise Problem("said", "That is not one ticket and a text.")
             server = Server("jira_add_comment", True)
             server.open()
@@ -158,7 +172,7 @@ def main(args):
                     p.sure = False
                 raise
             return {}
-        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | comment <KEY> <text>")
+        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | issue <KEY> | comment <KEY> <text>")
     finally:
         if server:
             server.stop()

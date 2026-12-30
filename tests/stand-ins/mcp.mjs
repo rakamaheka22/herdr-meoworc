@@ -16,6 +16,7 @@ function call({ name, arguments: a }) {
   if (SAY === "gateway") return text(`504 Server Error: Gateway Timeout for url: ${JIRA_URL}/rest/api/3/issue/${a.issue_key}/comment`, true);
   if (SAY === "missing") return text(`404 Client Error for url: ${JIRA_URL}/issue/${a.issue_key}`, true);
   if (SAY === "forbidden") return text("403 Forbidden: no permission to comment", true);
+  if (name === "jira_get_issue") return text({ ...issue(a.issue_key), comments: Array.from({ length: 25 }, (_x, i) => ({ id: String(i), body: `Comment ${25 - i}`, author: { display_name: i % 2 ? "Mia" : "Noor", name: "x" }, created: `2026-01-${String(25 - i).padStart(2, "0")} 03:04:05 UTC` })) });
   if (name === "jira_add_comment") return text({ id: "9" });
   if (SAY === "half" && a.jql.startsWith("reporter")) return text("Error: a hiccup", true);
   if (SAY === "many") return text({ total: -1, issues: Array.from({ length: a.limit }, (_x, i) => issue(`ABC-${(Number(a.page_token ?? 0) * 50) + i + 1}`)), next_page_token: String(Number(a.page_token ?? 0) + 1) });

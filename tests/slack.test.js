@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { plain, readSlack, replyWay, slackProblem, threadText, threadUrl } from "../mods/modern-bento/slack-model.js";
+import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/modern-bento/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
 
 const helper = fileURLToPath(new URL("../mods/modern-bento/slack.py", import.meta.url));
@@ -200,4 +200,9 @@ test("what Slack did not send is said", async () => {
   const long = await slack(["thread", "C00000WEB", ts(5)], { answers: { "conversations.replies": () => ({ ok: true, has_more: true, messages: [{ user: "U1", ts: ts(5), text: "x" }] }) } });
   assert.match(threadText(long.answer, { channel: "#web", url: "" }), /longer than this/);
 });
+});
+test("a thread as entries: the newest 30, the person as You", () => {
+  const a = { me: "U1", names: { U2: "Mia" }, messages: [...Array.from({ length: 31 }, (_x, i) => ({ ts: `${1700000000 + i}.000100`, user: "U2", text: `m${i}` })), { ts: "1700000099.000100", user: "U1", mine: true, text: "On it <@U2>" }] };
+  const list = threadEntries(a);
+  assert.deepEqual([list.length, list[0], list.at(-1)], [30, { who: "Mia", at: 1700000002000, text: "m2" }, { who: "You", at: 1700000099000, text: "On it @Mia" }]);
 });

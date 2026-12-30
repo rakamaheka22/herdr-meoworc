@@ -56,6 +56,9 @@ export function readSlack(a, now) {
   return { lists, leftOut: parts.length ? `${parts.join(", and ")}.` : null };
 }
 
+/** The newest 30 messages of a thread, oldest first. */
+export const threadEntries = (a) => a.messages.slice(-30).map((m) => ({ who: m.mine ? "You" : own(a.names, m.user) ?? "Someone", at: Math.floor(Number(m.ts) * 1000), text: plain(m.text, a.names, a.me) }));
+
 /** A thread as text for the agents. */
 export function threadText(a, { channel, url }) {
   const time = (ts) => new Date(Number(ts) * 1000).toISOString().slice(0, 16).replace("T", " ");

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { jiraProblem, LIST_FIELDS, readTickets, TICKETS } from "../mods/modern-bento/jira-model.js";
+import { jiraProblem, LIST_FIELDS, readIssue, readTickets, TICKETS } from "../mods/modern-bento/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
@@ -105,4 +105,21 @@ test("a program that is missing is named without the rest of its command", async
   const { answer } = await load({ entry: { command: [`no-such-x --jira-token other-secret`] } });
   assert.match(jiraProblem(answer), /no-such-x/);
   assert.ok(!JSON.stringify(answer).includes("other-secret"));
+});
+test("one ticket with its comments, newest 20, and only read", async () => {
+  const { answer, log } = await jira(["issue", "ABC-7"]);
+  assert.deepEqual([log[0].readOnly, log[0].tools], ["true", "jira_get_issue"]);
+  assert.deepEqual(log[1].a, { issue_key: "ABC-7", fields: "summary,description,comment", comment_limit: 100, update_history: false });
+  const t = readIssue(answer);
+  assert.equal(t.text, "Do it");
+  assert.equal(t.entries.length, 20);
+  assert.deepEqual(t.entries.at(-1), { who: "Noor", at: Date.parse("2026-01-25T03:04:05Z"), text: "Comment 25" });
+  assert.deepEqual(readIssue({ issue: { key: "ABC-7" } }), { text: "", entries: [] });
+  assert.deepEqual(["2026-01-02 03:04:05 UTC", "2026-01-02 03:04:05.120000+00:00", "2026-01-02T03:04:05.120+0700", "x"].map((created) => readIssue({ issue: { comments: [{ body: "a", created }] } }).entries[0].at),
+    [Date.parse("2026-01-02T03:04:05Z"), Date.parse("2026-01-02T03:04:05Z"), Date.parse("2026-01-01T20:04:05Z"), null]);
+});
+test("one ticket: nothing else is asked for, and errors are said", async () => {
+  for (const args of [["issue", "ABC-1; x"], ["issue"], ["issue", "ABC-1", "x"]]) { const { answer, log } = await jira(args); assert.deepEqual([answer.ok, log], [false, []]); }
+  assert.match(jiraProblem((await jira(["issue", "ABC-404"], { say: "missing" })).answer), /404/);
+  assert.match(jiraProblem((await jira(["issue", "ABC-1"], { say: "odd" })).answer), /could not be read/);
 });

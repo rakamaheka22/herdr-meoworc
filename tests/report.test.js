@@ -176,3 +176,16 @@ test("a finished plan is reported and noted, a wrong one is not", () => {
   assert.equal(s.run("report.sh", "done").status, 0); // a plain report that says just that
   assert.equal(noted().split("\n").length, 2);
 });
+test("one worker's reports are found, read or not, and nobody else's", () => {
+  const s = setup("silent"), at = Math.floor(Date.now() / 1000), put = (where, n, text) => writeFileSync(join(s.dir, "Inbox", where, `${at - n}-001.md`), text);
+  for (let i = 0; i < 12; i++) put(i % 2 ? "Archive" : "Reports", i, `Report from t5: number ${i}\n`);
+  put("Archive", 50, "Report from t55: other\n"); put("Archive", 51, "Inbox answer to x\n  Report from t5: quoted\n");
+  writeFileSync(join(s.dir, "Inbox/Archive/2026-01-01-1200-plan.md"), "Report from t5: a card\n");
+  const list = (address) => spawnSync("sh", [fileURLToPath(new URL("../mods/modern-bento/reports.sh", import.meta.url)), s.dir, address], { encoding: "utf8" });
+  const found = list("t5").stdout.trim().split("\n");
+  assert.equal(found.length, 10);
+  assert.equal(found[0], `Reports/${at}-001.md`); assert.equal(found[1], `Archive/${at - 1}-001.md`);
+  assert.deepEqual(list("t55").stdout, `Archive/${at - 50}-001.md\n`);
+  assert.deepEqual([list("t9").stdout, list("t9").status], ["", 0]);
+  for (const bad of ["t.", "", "t5 x", "../t5", "-e", ".*"]) assert.equal(list(bad).status, 2, bad);
+});

@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
-import { layout, openOverlay, panes, run, settings } from "herdr";
+import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
 import { C } from "./palette.js";
 import { openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
@@ -133,8 +133,16 @@ export class TextBox {
   }
 }
 
+/** Which item the Inbox shall open: { key, at }. Pages share nothing but this kind of value. */
+export const INBOX_AT = "modern-bento.inbox-at";
+export function openInbox(key) {
+  setShared(INBOX_AT, { key, at: Date.now() });
+  showPage("inbox");
+}
+
 /** Where links may lead. Jira and Slack add theirs once they are known. */
 export const sites = new Set(["https://github.com"]);
+export const canOpen = (url) => openable(url, [...sites]);
 export const openLink = (url, cx) => { if (openable(url, [...sites])) cx.open_url(url); };
 
 const clean = new Map(); // id -> its last text: hovering draws a page many times

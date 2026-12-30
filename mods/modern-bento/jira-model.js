@@ -34,6 +34,21 @@ export function readTickets(answer, names = Object.keys(TICKETS)) {
   return out;
 }
 
+/** A comment's time, in one of the forms the server writes. */
+function moment(text) {
+  const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)? ?(?:UTC|Z|([+-])(\d\d):?(\d\d))?$/.exec(String(text ?? ""));
+  if (!m) return null;
+  return Date.parse(`${m[1]}T${m[2]}Z`) - (m[3] ? (m[3] === "-" ? -1 : 1) * (Number(m[4]) * 60 + Number(m[5])) * 60_000 : 0);
+}
+
+/** One ticket's text and its newest 20 comments, oldest first. */
+export function readIssue(answer) {
+  const { description, comments } = answer?.issue ?? {};
+  const entries = (Array.isArray(comments) ? comments : []).filter((c) => words(c?.body).trim())
+    .map((c) => ({ who: words(c.author?.display_name) || words(c.author) || "Someone", at: moment(c.created), text: words(c.body) }));
+  return { text: words(description), entries: entries.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).slice(-20) };
+}
+
 const SAYS = {
   none: "Jira is not connected. It uses the mcp-atlassian server from your OpenCode settings; the README shows the entry.",
   settings: "Your OpenCode settings cannot be read, so Jira could not be loaded.",

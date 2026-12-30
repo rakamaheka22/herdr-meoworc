@@ -2,7 +2,7 @@
 import { appHome, exec, setShared, shared } from "herdr";
 import { countArrivals } from "./arrivals.js";
 import { sites } from "./ui.js";
-import { jiraProblem, LIST_FIELDS, readTickets, TICKETS } from "./jira-model.js";
+import { jiraProblem, LIST_FIELDS, readIssue, readTickets, TICKETS } from "./jira-model.js";
 import { jiraDone, jiraItems, jiraNews } from "./news.js";
 import { savePicked } from "./picked.js";
 
@@ -42,6 +42,14 @@ export async function ticketNews() {
 }
 export const newTickets = (feed) => jiraItems(known(), feed.state.lists?.news?.items ?? []);
 export const ticketDone = (key) => remember(jiraDone(known(), key));
+
+/** One ticket's text and comments. */
+export async function oneTicket(key) {
+  let answer;
+  try { answer = await run("issue", key); } catch (e) { throw new Error(jiraProblem(e instanceof Error ? e : new Error(String(e)))); }
+  if (!answer.ok) throw new Error(jiraProblem(answer));
+  return readIssue(answer);
+}
 
 /** Saves a ticket's text where the agents can read it, and gives its name there. */
 export async function pickTicket(item) {

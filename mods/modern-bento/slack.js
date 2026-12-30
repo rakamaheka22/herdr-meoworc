@@ -3,7 +3,7 @@ import { appHome, exec, setShared, shared } from "herdr";
 import { countArrivals } from "./arrivals.js";
 import { slackDone, slackItems } from "./news.js";
 import { savePicked } from "./picked.js";
-import { readSlack, replyWay, slackProblem, threadText, threadUrl } from "./slack-model.js";
+import { readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "./slack-model.js";
 import { sites } from "./ui.js";
 
 const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/modern-bento/slack.py`, ...args], { timeout: 50_000 })).stdout);
@@ -32,10 +32,17 @@ export const threadDone = (item) => setShared(NEWS, { ...shared(NEWS), slack: sl
 export const canSend = (card) => replyWay(card.thread, allowed) === "send";
 export const linkOf = (card) => threadUrl(card.thread, site);
 
+async function thread(item) {
+  let answer;
+  try { answer = await run("thread", ...item.key.split("/")); } catch (e) { throw new Error(slackProblem(asError(e))); }
+  if (!answer.ok || !answer.messages.length) throw new Error(slackProblem(answer) ?? "Slack did not give this thread.");
+  return answer;
+}
+export const oneThread = async (item) => threadEntries(await thread(item));
+
 /** Saves a thread where the agents can read it, with how the person writes, and gives its name there. */
 export async function pickThread(item) {
-  const [channel, ts] = item.key.split("/"), answer = await run("thread", channel, ts);
-  if (!answer.ok || !answer.messages.length) throw new Error(slackProblem(answer) ?? "Slack did not give this thread.");
+  const [channel, ts] = item.key.split("/"), answer = await thread(item);
   if (answer.style) await savePicked("style", answer.style);
   return savePicked(`slack-${channel}-${ts.replace(".", "-")}`, threadText(answer, item));
 }

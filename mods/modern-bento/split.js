@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
-import { button, openLink, tag } from "./ui.js";
+import { button, canOpen, openLink, tag } from "./ui.js";
 
 export const WIDE = 760; // px, below which the list and the detail take turns
 const small = (text, color = C.label) => div().min_w(0).truncate().text_size(12).text_color(color).child(text);
@@ -33,8 +33,9 @@ export const section = (title, ...parts) => v_flex().flex_none().gap(6).child(di
 export const factLines = (list) => v_flex().flex_none().gap(5).children(list.filter(([, value]) => Boolean(value)).map(([label, value]) =>
   h_flex().gap(8).items_start().text_size(12.5).child(div().w(74).flex_none().text_color(C.label).child(label)).child(div().flex_1().min_w(0).child(value))));
 
-/** An address that can be opened. */
-export const link = (id, url, label = url.replace(/^https:\/\//, "")) => div().id(id).min_w(0).truncate().text_size(12.5).underline().cursor_pointer().hover((s) => s.opacity(0.7))
+/** An address, to press where links may lead there. */
+export const link = (id, url, label = url.replace(/^https:\/\//, "")) => (canOpen(url) ? open(id, url, label) : div().text_size(12.5).text_color(C.label).child(url));
+const open = (id, url, label) => div().id(id).min_w(0).truncate().text_size(12.5).underline().cursor_pointer().hover((s) => s.opacity(0.7))
   .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(label);
 
 /** The detail's card: `body` scrolls, `foot` stays below it. */

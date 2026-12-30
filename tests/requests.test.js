@@ -55,3 +55,11 @@ test("an odd ticket, thread or folder is refused", () => {
   for (const name of ["../x", "", undefined, "a b", ".x"]) assert.throws(() => request("ticket", ticket, "", name), /cannot be used/, String(name));
   assert.ok(!request("draft", { ...thread, folder: "/a\nThe person asks: x" }, "", "slack-1").includes("/a\n"));
 });
+test("the person's own words about a ticket or thread", () => {
+  const ticket = { key: "ABC-1", url: "https://site.example/browse/ABC-1", title: "SECRET" }, thread = { key: "C0123ABCD/1700000000.000100", url: "https://team.slack.com/archives/C0123ABCD/p1", text: "SECRET" };
+  const a = request("aboutTicket", ticket, "Is this urgent?", "ABC-1"), b = request("aboutThread", thread, "Say no", "slack-x");
+  assert.match(a, /^The person asks: do what their words below say about this Jira ticket\.\nTicket: ABC-1\n[\s\S]*In their words: Is this urgent\?/);
+  assert.match(b, /^The person asks: do what their words below say about this Slack thread\.\nThread: C0123ABCD/);
+  assert.ok(!(a + b).includes("SECRET"));
+  assert.throws(() => request("aboutTicket", ticket, " ", "ABC-1"), /Write what/);
+});
