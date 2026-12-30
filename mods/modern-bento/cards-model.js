@@ -127,9 +127,11 @@ export function inboxItems(cards, agents) {
     ...open.map((c) => ({ ...c, key: `card:${c.name}` })),
     ...agents.filter((a) => a.status === "blocked").map((a) => ({ kind: "waiting", key: `agent:${a.address}`, created: a.since ?? null, agent: a })),
   ];
-  const rank = (i) => (i.broken ? 2 : i.created == null ? 1 : 0);
-  return items.sort((a, b) => rank(a) - rank(b) || (a.created ?? 0) - (b.created ?? 0));
+  return items.sort(byAge);
 }
+const rank = (i) => (i.broken ? 2 : i.created == null ? 1 : 0);
+/** Oldest first; those without a time and those that cannot be read come last. */
+export const byAge = (a, b) => rank(a) - rank(b) || (a.created ?? 0) - (b.created ?? 0);
 
 export function canStart(card, running, limit = MAX_WORKERS) {
   const no = (reason) => ({ ok: false, reason });

@@ -63,10 +63,10 @@ export class IssuesPage extends Sized {
   }
 
   send(cx) {
-    const item = this.at.chosen, words = this.box.value;
+    const item = this.at.chosen, words = this.box.value, kind = this.source === "jira" ? "ticket" : "issue";
     if (!item) return;
     cx.spawn(async (cx) => {
-      if (!(await this.asking.send(cx, "issue", item, words))) return;
+      if (!(await this.asking.send(cx, kind, item, words))) return;
       if (this.drafts.get(item.key) === words) this.drafts.delete(item.key); // words typed since stay
       if (this.at.chosen?.key === item.key && this.box.value === words) this.box.value = "";
     });

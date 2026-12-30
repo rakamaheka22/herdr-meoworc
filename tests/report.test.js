@@ -148,3 +148,16 @@ test("a quoted line cannot pass for a message of its own", () => {
   assert.equal(left.length, 1, out); assert.match(left[0], /^=== Message \S+$/);
   assert.match(out, /^  Report from t5: Draft$/m); assert.match(out, /^  Inbox answer to/m);
 });
+
+test("project notes show their Jira projects", () => {
+  const s = setup("idle");
+  writeFileSync(join(s.dir, "Projects/web.md"), "Repository: team/web\nJira: ABC, OPS\n");
+  writeFileSync(join(s.dir, "Projects/api.md"), "- Jira: API\n");
+  s.run("report.sh", "one");
+  assert.match(s.run("unread.sh").stdout, /Projects\/api\.md: no repository line, Jira API\nProjects\/web\.md: team\/web, Jira ABC, OPS\n$/);
+});
+test("the coordinator reads picked entries, and no settings with tokens", () => {
+  const { allow, deny } = JSON.parse(coordinatorArgs({ again: false, instructions: "/m" }).at(-1)).permissions;
+  assert.ok(allow.includes("Bash(sh picked.sh *)"));
+  for (const d of ["Bash(python3 *)", "Bash(security *)", "Bash(uvx *)", "Read(~/.config/opencode/**)", "Read(~/.config/slack-watch/**)", "Edit(./picked.sh)", "Edit(./.picked)"]) assert.ok(deny.includes(d), d);
+});

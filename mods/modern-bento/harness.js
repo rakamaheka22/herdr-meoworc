@@ -1,6 +1,7 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { parseCard } from "./cards-model.js";
 import { makeActions } from "./actions.js";
+import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
 
 const KEY = "modern-bento.harness";
@@ -24,7 +25,7 @@ async function sh(...args) {
 
 /** Makes the folder, or takes up one made earlier. Throws with a sentence for the person. */
 export async function createHarness(vault, name) {
-  const folder = await sh("init", vault, name.trim());
+  const folder = await sh("init", vault, name.trim(), pickedFolder());
   if (harness()?.folder !== folder) setShared(KEY, { folder, workers: shared(KEY)?.workers ?? [] });
 }
 /** Remembers the coordinator's terminal, here and for the workers' report.sh. */

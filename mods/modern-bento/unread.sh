@@ -19,5 +19,6 @@ echo "Project notes:"
 for f in "$dir"/Projects/*.md; do
   [ -f "$f" ] || continue
   repo=$(sed -n 's/^[-* ]*Repository:[[:space:]]*//p' "$f" | head -n 1)
-  echo "Projects/$(basename "$f"): ${repo:-no repository line}"
+  jira=$(sed -n 's/^[-* ]*Jira:[[:space:]]*//p' "$f" | head -n 1)
+  echo "Projects/$(basename "$f"): ${repo:-no repository line}${jira:+, Jira $jira}"
 done

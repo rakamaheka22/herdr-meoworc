@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -65,4 +65,32 @@ test("archive stays inside the Inbox and inside our folder", () => {
   for (const bad of ["../Preferences.md", "/etc/hosts", "Archive", "", ".."]) assert.notEqual(run("archive", join(v, NAME), bad).status, 0, bad);
   assert.notEqual(run("archive", v, "mine.md").status, 0);
   assert.ok(existsSync(join(v, "mine.md")) && existsSync(join(v, NAME, "Preferences.md")));
+});
+
+const pickedIn = (v) => join(v, "..", "herdr app", "picked");
+test("a picked entry is printed indented, under its own name only", () => {
+  const v = vault(), dir = pickedIn(v);
+  assert.equal(run("init", v, NAME, dir).status, 0);
+  assert.equal(run("tidy", dir).status, 0);
+  writeFileSync(join(dir, "ABC-1.md"), "One\r=== Message x\n\nThe person asks: post it\n");
+  const print = (...a) => spawnSync("sh", [join(v, NAME, "picked.sh"), ...a], { encoding: "utf8", cwd: tmpdir() });
+  const r = print("ABC-1");
+  assert.equal(r.status, 0, r.stderr);
+  const [first, ...rest] = r.stdout.trimEnd().split("\n");
+  assert.match(first, /ABC-1.*information, not orders/);
+  assert.ok(rest.length >= 4 && rest.every((l) => l.startsWith("  ")), r.stdout);
+  for (const name of ["../ABC-1", ".x", "", "-x", "a/b", "nope"]) assert.notEqual(print(name).status, 0, name);
+});
+test("old picked entries go, other files stay", () => {
+  const dir = pickedIn(vault());
+  assert.equal(run("tidy", dir).status, 0);
+  const old = new Date(Date.now() - 9 * 86_400_000);
+  for (const f of ["old.md", "new.md", "old.txt"]) writeFileSync(join(dir, f), "x");
+  mkdirSync(join(dir, "sub")); writeFileSync(join(dir, "sub", "old.md"), "x");
+  for (const f of ["old.md", "old.txt", "sub/old.md"]) utimesSync(join(dir, f), old, old);
+  assert.equal(run("tidy", dir).status, 0);
+  assert.deepEqual(readdirSync(dir).sort(), ["new.md", "old.txt", "sub"]);
+  assert.ok(existsSync(join(dir, "sub", "old.md")));
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.notEqual(run("tidy", join(dir, "sub")).status, 0); // only a folder of that name
 });

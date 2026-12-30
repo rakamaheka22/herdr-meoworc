@@ -5,6 +5,7 @@ import { C } from "./palette.js";
 import { counts, longestWaiting, paneName, shortcut } from "./model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { followCoordinator } from "./coordinator.js";
+import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
 import { badge, findNode, icon, page, stop } from "./ui.js";
 
@@ -16,6 +17,9 @@ export class TopBar {
   constructor(cx) {
     this.watch = new Watch(cx);
     followCoordinator(cx);
+    const tidy = () => { if (!checking()) tidyPicked().catch(() => {}); }; // the next one tries again
+    cx.timer.after(5000, tidy);
+    cx.timer.every(6 * 3_600_000, tidy);
   }
 
   /** Hides the Activity card on a narrow canvas. Runs only when the line is crossed. */

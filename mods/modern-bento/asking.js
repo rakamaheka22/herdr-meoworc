@@ -2,8 +2,12 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { ask, coordinator, openCoordinator } from "./coordinator.js";
+import { pickTicket } from "./jira.js";
 import { Asked, request } from "./requests.js";
 import { button, clock } from "./ui.js";
+
+/** What is saved for the agents to read, before they are told. */
+const PICK = { ticket: pickTicket };
 
 /** A page's requests to the coordinator, and what it says about them. */
 export class Asking {
@@ -19,7 +23,8 @@ export class Asking {
     if (item) this.asked.add(key); // before anything is awaited, so that a second press finds it
     cx.notify();
     try {
-      await ask(request(kind, item, words));
+      const name = await PICK[kind]?.(item);
+      await ask(request(kind, item, words, name));
       this.notice = null;
       this.kept = true;
       return true;

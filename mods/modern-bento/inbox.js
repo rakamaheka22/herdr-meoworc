@@ -3,22 +3,28 @@ import { h_flex, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { inboxItems } from "./cards-model.js";
+import { byAge, inboxItems } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
+import { Feed } from "./feed.js";
 import { cardActions, Cards, openCard } from "./harness.js";
+import { newTickets, ticketDone, ticketNews } from "./jira.js";
 import { ago, shortFolder } from "./model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
-import { button, filterPill, page, pill, programIcon, prose, TextBox } from "./ui.js";
+import { button, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
 import { Hold } from "./watch.js";
 
-const FILTERS = { all: "All", plan: "Plans", question: "Questions", waiting: "Waiting", done: "Done" };
-const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
+const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", waiting: "Waiting", done: "Done" };
+const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
 const LONG = 600; // characters of a card's text shown before "Open file"
+
+const newsTitle = ({ what, was, ticket }) =>
+  what === "new" ? `${ticket.key} is new for you` : what === "moved" ? `${ticket.key} moved from ${was} to ${ticket.status}` : `${ticket.key} was updated`;
 
 export class InboxPage {
   constructor(cx) {
     this.cards = new Cards(cx);
+    this.tickets = new Feed(cx, ticketNews);
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -65,6 +71,21 @@ export class InboxPage {
     });
   }
 
+  /** Asks the coordinator about a ticket. It leaves the list once the request is kept. */
+  hand(item, kind, cx) {
+    if (this.busy.has(item.key)) return;
+    this.busy.add(item.key);
+    this.errors.delete(item.key);
+    cx.spawn(async (cx) => {
+      if (await this.asking.send(cx, kind, item.ticket)) {
+        ticketDone(item.ticket.key);
+        this.notice = "The coordinator will answer with a plan or a question here.";
+      } else if (this.asking.notice) this.errors.set(item.key, this.asking.notice);
+      this.busy.delete(item.key);
+      cx.notify();
+    });
+  }
+
   reply(cx) {
     const item = this.items.find((i) => i.key === this.writing);
     const text = this.box.value;
@@ -87,6 +108,8 @@ export class InboxPage {
     const answer = (text) => (_e, cx) => this.act(item, cx, (a) => a.answer(item, text));
     const dismiss = (label) => b("dismiss", label, (_e, cx) => this.act(item, cx, (a) => a.dismiss(item)));
     const write = (label) => b("write", label, (_e, cx) => this.write(item, cx));
+    if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true),
+      b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", (_e, cx) => { ticketDone(item.ticket.key); cx.notify(); })];
     if (item.broken) return [b("open", "Open file", () => openCard(item.name))];
     if (item.kind === "waiting") return [b("open", "Open", () => {
       const row = crewRows().find((r) => r.address === item.agent.address);
@@ -113,8 +136,8 @@ export class InboxPage {
   card(item, now) {
     const [tag, color] = TAG[item.broken ? "broken" : item.kind];
     const agent = item.agent && crewRows().find((r) => r.address === item.agent.address);
-    const title = item.broken ? item.name : agent ? `${agent.name} is waiting in its terminal` : item.title ?? "An agent is waiting";
-    const text = item.broken ? item.reason : item.kind === "waiting" ? agent?.task : item.body?.trim();
+    const title = item.broken ? item.name : item.kind === "jira" ? newsTitle(item) : agent ? `${agent.name} is waiting in its terminal` : item.title ?? "An agent is waiting";
+    const text = item.broken ? item.reason : item.kind === "jira" ? null : item.kind === "waiting" ? agent?.task : item.body?.trim();
     const error = this.errors.get(item.key);
     return v_flex().id(item.key).flex_none().p(16).gap(12).rounded(22).bg(C.card)
       .child(h_flex().gap(10).items_start()
@@ -122,6 +145,7 @@ export class InboxPage {
         .when(Boolean(agent), (el) => el.child(div().mt(3).child(programIcon(agent ?? {}, 15, C.charcoal))))
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
         .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([item.from, ago(item.created, now)].filter(Boolean).join(" · "))))
+      .when(item.kind === "jira", (el) => el.child(div().text_size(13).child([item.ticket?.title, item.ticket?.type, item.ticket?.priority].filter(Boolean).join(" · "))))
       .when(Boolean(text), (el) => el.child(div().text_size(13).child(prose(`${item.key}-text`, text, LONG))))
       .when(item.workers?.length > 0, (el) => el.child(v_flex().gap(6).children((item.workers ?? []).map((w) => this.worker(w)))))
       .child(h_flex().flex_wrap().gap(8).children(this.buttons(item)))
@@ -141,10 +165,15 @@ export class InboxPage {
       .child(pill("inbox-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: openSetup }));
   }
 
+  /** What to say when Jira has nothing to show. */
+  quiet({ lists, problem }, none) {
+    return problem ? ["Not loaded", problem] : lists ? ["Nothing new", none] : ["Loading", "This can take some seconds."];
+  }
+
   render(cx) {
     for (const b of [this.box, this.task]) b.typing.begin();
     this.cards.watch(cx);
-    this.items = inboxItems(this.cards.list, everyone());
+    this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets)].sort(byAge);
     if (this.writing && !this.items.some((i) => i.key === this.writing)) this.writing = null;
     const now = Date.now();
     const shown = this.items.filter((i) => this.filter === "all" || i.kind === this.filter);
@@ -153,9 +182,11 @@ export class InboxPage {
       const n = key === "all" ? this.items.length : this.items.filter((i) => i.kind === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.filter = key; cx.notify(); });
     });
+    const quiet = this.filter === "jira" ? this.quiet(this.tickets.state, "Tickets that are new for you, or that moved, show up here.")
+      : [this.items.length ? "Nothing here" : "Nothing needs you", "Plans, questions and finished work show up here."];
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
-      .child(h_flex().flex_none().gap(6).children(pills))
+      .child(h_flex().flex_none().flex_wrap().gap(6).children(pills))
       .when(!needsSetup, (el) => el.child(h_flex().flex_none().gap(8).items_center()
         .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
@@ -168,8 +199,8 @@ export class InboxPage {
       .child(shown.length
         ? v_flex().id("inbox-list").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover").children(shown.map((i) => this.card(i, now)))
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
-          .child(div().text_size(18).font_medium().child(this.items.length ? "Nothing here" : "Nothing needs you"))
-          .child(div().text_size(13).text_color(C.label).child("Plans, questions and finished work show up here."))
+          .child(div().text_size(18).font_medium().child(quiet[0]))
+          .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
           .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", "Talk to the coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
   }
 }
