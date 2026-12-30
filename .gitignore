@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.superpowers/
+.DS_Store
+node_modules/
