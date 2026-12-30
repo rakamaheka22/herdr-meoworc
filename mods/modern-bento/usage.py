@@ -140,7 +140,7 @@ def read_claude(path, src):
             src.add(o["timestamp"], m.get("model"), o.get("cwd"), counts, sum(counts[1:5]) > LONG["claude-code"], u.get("speed") == "fast")
 
 
-CODEX_MARKS = re.compile(rb'"type":\s*"(?:session_meta|turn_context|token_count|token_usage_record)"|<skill>')
+CODEX_MARKS = re.compile(rb'"type":\s*"(?:session_meta|turn_context|token_count|token_usage_record|thread_settings_applied)"|<skill>')
 SKILL = re.compile(r"\s*<skill>\s*<name>([^<]{1,200})</name>")
 
 
@@ -163,7 +163,7 @@ def totals_of(path):
 
 
 def read_codex(path, src, find):
-    me, model, cwd, before, seen, copied, start = None, "", "", None, set(), None, None
+    me, model, cwd, before, seen, copied, start, fast = None, "", "", None, set(), None, None, False
     records, events, skills = [], [], []
     for _, o, _ in objects(path, CODEX_MARKS):
         p, when, kind = o.get("payload"), o.get("timestamp"), o.get("type")
@@ -182,7 +182,9 @@ def read_codex(path, src, find):
         elif kind == "token_usage_record" and isinstance(p.get("usage"), dict):
             if p.get("thread_id") == me and p.get("response_id") not in seen:
                 seen.add(p.get("response_id"))
-                records.append((when, p.get("model") or model, cwd, p["usage"]))
+                records.append((when, p.get("model") or model, cwd, p["usage"], fast))
+        elif kind == "event_msg" and p.get("type") == "thread_settings_applied" and isinstance(p.get("thread_settings"), dict):
+            fast = p["thread_settings"].get("service_tier") in ("priority", "fast")  # two names for the same
         elif kind == "event_msg" and p.get("type") == "token_count":
             if isinstance(p.get("rate_limits"), dict):
                 at = seconds(when) * 1000
@@ -198,7 +200,7 @@ def read_codex(path, src, find):
                 continue
             copied = None
             if total != before:
-                events.append((when, model, cwd, info["last_token_usage"]))
+                events.append((when, model, cwd, info["last_token_usage"], fast))
             before = total
         elif kind == "response_item" and p.get("type") == "message" and p.get("role") == "user":
             for part in p.get("content") or []:
@@ -208,8 +210,8 @@ def read_codex(path, src, find):
     forked = copied is not None
     # Older versions had no records; a session that was continued by a newer one has them only for its later part.
     first = records[0][0] if records else "~"
-    for when, model, cwd, u in [e for e in events if e[0] < first] + records:
-        src.add(when, model, cwd, codex_counts(u), number(u.get("input_tokens")) > LONG["codex"])
+    for when, model, cwd, u, fast in [e for e in events if e[0] < first] + records:
+        src.add(when, model, cwd, codex_counts(u), number(u.get("input_tokens")) > LONG["codex"], fast)
     for when, name in skills:
         if not (forked and seconds(when) - start < 2):
             src.skill(when, name)

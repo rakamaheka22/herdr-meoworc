@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFile
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { claudeTitle, codexCount, codexMeta, codexRecord, codexSkill, codexTurn, ocReply, person, reply, SECRET } from "./stand-ins/records.mjs";
+import { claudeTitle, codexCount, codexMeta, codexRecord, codexSkill, codexTier, codexTurn, ocReply, person, reply, SECRET } from "./stand-ins/records.mjs";
 
 const helper = fileURLToPath(new URL("../mods/modern-bento/usage.py", import.meta.url));
 const DAY = 86_400_000, NOON = new Date().setHours(12, 0, 0, 0) - DAY; // yesterday
@@ -72,6 +72,11 @@ test("Codex without records: repeated totals, totals that start again, a fork", 
   assert.deepEqual([of(A), of(B)], [[3, 150, 0, 0, 200, 35], [1, 10, 0, 0, 0, 1]]);
   assert.equal(rows.find((r) => r.session === A).model, "gpt-6-sol");
   assert.equal(sessions[`codex:${B}`].parent, null); // a fork is a session of its own
+});
+test("Codex: requests in its fast mode are kept apart", async () => {
+  const p = person(), r = (n) => codexRecord(NOON + n, A, `r${n}`, [10, 0, 1]);
+  p.codex(A, [codexMeta(A, NOON), codexTurn(NOON), r(1), codexTier(NOON, "priority"), r(2), r(3), codexTier(NOON, "default"), r(4), codexTier(NOON, "fast"), r(5), codexTier(NOON, null), r(6)]);
+  assert.deepEqual((await load(p)).rows.map((x) => [x.fast, x.replies]).sort(), [[false, 3], [true, 3]]);
 });
 test("Codex: helpers, names, moved files", async () => {
   const p = person();

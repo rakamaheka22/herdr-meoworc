@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { cost, money, readPrices, sessionOf, summary, tokens } from "../mods/modern-bento/stats-model.js";
+
+const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
+const { models } = readPrices(shipped, null);
+const NOW = new Date(2026, 11, 30, 15).getTime(), TODAY = "2026-12-30", M = 1e6;
+const row = (more = {}) => ({ day: TODAY, agent: "codex", session: "s1", model: "gpt-6.2-sol", long: false, fast: false, cwd: "/code/web", repo: "/code/web", replies: 1, input: 0, write5: 0, write1h: 0, cached: 0, output: 0, cost: null, ...more });
+const data = (rows, more = {}) => ({ rows, sessions: {}, skills: [], limits: [], tasks: { plans: {}, done: {}, cards: {} }, skipped: 0, agents: { "claude-code": "ok", codex: "ok", opencode: "ok" }, ...more });
+const sum = (d, more = {}) => summary(d, models, { range: "7", now: NOW, harness: "/vault/AI Harness", live: [], ...more });
+
+test("cost of a short, a long and a fast request, and of both kinds of cache writes", () => {
+  const both = { input: M, output: M };
+  assert.deepEqual(cost(row(both), models), { dollars: 12, estimated: true });
+  assert.equal(cost(row({ ...both, long: true }), models).dollars, 19);
+  assert.equal(cost(row({ ...both, fast: true }), models).dollars, 24);
+  assert.deepEqual(["write5", "write1h", "cached"].map((f) => cost(row({ model: "claude-opus-5-6", [f]: M }), models).dollars), [5, 8, 0.2]);
+  assert.equal(cost(row({ model: "claude-opus-5-6", input: M, long: true }), models).dollars, 4); // no higher price for long ones
+  assert.equal(cost(row({ model: "claude-haiku-5-5", input: M, long: true }), models).dollars, 0.5);
+  assert.equal(cost(row({ model: "claude-sonnet-4-5-20250929", input: M }), models).dollars, 3);
+  assert.equal(cost(row({ model: "claude-sonnet-4-6", input: M, fast: true }), models).dollars, null); // no fast price is known
+  for (const model of ["codex-auto-review", "constructor", "__proto__", ""]) assert.equal(cost(row({ model, input: M }), models).dollars, null, model);
+  assert.deepEqual(cost(row({ agent: "opencode", model: "kimi-k3", cost: 0.5 }), models), { dollars: 0.5, estimated: false });
+});
+test("the person's own prices win, a mistake in them is said", () => {
+  const own = readPrices(shipped, '{"codex-auto-review": {"input": 1, "output": 2}, "gpt-6.2-sol": {"input": 3, "output": 4, "cached": 1}}');
+  assert.equal(own.problem, null);
+  assert.equal(cost(row({ model: "codex-auto-review", input: M, cached: M, output: M }), own.models).dollars, 4); // cached costs as input when it is not said
+  assert.equal(cost(row({ cached: M }), own.models).dollars, 1);
+  for (const text of ["{broken", "[]", '{"a": 5}', '{"a": {"input": "2", "output": 1}}', '{"a": {"input": -1, "output": 1}}']) {
+    const r = readPrices(shipped, text);
+    assert.match(r.problem, /modern-bento-prices\.json/, text);
+    assert.equal(cost(row({ input: M }), r.models).dollars, 2);
+  }
+});
+test("each agent: new and cached tokens, dollars, and what is missing", () => {
+  const s = sum(data([
+    row({ input: 1000, write5: 200, write1h: 30, output: 4, cached: 9000 }), row({ model: "codex-auto-review", input: 500 }),
+    row({ agent: "opencode", session: "o", model: "kimi-k3", input: 10, cost: 0.25 }), row({ agent: "opencode", session: "o", model: "free-one", input: 10, cost: 0 }),
+    row({ day: "2026-12-01", input: M })]));
+  const by = Object.fromEntries(s.agents.map((a) => [a.agent, a]));
+  assert.deepEqual([by.codex.fresh, by.codex.cached, by.codex.estimated, by.codex.unpriced], [1734, 9000, true, ["codex-auto-review"]]);
+  assert.deepEqual([by.opencode.dollars, by.opencode.estimated, by.opencode.zero], [0.25, false, ["free-one"]]);
+  assert.deepEqual([s.total.estimated, s.total.unpriced], [true, 1]);
+  assert.ok(Math.abs(s.total.dollars - by.codex.dollars - 0.25) < 1e-9);
+  assert.equal(sum(data([row({ agent: "opencode", cost: 1, input: 1 })])).total.estimated, false);
+  assert.equal(by["claude-code"].fresh, 0);
+  assert.deepEqual(sum(data([], { agents: { "claude-code": "none", codex: "unreadable", opencode: "ok" } })).agents.map((a) => [a.agent, a.state]), [["opencode", "ok"], ["codex", "unreadable"], ["claude-code", "none"]]);
+});
+test("the days of a range, empty ones too", () => {
+  const d = data([row({ input: M }), row({ day: "2026-12-24", input: M, agent: "opencode", cost: 1 }), row({ day: "2026-12-23", input: M })]);
+  const week = sum(d), today = sum(d, { range: "today" }), month = sum(d, { range: "30" });
+  assert.deepEqual([week.days.length, week.days[0].day, week.days.at(-1).day], [7, "2026-12-24", TODAY]);
+  assert.deepEqual([week.days[0], week.days[1].dollars, week.days.at(-1).byAgent], [{ day: "2026-12-24", byAgent: { opencode: 1 }, dollars: 1 }, 0, { codex: 2 }]);
+  assert.deepEqual([week.total.dollars, today.total.dollars, today.days.length, month.days.length, month.total.dollars], [3, 2, 7, 30, 5]);
+  assert.equal(new Set(summary(d, models, { range: "30", now: new Date(2026, 10, 10, 0, 5).getTime(), live: [] }).days.map((x) => x.day)).size, 30);
+});
+test("agents and workers: helpers add to their session, the coordinator is one row", () => {
+  const s = sum(data([
+    row({ session: "a", input: 10 }), row({ session: "h1", input: 5 }), row({ session: "h2", input: 5 }), row({ session: "loop1", input: 1 }),
+    row({ session: "c1", cwd: "/vault/AI Harness", input: 40 }), row({ agent: "opencode", session: "c2", cwd: "/vault/AI Harness", input: 2, cost: 1 }), row({ session: "near", cwd: "/vault/AI Harness 2", input: 3 }),
+  ], { sessions: { "codex:a": { title: "Fix\nlogin  now", parent: null }, "codex:h1": { title: "x", parent: "a" }, "codex:h2": { title: "x", parent: "h1" }, "codex:loop1": { title: null, parent: "loop2" }, "codex:loop2": { title: null, parent: "loop1" } } }));
+  assert.deepEqual(s.workers.map((w) => [w.name, w.fresh, w.agents]), [["Coordinator", 42, ["opencode", "codex"]], ["Fix login now", 20, ["codex"]], ["AI Harness 2", 3, ["codex"]], ["web", 1, ["codex"]]]);
+});
+test("five rows, ties always in the same order", () => {
+  const rows = ["f", "b", "d", "a", "c", "e"].map((session) => row({ session, cwd: `/code/${session}`, repo: `/code/${session}`, input: 5 }));
+  const names = (r) => [sum(data(r)).workers, sum(data(r)).repos].map((l) => l.map((x) => x.name).join(""));
+  assert.deepEqual(names(rows), ["abcde", "abcde"]); assert.deepEqual(names([...rows].reverse()), ["abcde", "abcde"]);
+});
+test("a running worker has its own name, only with a single match", () => {
+  const d = data([row({ session: "a" , input: 1}), row({ session: "b", input: 1 })], { sessions: { "codex:a": { title: "Fix the login page of the shop", parent: null }, "codex:b": { title: "Other", parent: null } } });
+  const live = (title, more) => ({ agent: "codex", cwd: "/code/web", title, name: "fix-login", address: "t5", ...more });
+  const of = (l) => sessionOf(l, d.sessions, d.rows);
+  assert.deepEqual([of(live("Fix the login page of the shop")), of(live("✳ Fix the login page of the shop")), of(live("OC | Fix the login p…")), of(live("Fix the login p...")), of(live("Fix the login p")), of(live("")), of(live("…")), of(live("Other", { cwd: "/x" })), of(live("Other", { agent: "pi" }))],
+    ["codex:a", "codex:a", "codex:a", "codex:a", null, null, null, null, null]);
+  assert.deepEqual(sum(d, { live: [live("Other")] }).workers.map((w) => [w.name, w.address]), [["Fix the login page of the shop", null], ["fix-login", "t5"]].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  const twice = data(d.rows, { sessions: { "codex:a": { title: "Same", parent: null }, "codex:b": { title: "Same", parent: null } } });
+  assert.equal(sessionOf(live("Same"), twice.sessions, twice.rows), null);
+});
+test("repos by replies, always of 7 days; skills over all agents", () => {
+  const d = data([row({ day: "2026-12-24", replies: 9 }), row({ day: "2026-12-23", replies: 500, repo: "/code/old" }), row({ agent: "opencode", repo: "/code/web", replies: 2, cost: 0 }), row({ repo: "/a/web", replies: 3 }), row({ repo: "/none", replies: 0, input: 1 }), row({ repo: "/vault/AI Harness", replies: 99 })],
+    { skills: [{ day: TODAY, agent: "codex", name: "ui", count: 2 }, { day: TODAY, agent: "opencode", name: "ui", count: 3 }, { day: TODAY, agent: "codex", name: "constructor", count: 1 }, { day: "2026-12-01", agent: "codex", name: "old", count: 9 }] });
+  for (const range of ["today", "7", "30"]) assert.deepEqual(sum(d, { range }).repos.map((r) => [r.name, r.replies, r.agents]), [["AI Harness", 99, ["codex"]], ["code/web", 11, ["opencode", "codex"]], ["a/web", 3, ["codex"]]]);
+  assert.deepEqual(sum(d).skills, [{ name: "ui", count: 5, agents: ["opencode", "codex"] }, { name: "constructor", count: 1, agents: ["codex"] }]);
+});
+test("limits, tasks and notes", () => {
+  const limits = [{ agent: "claude-code", minutes: 300, percent: 41.4, resets: NOW + 1, at: NOW - 60e3 }, { agent: "codex", minutes: 43200, percent: 55, resets: NOW - 1, at: NOW - 9e8 }, { agent: "codex", minutes: 90, percent: 130, resets: null, at: NOW }];
+  const s = sum(data([], { limits, tasks: { plans: { [TODAY]: 2 }, done: { "2026-12-29": 1 }, cards: { [TODAY]: 4 } }, skipped: 2, partial: true, agents: { "claude-code": "ok", codex: "unreadable", opencode: "ok" } }), { live: [{ agent: "antigravity", name: "x", label: "Antigravity" }] });
+  assert.deepEqual(s.limits.map((l) => [l.label, l.percent, l.over]), [["5 hours", 41, false], ["30 days", 0, true], ["90 minutes", 100, false]]);
+  assert.deepEqual(s.tasks.at(-1), { day: TODAY, plans: 2, done: 0, cards: 4 });
+  assert.equal(s.tasks.at(-2).done, 1);
+  assert.deepEqual(s.notes, ["Still reading older sessions. The numbers grow at the next load.", "2 sessions could not be read.", "Codex's records could not be read.", "Antigravity keeps no usage records that can be read here."]);
+});
+test("amounts in words", () => {
+  assert.deepEqual([0, 0.004, 0.005, 14.2, 999.999, 1234.4, null].map(money), ["$0.00", "<$0.01", "$0.01", "$14.20", "$1,000", "$1,234", "no price"]);
+  assert.deepEqual([0, 950, 999.6, 12_345, 999_600, 2_140_000, 45_600_000, 1_158_000_000].map(tokens), ["0", "950", "1K", "12K", "1M", "2.1M", "46M", "1.2B"]);
+});
+test("10 000 rows are quick", () => {
+  const rows = Array.from({ length: 10_000 }, (_x, i) => row({ session: `s${i % 900}`, input: i, day: `2026-12-${String(1 + (i % 30)).padStart(2, "0")}` }));
+  const d = data(rows, { sessions: Object.fromEntries(Array.from({ length: 900 }, (_x, i) => [`codex:s${i}`, { title: `t${i}`, parent: i % 3 ? `s${i - 1}` : null }])) });
+  sum(d);
+  const start = process.cpuUsage(); sum(d, { range: "30", live: Array.from({ length: 20 }, (_x, i) => ({ agent: "codex", cwd: "/code/web", title: `t${i}`, name: "n" })) });
+  const used = process.cpuUsage(start); assert.ok((used.user + used.system) / 1000 < 50, `${(used.user + used.system) / 1000} ms`);
+});

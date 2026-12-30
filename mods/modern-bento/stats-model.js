@@ -1,0 +1,206 @@
+// What the Ringkasan page shows, worked out from the rows usage.py counted. No imports, so Node can test it.
+
+export const AGENTS = { opencode: "OpenCode", codex: "Codex", "claude-code": "Claude Code" };
+const ORDER = Object.keys(AGENTS), ROWS = 5, M = 1e6;
+export const agentName = (agent) => (Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent);
+
+const two = (n) => String(n).padStart(2, "0");
+const dayKey = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+/** The last `n` days, today last. Counted at noon, so a clock change does not skip one. */
+export function lastDays(now, n) {
+  const d = new Date(now);
+  return Array.from({ length: n }, (_x, i) => dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (n - 1 - i), 12)));
+}
+
+const isPrice = (x) => typeof x === "number" && x >= 0 && x < 100_000;
+const FIELDS = ["input", "write5", "write1h", "cached", "output"];
+
+function readPrice(p) {
+  if (p === null || typeof p !== "object" || Array.isArray(p) || !isPrice(p.input) || !isPrice(p.output)) return null;
+  const all = Object.fromEntries(FIELDS.map((f) => [f, p[f] ?? p.input]));
+  const long = p.long === undefined ? undefined : readPrice(p.long);
+  if (!FIELDS.every((f) => isPrice(all[f])) || long === null || !(p.fast === undefined || isPrice(p.fast))) return null;
+  return { ...all, long, fast: p.fast };
+}
+
+/** The shipped prices, and over them the person's own (JSON text, or null when there are none). */
+export function readPrices(shipped, ownText) {
+  const models = new Map(Object.entries(shipped.models).map(([id, p]) => [id, readPrice(p)]));
+  if (ownText === null) return { models, problem: null };
+  const wrong = (what) => ({ models, problem: `Your modern-bento-prices.json ${what}, so its prices are not used.` });
+  let own;
+  try { own = JSON.parse(ownText); } catch { return wrong("is not valid JSON"); }
+  if (own === null || typeof own !== "object" || Array.isArray(own)) return wrong("is not a list of models");
+  const read = Object.entries(own).map(([id, p]) => [id, readPrice(p)]);
+  const bad = read.find(([, p]) => !p);
+  if (bad) return wrong(`needs numbers for "input" and "output" of ${oneLine(bad[0], 60)}`);
+  return { models: new Map([...models, ...read]), problem: null };
+}
+
+/** What a row cost. Null dollars: there is no price for it. */
+export function cost(row, models) {
+  if (row.cost !== null) return { dollars: row.cost, estimated: false };
+  const entry = models.get(row.model) ?? models.get(row.model.replace(/-20\d{6}$/, ""));
+  const price = row.long && entry?.long ? entry.long : entry;
+  const times = row.fast ? entry?.fast : 1;
+  if (!price || times === undefined) return { dollars: null, estimated: true };
+  return { dollars: (FIELDS.reduce((n, f) => n + row[f] * price[f], 0) / M) * times, estimated: true };
+}
+
+/** Text from an agent's records, as one plain line. */
+export const oneLine = (text, most = 200) => String(text ?? "").slice(0, 2000).replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, most);
+
+const base = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+const inside = (path, folder) => Boolean(folder) && (path === folder || path.startsWith(`${folder}/`));
+const by = (value, name) => (a, b) => value(b) - value(a) || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0);
+
+class Sum {
+  constructor() {
+    this.fresh = this.cached = this.dollars = this.replies = 0;
+    this.estimated = false;
+    this.unpriced = new Set();
+    this.agents = new Set();
+  }
+  add(row, { dollars, estimated }) {
+    const fresh = row.input + row.write5 + row.write1h + row.output;
+    this.fresh += fresh;
+    this.cached += row.cached;
+    this.replies += row.replies;
+    this.agents.add(row.agent);
+    if (dollars === null) { if (fresh + row.cached > 0) this.unpriced.add(row.model || "an unnamed model"); return; }
+    this.dollars += dollars;
+    if (estimated && dollars > 0) this.estimated = true;
+  }
+  read() {
+    return { fresh: this.fresh, cached: this.cached, dollars: this.dollars, estimated: this.estimated, unpriced: [...this.unpriced].sort(), agents: inOrder(this.agents) };
+  }
+}
+const inOrder = (agents) => [...agents].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+const get = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
+
+/** The session a terminal shows, or null when that is not certain. `live`: {agent, cwd, title}. */
+export function sessionOf(live, sessions, rows) {
+  const title = oneLine(live.title).replace(/^OC \| /, "").replace(/^[^\p{L}\p{N}/~"'([#@]+/u, "").trim();
+  const cut = title.match(/^(.*?)\s*(?:…|\.\.\.)$/u)?.[1];
+  if (cut === undefined ? !title : cut.length < 4) return null;
+  const found = new Set(), looked = new Set();
+  for (const r of rows) {
+    if (r.agent !== live.agent || r.cwd !== live.cwd || looked.has(r.session)) continue;
+    looked.add(r.session);
+    const key = `${r.agent}:${r.session}`, s = Object.hasOwn(sessions, key) ? sessions[key] : null;
+    if (!s || s.parent || !s.title) continue;
+    const own = oneLine(s.title);
+    if (own === title || (cut !== undefined && own.startsWith(cut))) found.add(key);
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/** The session a helper works for, however deep. */
+function rootOf(key, sessions) {
+  const agent = key.slice(0, key.indexOf(":")), been = new Set([key]);
+  for (;;) {
+    const parent = Object.hasOwn(sessions, key) ? sessions[key].parent : null, next = `${agent}:${parent}`;
+    if (!parent) return key;
+    if (been.has(next)) return [...been].sort()[0]; // a circle
+    been.add(next);
+    key = next;
+  }
+}
+
+function workersOf(rows, d, { harness, live }) {
+  const groups = new Map(), roots = new Map(), names = new Map();
+  for (const l of live) {
+    const key = sessionOf(l, d.sessions, d.rows);
+    if (key) names.set(key, names.has(key) ? null : l); // two terminals of one session: neither
+  }
+  for (const [row, paid] of rows) {
+    const key = `${row.agent}:${row.session}`, root = get(roots, key, () => rootOf(key, d.sessions));
+    const group = inside(row.cwd, harness) ? "coordinator" : root;
+    const g = get(groups, group, () => ({ key: group, cwd: row.cwd, sum: new Sum() }));
+    if (key === root) g.cwd = row.cwd;
+    g.sum.add(row, paid);
+  }
+  return [...groups.values()].map((g) => {
+    const own = names.get(g.key), title = Object.hasOwn(d.sessions, g.key) ? oneLine(d.sessions[g.key].title) : "";
+    return { key: g.key, name: g.key === "coordinator" ? "Coordinator" : oneLine(own?.name) || title || base(g.cwd) || "A session", address: own?.address ?? null, ...g.sum.read() };
+  }).filter((w) => w.fresh + w.cached > 0 || w.dollars > 0).sort(by((w) => w.fresh, (w) => `${w.name}\n${w.key}`)).slice(0, ROWS);
+}
+
+function reposOf(d, days) {
+  const groups = new Map();
+  for (const r of d.rows) if (days.has(r.day) && r.repo) get(groups, r.repo, () => ({ path: r.repo, sum: new Sum() })).sum.add(r, { dollars: 0 });
+  const top = [...groups.values()].filter((g) => g.sum.replies > 0).sort(by((g) => g.sum.replies, (g) => g.path)).slice(0, ROWS);
+  const twice = (name) => top.filter((g) => base(g.path) === name).length > 1;
+  return top.map((g) => ({ path: g.path, name: oneLine(twice(base(g.path)) ? g.path.split("/").filter(Boolean).slice(-2).join("/") : base(g.path)), replies: g.sum.replies, agents: inOrder(g.sum.agents) }));
+}
+
+function skillsOf(d, days) {
+  const groups = new Map();
+  for (const s of d.skills) {
+    if (!days.has(s.day)) continue;
+    const g = get(groups, s.name, () => ({ name: oneLine(s.name), count: 0, agents: new Set() }));
+    g.count += s.count;
+    g.agents.add(s.agent);
+  }
+  return [...groups.values()].sort(by((g) => g.count, (g) => g.name)).slice(0, ROWS).map((g) => ({ ...g, agents: inOrder(g.agents) }));
+}
+
+const span = (minutes) => (minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : minutes % 60 === 0 ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${minutes} minutes`);
+
+const some = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function notesOf(d, live) {
+  const others = new Map(live.filter((l) => !Object.hasOwn(AGENTS, l.agent)).map((l) => [l.agent, oneLine(l.label ?? l.agent, 40)]));
+  return [
+    d.partial && "Still reading older sessions. The numbers grow at the next load.",
+    d.skipped > 0 && `${some(d.skipped, "session", "sessions")} could not be read.`,
+    ...ORDER.filter((a) => d.agents[a] === "unreadable").map((a) => `${agentName(a)}'s records could not be read.`),
+    ...[...others.values()].sort().map((name) => `${name} keeps no usage records that can be read here.`),
+  ].filter(Boolean);
+}
+
+/** Everything on the page. `range`: "today", "7" or "30". `live`: the agents that run now. */
+export function summary(d, models, { range, now, harness = null, live = [] }) {
+  const list = lastDays(now, range === "30" ? 30 : 7), week = new Set(lastDays(now, 7)), shown = new Set(range === "today" ? list.slice(-1) : list);
+  const all = d.rows.map((r) => [r, cost(r, models)]), rows = all.filter(([r]) => shown.has(r.day));
+  const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0 }])), recorded = new Map();
+  for (const [r, paid] of all) {
+    const day = days.get(r.day);
+    if (day && paid.dollars > 0) {
+      day.byAgent[r.agent] = (day.byAgent[r.agent] ?? 0) + paid.dollars;
+      day.dollars += paid.dollars;
+    }
+  }
+  for (const [r, paid] of rows) {
+    get(agents, r.agent, () => new Sum()).add(r, paid);
+    total.add(r, paid);
+    if (r.cost !== null && r.input + r.cached + r.output > 0) recorded.set(r.model, (recorded.get(r.model) ?? 0) + r.cost);
+  }
+  const t = total.read();
+  return {
+    range, days: [...days.values()], total: { ...t, unpriced: t.unpriced.length },
+    agents: [...agents].map(([agent, s]) => ({ ...s.read(), agent, name: agentName(agent), state: d.agents[agent] ?? "ok", zero: agent === "opencode" ? [...recorded].filter(([, n]) => n === 0).map(([m]) => m).sort() : [] })),
+    workers: workersOf(rows, d, { harness, live }), repos: reposOf(d, week), skills: skillsOf(d, shown),
+    tasks: list.map((day) => ({ day, plans: d.tasks.plans[day] ?? 0, done: d.tasks.done[day] ?? 0, cards: d.tasks.cards[day] ?? 0 })),
+    limits: d.limits.map((l) => {
+      const over = l.resets !== null && l.resets <= now;
+      return { ...l, name: agentName(l.agent), label: span(l.minutes), over, percent: over ? 0 : Math.min(100, Math.round(l.percent)) };
+    }),
+    notes: notesOf(d, live),
+  };
+}
+
+export function money(n) {
+  if (n === null) return "no price";
+  if (n > 0 && n < 0.005) return "<$0.01";
+  return n < 999.995 ? `$${n.toFixed(2)}` : `$${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",")}`;
+}
+
+export function tokens(n) {
+  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
+    if (n < size * 0.9995) continue;
+    const x = n / size;
+    return `${unit !== "K" && x < 9.95 ? x.toFixed(1).replace(/\.0$/, "") : Math.round(x)}${unit}`;
+  }
+  return String(Math.round(n));
+}

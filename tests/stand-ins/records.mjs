@@ -61,6 +61,7 @@ export const codexTurn = (at, model = "gpt-6.2-sol", cwd = "/none/web") => ({ ti
 /** `u`: [input with cached, cached, output] of one request; `total`: the running total after it. */
 export const codexCount = (at, u, total, limits = null) => ({ timestamp: iso(at), type: "event_msg", payload: { type: "token_count", info: u && { total_token_usage: usage(total), last_token_usage: usage(u) }, rate_limits: limits } });
 export const codexRecord = (at, thread, id, u, model = "gpt-6.2-sol") => ({ timestamp: iso(at), type: "token_usage_record", payload: { thread_id: thread, response_id: id, model, usage: usage(u) } });
+export const codexTier = (at, tier) => ({ timestamp: iso(at), type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: { model: "x", service_tier: tier } } });
 export const codexSkill = (at, name) => ({ timestamp: iso(at), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: `<skill>\n<name>${name}</name>\n${SECRET}</skill>` }] } });
 
 /** `t`: [input, output, reasoning, cache read, cache write]. */
