@@ -93,3 +93,16 @@ test("a comment that failed says whether that is certain", async () => {
   assert.equal((await jira(["comment", "ABC-1", "Hi"], { settings: null })).answer.sure, true);
   for (const key of ["abc-1", "ABC-1,ABC-2", ""]) assert.deepEqual([(await jira(["comment", key, "Hi"])).log.length], [0], key);
 });
+
+test("a ticket's number is not taken for an answer's", async () => {
+  for (const key of ["ABC-404", "ABC-401", "ABC-7"]) {
+    const { answer } = await jira(["comment", key, "Hi"], { say: "gateway" });
+    assert.deepEqual([answer.sure, answer.problem], [false, "said"], key);
+    assert.equal((await jira(["comment", key, "Hi"], { say: "missing" })).answer.sure, true, key);
+  }
+});
+test("a program that is missing is named without the rest of its command", async () => {
+  const { answer } = await load({ entry: { command: [`no-such-x --jira-token other-secret`] } });
+  assert.match(jiraProblem(answer), /no-such-x/);
+  assert.ok(!JSON.stringify(answer).includes("other-secret"));
+});

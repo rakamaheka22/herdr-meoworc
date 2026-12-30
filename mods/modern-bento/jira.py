@@ -10,6 +10,7 @@ import json, os, re, signal, subprocess, sys
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
 from outside import CONFIG, Problem, hide, late, run, secrets
 
+UNSURE = re.compile(r"\b5\d\d\b|time[d ]*out|gateway|connection|remote end", re.I)
 CERTAIN = re.compile(r"\b40[0134]\b|authenticat|unauthori[sz]ed|forbidden|permission|not found|does not exist|unknown tool", re.I)
 
 
@@ -50,6 +51,14 @@ def entry():
     raise Problem("none")
 
 
+def verdict(text):
+    """What an error says: its code, and whether it is certain that nothing was posted."""
+    said = re.sub(r"https?://\S+|\b[A-Z][A-Z0-9_]*-\d+\b", " ", text)  # a ticket's number is not an answer's: ABC-404
+    if UNSURE.search(said):
+        return "said", False
+    return "auth" if re.search(r"\b401\b|authenticat|unauthori[sz]ed", said, re.I) else "said", bool(CERTAIN.search(said))
+
+
 class Server:
     def __init__(self, tool, writes):
         self.command, env = entry()
@@ -60,7 +69,7 @@ class Server:
             # Its own group, so that the server and what it started can be stopped together.
             self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
         except OSError:
-            raise Problem("program", self.command[0])
+            raise Problem("program", (self.command[0].split() or [""])[0])  # the rest may hold a token
         self.tool = tool
 
     def send(self, message):
@@ -92,7 +101,8 @@ class Server:
         result = self.ask("tools/call", {"name": self.tool, "arguments": arguments})
         text = "".join(c.get("text", "") for c in result.get("content", []) if isinstance(c, dict))
         if result.get("isError"):
-            raise Problem("auth" if re.search(r"\b401\b|authenticat|unauthori[sz]ed", text, re.I) else "said", text, bool(CERTAIN.search(text)))
+            code, sure = verdict(text)
+            raise Problem(code, text, sure)
         return text
 
     def stop(self):

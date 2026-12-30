@@ -35,4 +35,5 @@ def run(work, args):
     except Exception as e:  # of an odd answer: only its kind is said, as its text may hold anything
         answer = {"ok": False, "problem": "odd", "detail": type(e).__name__, "sure": late.sure}
     signal.setitimer(signal.ITIMER_REAL, 0)
-    print(json.dumps(answer))
+    print(json.dumps(answer), flush=True)
+    os._exit(0)  # without waiting for calls that are still open

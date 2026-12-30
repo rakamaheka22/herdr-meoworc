@@ -237,3 +237,15 @@ test("a reply is sent by the same rules", async () => {
   await assert.rejects(no.do.send(no.card), /do not allow/);
   assert.equal(no.files["c.md"], text);
 });
+test("a card that is being sent takes no answer", async () => {
+  const w = world(comment, said({ ok: false, sure: false }));
+  await assert.rejects(w.do.send(w.card));
+  const text = w.files["c.md"], now = { ...parseCard("c.md", text), text };
+  await assert.rejects(w.do.answer(now, "Change it"), /being sent/);
+  await assert.rejects(w.do.dismiss(now), /being sent/);
+  assert.deepEqual([w.files["c.md"], w.sent.length], [text, 0]);
+});
+test("a card that changed while it was sent says that it was sent", async () => {
+  const w = world(comment, { post: async () => { w.files["c.md"] += "more"; return { ok: true }; } });
+  await assert.rejects(w.do.send(w.card), /It was sent, but/);
+});

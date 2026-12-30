@@ -100,3 +100,9 @@ test("quiet says when there is more than was loaded, and is left out when half o
   assert.deepEqual([quiet.items.length, quiet.loaded, quiet.total], [50, 50, 73]);
   assert.ok(!("quiet" in readIssues({ quietAssigned: null, quietCreated: none })));
 });
+test("a note comes with an answer and goes with the next", () => {
+  const start = { lists: null, asOf: null, loading: true, problem: null };
+  const noted = feedStep(start, { type: "answer", lists: { a: 1 }, now: 5, problem: null, note: "More" });
+  assert.equal(noted.note, "More");
+  assert.equal(feedStep(noted, { type: "answer", lists: { a: 1 }, now: 6, problem: null }).note, undefined);
+});

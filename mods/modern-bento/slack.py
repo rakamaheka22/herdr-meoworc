@@ -7,12 +7,15 @@
 
 Prints JSON. ~/.config/slack-watch is read each time and never changed; the token is never printed.
 """
-import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, Problem, late, run, secrets
+from outside import CONFIG, LIMIT, Problem, late, run, secrets
 
 MOST = 20  # channels, and threads, per load: Slack allows about 50 calls a minute of each kind
 WEEK = 7 * 86400
+PAGE = 900  # messages: internal apps may ask for 999
+END = time.time() + LIMIT * 0.6  # nothing new is asked after this, so that what came is given in time
 UNSURE = {"internal_error", "fatal_error", "request_timeout", "service_unavailable"}
 SLACK = os.environ.get("MODERN_BENTO_SLACK")  # tests use a pretend Slack on this computer
 
@@ -72,16 +75,15 @@ def call(s, method, post=None, **params):
     else:
         request = urllib.request.Request(url, data=json.dumps(post).encode(), headers={**head, "Content-Type": "application/json; charset=utf-8"})
     try:
-        with opener.open(request, timeout=20) as r:
+        with opener.open(request, timeout=min(10, LIMIT / 4)) as r:
             answer = json.load(r)
     except urllib.error.HTTPError as e:
         raise Problem("limit") if e.code == 429 else Problem("odd", f"it answered {e.code}", post is None)
-    except TimeoutError:
-        raise Problem("time", sure=post is None)
     except ValueError:
         raise Problem("odd", "it was not an answer from Slack", post is None)
-    except OSError:
-        raise Problem("offline", sure=post is None)
+    except OSError as e:
+        slow = any(isinstance(x, socket.timeout) for x in (e, getattr(e, "reason", None)))
+        raise Problem("time" if slow else "offline", sure=post is None)
     if not isinstance(answer, dict) or not answer.get("ok"):
         error = str(answer.get("error", "") if isinstance(answer, dict) else "")
         if error == "missing_scope":
@@ -102,28 +104,42 @@ def short(s, m):
     }
 
 
-def messages(s, method, **params):
-    return [short(s, m) for m in call(s, method, limit=200, **params).get("messages", []) if isinstance(m, dict)]
+def page(s, method, **params):
+    """Messages, and whether there are more."""
+    got = call(s, method, limit=PAGE, **params)
+    return [short(s, m) for m in got.get("messages", []) if isinstance(m, dict) and m.get("ts")], bool(got.get("has_more"))
+
+
+def each(work, items):
+    """Runs `work` for the items, five at a time. Gives a list of (item, result or Problem or None when there was no time)."""
+    stopped = []
+    def one(item):
+        if stopped or time.time() > END:
+            return None
+        try:
+            return work(item)
+        except Problem as p:
+            if p.code in ("limit", "offline", "auth", "scope"):
+                stopped.append(p)  # the next ones would fail the same way
+            return p
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            return Problem("odd", type(e).__name__)
+    pool = ThreadPoolExecutor(5)
+    return list(zip(items, pool.map(one, items)))
 
 
 def names(s, texts, users):
-    """Names for the people in these texts. None at all when the token may not ask."""
+    """Names for the people in these texts, as far as the token may ask."""
     ids = list(dict.fromkeys([*[u for u in users if u], *re.findall(r"<@([UW][A-Z0-9]+)", " ".join(texts))]))[:40]
-    out = {}
-    for i in ids:
-        if i == s["me"]:
-            continue
-        try:
-            u = call(s, "users.info", user=i).get("user", {})
-        except Problem as p:
-            if p is late:
-                raise
-            if p.code == "said":
-                continue
-            break
+    def name(i):
+        u = call(s, "users.info", user=i).get("user") or {}
         profile = u.get("profile") or {}
-        out[i] = profile.get("display_name") or profile.get("real_name") or u.get("name")
-    return out
+        return profile.get("display_name") or profile.get("real_name") or u.get("name")
+    ids = [i for i in ids if i != s["me"]]
+    first = each(name, ids[:1])  # alone: a token without the permission is then refused once, not five times
+    if first and isinstance(first[0][1], Problem) and first[0][1].code == "scope":
+        return {}
+    return {i: n for i, n in first + each(name, ids[1:]) if isinstance(n, str)}
 
 
 def load(s):
@@ -139,67 +155,72 @@ def load(s):
     site = call(s, "auth.test").get("url", "")
     day = time.strftime("%Y-%m-%d", time.localtime(now - WEEK - 86400))  # "after" leaves that day out
 
-    def mentions():
-        found = call(s, "search.messages", query=f"<@{s['me']}> after:{day}", sort="timestamp", sort_dir="desc", count=100)
-        threads = {}
-        for m in found.get("messages", {}).get("matches", []):
-            if m.get("user") == s["me"] or f"<@{s['me']}" not in (m.get("text") or "") or float(m["ts"]) < now - WEEK:
-                continue
-            channel, link = m["channel"]["id"], m.get("permalink", "")
-            thread = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("thread_ts", [m["ts"]])[0]
-            one = {"channel": channel, "name": m["channel"].get("name", ""), "ts": m["ts"], "thread": thread, "user": m.get("user"), "username": m.get("username"), "text": m["text"], "url": link, "checked": False, "answered": False}
-            if float(threads.get((channel, thread), one)["ts"]) <= float(m["ts"]):
-                threads[(channel, thread)] = one
-        newest = sorted(threads.values(), key=lambda t: float(t["ts"]), reverse=True)
-        stopped = False
-        for t in newest[:MOST]:
-            if stopped:
-                break
+    def search():
+        found = call(s, "search.messages", query=f"<@{s['me']}> after:{day}", sort="timestamp", sort_dir="desc", count=100).get("messages") or {}
+        matches, threads = found.get("matches") or [], {}
+        for m in matches:
             try:
-                seen = messages(s, "conversations.replies", channel=t["channel"], ts=t["thread"], oldest=t["ts"], inclusive="true")
-                if t["channel"].startswith("D"):  # people answer there without a thread
-                    seen += messages(s, "conversations.history", channel=t["channel"], oldest=t["ts"])
-            except Problem as p:
-                if p is late:
-                    raise
-                wrong.append(p)
-                stopped = p.code in ("limit", "offline", "auth")
-                continue
-            t["checked"] = True
-            t["answered"] = any((m["mine"] and float(m["ts"]) > float(t["ts"])) or (m["reacted"] and m["ts"] == t["ts"]) for m in seen)
-        return newest
+                if m.get("user") == s["me"] or f"<@{s['me']}" not in (m.get("text") or "") or float(m["ts"]) < now - WEEK:
+                    continue
+                channel, link = m["channel"]["id"], m.get("permalink") or ""
+                thread = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("thread_ts", [m["ts"]])[0]
+                one = {"channel": channel, "name": m["channel"].get("name") or "", "ts": m["ts"], "thread": thread, "user": m.get("user"), "username": m.get("username"), "text": m["text"], "url": link, "checked": False, "answered": False}
+                if float(threads.get((channel, thread), one)["ts"]) <= float(m["ts"]):
+                    threads[(channel, thread)] = one
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue  # one odd message must not take the others away
+        return sorted(threads.values(), key=lambda t: float(t["ts"]), reverse=True), max(0, int(found.get("total") or 0) - len(matches))
+
+    def answered(t):
+        seen = page(s, "conversations.replies", channel=t["channel"], ts=t["thread"], oldest=t["ts"], inclusive="true")[0]
+        if t["channel"].startswith("D"):  # people answer there without a thread
+            seen += page(s, "conversations.history", channel=t["channel"], oldest=t["ts"])[0]
+        return any((m["mine"] and float(m["ts"]) > float(t["ts"])) or (m["reacted"] and m["ts"] == t["ts"]) for m in seen)
 
     def channels():
         if s["source"] == "config":
             return s["channels"]
-        stars = [{"id": i["channel"], "name": ""} for i in call(s, "stars.list", limit=200).get("items", []) if i.get("type") == "channel"]
+        stars = [{"id": i["channel"], "name": ""} for i in call(s, "stars.list", limit=999).get("items", []) if i.get("type") == "channel"]
         return stars or s["channels"]
 
-    found = attempt(mentions)
+    def may_match(text):
+        """A first, wide sieve; slack-model.js decides. The rest need not travel."""
+        low = str(text).lower()
+        return "<!subteam^" in low or any(k.lower() in low for k in s["keywords"])
+
+    found, more = attempt(search) or (None, 0)
+    for t, r in each(answered, (found or [])[:MOST]):
+        if isinstance(r, Problem):
+            wrong.append(r)
+        elif r is not None:
+            t["checked"], t["answered"] = True, r
     watched = (attempt(channels) or s["channels"]) if s["keywords"] or s["groups"] else []
     groups = {}
     if s["groups"] and watched:
         groups = {g["id"]: g.get("handle", "") for g in (attempt(lambda: call(s, "usergroups.list")) or {}).get("usergroups", [])}
-    lists = []
-    for c in watched[:MOST]:
-        got = attempt(lambda: messages(s, "conversations.history", channel=c["id"], oldest=f"{now - WEEK:.6f}"))
-        if got is None and wrong[-1].code in ("limit", "offline", "auth"):
-            break
-        if got is not None:
-            lists.append({"id": c["id"], "name": c.get("name") or "", "messages": [m for m in got if not (m["mine"] or m["bot"] or m["kind"] or m["replies"] or m["reacted"])]})
+    lists, left, long = [], max(0, len(watched) - MOST), 0
+    for c, r in each(lambda c: page(s, "conversations.history", channel=c["id"], oldest=f"{now - WEEK:.6f}"), watched[:MOST]):
+        if isinstance(r, Problem):
+            wrong.append(r)
+        elif r is None:
+            left += 1
+        else:
+            long += r[1]
+            lists.append({"id": c["id"], "name": c.get("name") or "", "messages": [m for m in r[0] if not (m["mine"] or m["bot"] or m["kind"] or m["replies"] or m["reacted"]) and may_match(m["text"])]})
     open_ones = [m for m in found or [] if not m["answered"]]
-    people = names(s, [m["text"] for m in open_ones], [m["user"] for m in open_ones] + [m["user"] for c in lists for m in c["messages"]])
+    shown = open_ones + [m for c in lists for m in c["messages"]]
     return {
-        **{k: s[k] for k in ("me", "keywords", "groups", "routing", "folder", "allowed")}, "site": site.rstrip("/"), "handles": groups, "names": people,
-        "mentions": found, "watched": lists if lists or not watched else None, "channelsLeft": max(0, len(watched) - MOST),
+        **{k: s[k] for k in ("me", "keywords", "groups", "routing", "folder", "allowed")}, "site": site.rstrip("/"), "handles": groups,
+        "names": names(s, [str(m["text"]) for m in shown], [m["user"] for m in shown]),
+        "mentions": found, "watched": lists if lists or not watched else None, "channelsLeft": left, "channelsLong": long, "mentionsMore": more,
         **({"problem": wrong[0].code, "detail": wrong[0].detail} if wrong else {}),
     }
 
 
 def thread(s, channel, ts):
-    got = messages(s, "conversations.replies", channel=channel, ts=ts)
+    got, more = page(s, "conversations.replies", channel=channel, ts=ts)
     if channel.startswith("D") and len(got) < 2:  # what was said around it
-        near = messages(s, "conversations.history", channel=channel, latest=f"{float(ts) + 86400:.6f}")[:30]
+        near = page(s, "conversations.history", channel=channel, latest=f"{float(ts) + 86400:.6f}")[0][:30]
         got = sorted({m["ts"]: m for m in near + got}.values(), key=lambda m: float(m["ts"]))
     style = ""
     if s["persona"]:
@@ -208,7 +229,7 @@ def thread(s, channel, ts):
                 style = f.read(20000)
         except (OSError, ValueError):
             pass
-    return {"me": s["me"], "messages": got, "names": names(s, [m["text"] for m in got], [m["user"] for m in got]), "style": style}
+    return {"me": s["me"], "messages": got, "more": more, "names": names(s, [str(m["text"]) for m in got], [m["user"] for m in got]), "style": style}
 
 
 def main(args):

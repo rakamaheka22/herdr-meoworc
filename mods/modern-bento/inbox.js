@@ -5,14 +5,16 @@ import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { byAge, inboxItems, sendText } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
+import { feedAge } from "./feed-bar.js";
 import { Feed } from "./feed.js";
 import { cardActions, Cards, openCard } from "./harness.js";
 import { newTickets, ticketDone, ticketNews, ticketUrl } from "./jira.js";
 import { ago, shortFolder } from "./model.js";
+import { outsideState } from "./news.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
-import { button, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
+import { button, clock, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
@@ -138,17 +140,19 @@ export class InboxPage {
   sending(item, b, write, dismiss) {
     const act = (work) => (_e, cx) => this.act(item, cx, work);
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
-    const look = b("look", comment ? "Open in Jira" : "Open thread", (_e, cx) => openLink(url, cx));
+    const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
     if (item.sending) return [look, b("arrived", "It arrived", act((a) => a.arrived(item))), b("again", "Send again", act((a) => a.again(item)))];
     const copy = (_e, cx) => { cx.write_to_clipboard(sendText(item)); openLink(url, cx); this.act(item, cx, (a) => a.copied(item)); };
-    if (!comment && !canSend(item)) return [b("copy", "Copy and open thread", copy, true), write("Change…"), dismiss("Do not send")];
+    if (!comment && !canSend(item)) return [b("copy", "Copy and open thread", url && copy, true), write("Change…"), dismiss("Do not send")];
     return [b("send-out", comment ? "Send to Jira" : "Send to Slack", act((a) => a.send(item)), true), write("Change…"), dismiss("Do not send"), look];
   }
 
   /** A text to send, whole and as it is. */
   draft(item) {
-    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(item.kind === "comment" ? `Comment on ${item.ticket}, in your name` : canSend(item) ? "Slack reply, in your name" : "Slack reply, for you to paste and send"))
+    // Before the first good load it is not known where a reply may go: then its buttons rest.
+    const early = item.kind === "reply" && !linkOf(item);
+    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(item.kind === "comment" ? `Comment on ${item.ticket}, in your name` : early ? "Slack has to load once before this can go out." : canSend(item) ? "Slack reply, in your name" : "Slack reply, for you to paste and send"))
       .child(div().id(`${item.key}-draft`).max_h(320).overflow_y_scrollbar().px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
       .when(Boolean(item.sending) && Date.now() - item.sending >= ONWAY, (el) => el.child(div().text_size(12.5).font_medium().child("It is not certain that this arrived. Look there before you send it again.")));
   }
@@ -214,12 +218,16 @@ export class InboxPage {
       const n = key === "all" ? this.items.length : key === "watched" ? others.length : this.items.filter((i) => kindOf(i) === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.filter = key; cx.notify(); });
     });
-    const from = { jira: this.tickets, slack: this.slack, watched: this.slack }[this.filter]?.state;
+    const feeds = { all: [this.tickets, this.slack], jira: [this.tickets], slack: [this.slack], watched: [this.slack] }[this.filter] ?? [];
+    const from = this.filter === "all" ? null : feeds[0]?.state;
+    const outside = outsideState(feeds.map((f) => f.state), this.filter !== "all");
+    const age = outside.loading ? "Loading…" : outside.asOf ? `as of ${clock(outside.asOf)}` : "";
     const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[this.filter])
       : [this.items.length ? "Nothing here" : "Nothing needs you", "Plans, questions and finished work show up here."];
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
-      .child(h_flex().flex_none().flex_wrap().gap(6).children(pills))
+      .child(h_flex().flex_none().flex_wrap().gap(6).items_center().children(pills)
+        .when(outside.count > 0, (el) => el.child(feedAge(age, outside.loading, (_e, cx) => feeds.forEach((f) => f.refresh(cx))))))
       .when(!needsSetup, (el) => el.child(h_flex().flex_none().gap(8).items_center()
         .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
@@ -229,7 +237,7 @@ export class InboxPage {
         .child(pill("inbox-kept", "Open coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice ?? "")))
-      .when(Boolean(from?.problem) && shown.length > 0, (el) => el.child(h_flex().flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).child(from?.problem ?? "")))
+      .children(outside.says.filter((s) => shown.length || s !== from?.problem).map((s) => h_flex().flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(s))))
       .child(shown.length
         ? v_flex().id("inbox-list").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover").children(shown.map((i) => this.card(i, now)))
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)

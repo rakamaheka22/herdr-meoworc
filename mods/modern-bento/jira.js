@@ -8,7 +8,7 @@ import { savePicked } from "./picked.js";
 const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/modern-bento/jira.py`, ...args], { timeout: 50_000 })).stdout);
 
 let site = null; // known after the first load
-export const ticketUrl = (key) => `${site ?? ""}/browse/${key}`;
+export const ticketUrl = (key) => (site ? `${site}/browse/${key}` : null);
 
 const NEWS = "modern-bento.news"; // ids, statuses and times only
 const known = () => shared(NEWS)?.jira ?? null;
@@ -36,7 +36,7 @@ export async function ticketNews() {
     const whole = !list.more && list.items.length === r.answer.lists[0].issues.length;
     remember(jiraNews(known(), list.items, { now: Date.now(), complete: whole }));
   }
-  return r;
+  return { ...r, note: list?.more ? "You have more than 200 open tickets. Only the 200 updated last are watched for news." : null };
 }
 export const newTickets = (feed) => jiraItems(known(), feed.state.lists?.news?.items ?? []);
 export const ticketDone = (key) => remember(jiraDone(known(), key));

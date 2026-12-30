@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +36,7 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
 const match = (channel, at, text, more = {}) => ({ channel: { id: channel, name: "web" }, user: "U0000MIA", username: "mia", ts: at, text, permalink: `${SITE}/archives/${channel}/p${at.replace(".", "")}`, ...more });
 const found = (...matches) => ({ "search.messages": () => ({ ok: true, messages: { total: matches.length, matches } }) });
 
+describe("Slack", { concurrency: 4 }, () => { // they mostly wait for the helper
 test("a mention leaves when answered", async () => {
   const at = ts(5), old = ts(9), ask = `<@${ME}> can you look?`;
   const mentions = async (answers, m = match("C00000WEB", at, ask)) => readSlack((await slack(["load"], { config: { ...CONFIG, channels: [] }, answers: { ...found(m), ...answers } })).answer, NOW).lists.mentions.items;
@@ -83,7 +84,7 @@ test("at most 20 channels and 20 threads, and the rest is counted", async () => 
   const count = (m) => calls.filter((c) => c.method === m).length;
   assert.deepEqual([count("conversations.replies"), count("conversations.history")], [20, 20]);
   const read = readSlack(answer, NOW);
-  assert.deepEqual([read.lists.mentions.items.length, read.leftOut], [25, "5 older mentions could not be checked for an answer, and 3 channels were left out."]);
+  assert.deepEqual([read.lists.mentions.items.length, read.leftOut], [25, "5 mentions could not be checked for an answer, and 3 channels were left out."]);
 });
 test("Slack's marks become words", () => {
   const names = { U0000MIA: "Mia" };
@@ -158,6 +159,7 @@ test("a reply card for another channel offers only to copy", () => {
   assert.equal(replyWay("D00000MIA/1700000000.000100", "D00000MIA"), "send");
   for (const allowed of ["C00000WEB", null, undefined, "", "D00000MI", "D"]) assert.equal(replyWay("D00000MIA/1700000000.000100", allowed), "copy", String(allowed));
   assert.equal(threadUrl("D00000MIA/1700000000.000100", SITE), `${SITE}/archives/D00000MIA/p1700000000000100`);
+  assert.equal(threadUrl("D00000MIA/1700000000.000100", null), null); // before the first load
 });
 test("a direct message is read with what was said around it, itself always included", async () => {
   const at = ts(5), one = { user: "U0000MIA", ts: at, text: "asked" }, around = Array.from({ length: 40 }, (_x, i) => ({ user: "U0000MIA", ts: ts(4 - i / 20), text: `later ${i}` })).reverse();
@@ -165,4 +167,37 @@ test("a direct message is read with what was said around it, itself always inclu
   assert.equal(answer.messages[0].text, "asked");
   assert.equal(answer.messages.length, 31);
   assert.deepEqual(answer.messages.map((m) => m.ts), answer.messages.map((m) => m.ts).sort());
+});
+test("odd marks and names do not take the list away", async () => {
+  assert.equal(plain("<!subteam^constructor> <@constructor> <!subteam^__proto__>", {}, ME, {}), "@group @someone @group");
+  const { answer } = await slack(["load"], { config: { ...CONFIG, channels: [] }, answers: found(match("C00000WEB", ts(5), `<@${ME}> <!subteam^constructor>`), match("C00000WEB", ts(4), `<@${ME}> fine`, { user: "constructor", username: undefined })) });
+  assert.deepEqual(readSlack(answer, NOW).lists.mentions.items.map((i) => i.who), ["mia", "Someone"]);
+  const broken = { ...answer, mentions: [...answer.mentions, { channel: "C00000WEB" }, null] };
+  assert.equal(readSlack(broken, NOW).lists.mentions.items.length, 2);
+});
+test("a slow Slack gives what arrived in time, and says what did not", async () => {
+  const wait = (x) => () => new Promise((done) => setTimeout(() => done(x), 230));
+  const many = Array.from({ length: 20 }, (_x, i) => match(`D0000000${String.fromCharCode(65 + i)}`, ts(5 + i), `<@${ME}> ${i}`, { user: `U00000${i}` }));
+  const channels = Array.from({ length: 20 }, (_x, i) => ({ id: `C0000000${String.fromCharCode(65 + i)}`, name: `c${i}` }));
+  const { answer } = await slack(["load"], { limit: 2.5, config: { ...CONFIG, channels }, answers: { ...found(...many), "conversations.replies": wait({ ok: true, messages: [] }), "conversations.history": wait({ ok: true, messages: [] }), "users.info": wait({ ok: true, user: { name: "x" } }) } });
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  const read = readSlack(answer, NOW);
+  assert.equal(read.lists.mentions.items.length, 20);
+  assert.match(read.leftOut, /could not be checked|left out/);
+});
+test("a busy load runs side by side", async () => {
+  let now = 0, most = 0;
+  const count = (x) => async () => { most = Math.max(most, ++now); await new Promise((d) => setTimeout(d, 50)); now--; return x; };
+  const many = Array.from({ length: 12 }, (_x, i) => match("C00000WEB", ts(5 + i), `<@${ME}> ${i}`));
+  await slack(["load"], { answers: { ...found(...many), "conversations.replies": count({ ok: true, messages: [] }), "conversations.history": () => ({ ok: true, messages: [] }) } });
+  assert.ok(most >= 3 && most <= 5, String(most));
+});
+test("what Slack did not send is said", async () => {
+  const hello = { "search.messages": () => ({ ok: true, messages: { total: 340, matches: [match("C00000WEB", ts(5), `<@${ME}> a`)] } }), "conversations.replies": () => ({ ok: true, messages: [] }), "conversations.history": () => ({ ok: true, has_more: true, messages: [] }) };
+  const { answer } = await slack(["load"], { answers: hello });
+  const { leftOut } = readSlack(answer, NOW);
+  assert.match(leftOut, /more mentions/); assert.match(leftOut, /1 channel has more messages/);
+  const long = await slack(["thread", "C00000WEB", ts(5)], { answers: { "conversations.replies": () => ({ ok: true, has_more: true, messages: [{ user: "U1", ts: ts(5), text: "x" }] }) } });
+  assert.match(threadText(long.answer, { channel: "#web", url: "" }), /longer than this/);
+});
 });

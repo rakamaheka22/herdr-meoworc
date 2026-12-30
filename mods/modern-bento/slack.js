@@ -17,7 +17,7 @@ export async function messages() {
     const answer = await run("load"), { lists, leftOut } = readSlack(answer, Date.now());
     if (answer.ok) allowed = answer.allowed;
     if (/^https:\/\/[a-z0-9-]+(\.enterprise)?\.slack\.com$/.test(answer.site ?? "")) sites.add(site = answer.site);
-    return { lists, problem: slackProblem(answer) ?? leftOut };
+    return { lists, problem: slackProblem(answer), note: leftOut };
   } catch (e) {
     return { lists: {}, problem: slackProblem(asError(e)) };
   }

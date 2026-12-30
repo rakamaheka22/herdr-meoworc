@@ -49,3 +49,14 @@ export function slackDone(known, item, now) {
 }
 export const slackItems = (known, list, kind) =>
   list.filter((i) => !(known?.[i.key]?.upTo >= i.at)).map((slack) => ({ kind, key: `${kind}:${slack.key}`, created: slack.at, slack }));
+
+/** What the Inbox says about its feeds: how old the oldest list is, and what went wrong. One that is
+ *  not connected is left out, unless its own filter is open. */
+export function outsideState(states, own) {
+  const used = states.filter((s) => own || !/ is not connected\./.test(s.problem ?? ""));
+  const times = used.flatMap((s) => Object.values(s.asOf ?? {}));
+  return {
+    count: used.length, loading: used.some((s) => s.loading), asOf: times.length ? Math.min(...times) : null,
+    says: used.flatMap((s) => [s.problem, own && s.note]).filter(Boolean),
+  };
+}

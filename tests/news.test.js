@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jiraDone, jiraItems, jiraNews, slackDone, slackItems } from "../mods/modern-bento/news.js";
+import { jiraDone, jiraItems, jiraNews, outsideState, slackDone, slackItems } from "../mods/modern-bento/news.js";
 
 const DAY = 86_400_000;
 const t = (key, status = "To Do") => ({ key, status, title: `Secret ${key}`, url: `https://site.example/browse/${key}` });
@@ -71,4 +71,12 @@ test("Done is remembered for 7 days, until something newer is said", () => {
 });
 test("watched is a list of its own", () => {
   assert.equal(slackItems(null, [m("C1/1", 1)], "watched")[0].kind, "watched");
+});
+test("the Inbox says how old its lists are and what failed, also under All", () => {
+  const good = { lists: {}, asOf: { a: 9, b: 5 }, loading: false, problem: null, note: "3 channels were left out." };
+  const bad = { lists: null, asOf: null, loading: true, problem: "Slack refused the token." }, off = { lists: null, asOf: null, loading: false, problem: "Jira is not connected. It uses…" };
+  assert.deepEqual(outsideState([good, bad], false), { count: 2, loading: true, asOf: 5, says: ["Slack refused the token."] });
+  assert.deepEqual(outsideState([off, off], false), { count: 0, loading: false, asOf: null, says: [] });
+  assert.deepEqual(outsideState([off], true).says, [off.problem]);
+  assert.deepEqual(outsideState([good], true).says, [good.note]);
 });

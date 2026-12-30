@@ -13,6 +13,8 @@ function call({ name, arguments: a }) {
   if (SAY === "auth") return text(`Authentication failed for Jira API (401) with ${JIRA_API_TOKEN}`, true);
   if (SAY === "odd") return text("<html>");
   if (SAY === "timeout") return text("Read timed out", true);
+  if (SAY === "gateway") return text(`504 Server Error: Gateway Timeout for url: ${JIRA_URL}/rest/api/3/issue/${a.issue_key}/comment`, true);
+  if (SAY === "missing") return text(`404 Client Error for url: ${JIRA_URL}/issue/${a.issue_key}`, true);
   if (SAY === "forbidden") return text("403 Forbidden: no permission to comment", true);
   if (name === "jira_add_comment") return text({ id: "9" });
   if (SAY === "half" && a.jql.startsWith("reporter")) return text("Error: a hiccup", true);

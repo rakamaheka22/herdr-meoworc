@@ -48,11 +48,14 @@ export function makeActions(io) {
 
   async function answer(card, text) {
     if (!text.trim()) throw new Error("The answer is empty.");
+    idle(card);
     await close(card, (t) => withAnswer(t, text, io.now()));
     await finish(card, (place) => `Inbox answer to ${which(card, place)}: ${text}`);
   }
 
   const sent = (card, text) => finishSent({ ...card, text }, "sent", (what) => `The person sent ${what}.`);
+  /** While a text is on its way, or that is not certain, only Send again and It arrived may close its card. */
+  const idle = (card) => { if (parseCard(card.name, card.text).sending) throw new Error("This text is being sent, or may have arrived."); };
   async function finishSent(card, word, message) {
     await close(card, (t) => withAnswer(t, word, io.now()));
     await finish(card, (place) => message(which(card, place)));
@@ -65,7 +68,7 @@ export function makeActions(io) {
     let marked;
     await close(shown, (t) => (marked = withSending(t, io.now())));
     const r = await io.post(card).catch((e) => ({ ok: false, sure: false, detail: e.message }));
-    if (r.ok) return sent(card, marked);
+    if (r.ok) return sent(card, marked).catch((e) => { throw new Error(`It was sent, but its card could not be filed. ${e.message}`); });
     if (!r.sure) throw new Error("It is not certain that this arrived. Look there before you send it again.");
     await io.write(card.name, shown.text, marked); // so that Send can be pressed again
     throw new Error(`Not sent: ${r.detail || "no reason was given."}`);
@@ -89,6 +92,7 @@ export function makeActions(io) {
     copied: (card) => finishSent(card, "copied", (what) => `The person copied ${what} and sends it themselves.`),
 
     async dismiss(card) {
+      idle(card);
       await close(card, (t) => withAnswer(t, "dismissed", io.now()));
       await finish(card, (place) => `The person dismissed ${which(card, place)}. Do not go on with it.`);
     },
