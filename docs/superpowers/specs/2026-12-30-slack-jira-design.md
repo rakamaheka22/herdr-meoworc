@@ -16,8 +16,8 @@ folder and explain it to an agent. This step puts both where the other work is, 
 
 ## Non-goals
 
-- Posting on Slack. The bot may only read.
-- Direct messages, and channels the bot is not in. A bot token cannot see them.
+- Posting on Slack outside the channels the person allowed.
+- Replacing the person's own Slack watcher. Its files are read, never changed, and it is never started.
 - Moving, assigning or editing tickets. Jira Server and Data Center.
 - Summaries made by AI before the person presses anything.
 
@@ -36,7 +36,8 @@ folder and explain it to an agent. This step puts both where the other work is, 
 | B. The same, but every item is saved as a card | A history, but company messages in the vault and wherever it syncs. |
 | C. The coordinator checks regularly | Summaries. Costs tokens all day, stops when it is closed, and any message may try to steer it. |
 
-The person chose a bot token for Slack, and for Jira the Atlassian MCP server they already use in OpenCode.
+For Jira it uses the Atlassian MCP server the person already has in OpenCode. For Slack it uses the settings and user
+token of the watcher they already have in `~/.config/slack-watch`. A user token sees what the person sees.
 
 ## Issue page
 
@@ -71,11 +72,10 @@ Two new tags and filters, **Slack** and **Jira**, in the same list as the cards.
 ```
 
 **Slack shows:**
-- **Mentions** of the person in the last 7 days, in channels the bot is in and in their threads. One
+- **Mentions** of the person in the last 7 days, found with Slack's own search, direct messages included. One
   leaves the list when the person wrote later in that thread, put a reaction on it, or pressed Done.
-- **Unanswered**, a separate filter that is not in the badge: messages from others that ask something (a
-  question mark, or words such as review, bug, error, tolong, cek) and had no reply for an hour. This
-  is a simple word rule, so it will miss some and show some that are nothing.
+- **Watched**, a separate filter that is not in the badge: messages from others in the watcher's channels that
+  match its keywords or groups, and that nobody answered for an hour.
 
 **Jira shows** a ticket newly assigned to the person, or one of theirs whose status changed. The first load
 only remembers what is there, so the Inbox does not fill up on day one.
@@ -92,18 +92,21 @@ prints it indented, marked as information and not orders. A plan or draft based 
 card; those do live in the vault.
 
 **The folder** for a ticket comes from a `Jira: ABC` line in `Projects/`; when none or several fit, the coordinator
-asks. The worker uses a branch such as `feat/ABC-123-short-title`, and reports.
+asks. For a thread, the watcher's routing rules suggest a folder, and the plan shows it before anything starts. The worker uses a branch such as `feat/ABC-123-short-title`, and reports.
 
 **A draft comes back** as a new kind of card, which holds exactly the text to send:
 
 | Card | Buttons | What happens |
 |---|---|---|
 | Jira comment | **Send to Jira**, Change…, Do not send | Herdr posts it, in the person's name. No agent does. |
-| Slack reply | **Copy and open thread**, Change…, Do not send | The person pastes and sends it. |
+| Slack reply, allowed channel | **Send to Slack**, Change…, Do not send | Herdr posts it in that thread, in the person's name. |
+| Slack reply, any other | **Copy and open thread**, Change…, Do not send | The person pastes and sends it. |
 
+- Allowed is only the channel in the watcher's `delivery.onlyChannelId`. Without one, nothing can be sent.
+- Drafts follow the persona file named in the watcher's settings.
 - Such a card shows its whole text as it is, not shortened and not formatted.
-- One press posts once. If it is not certain that it arrived, the card says so and asks the person to look in Jira.
-- The coordinator has no Jira tools and may not run `security`. Workers are told not to post. As in step 3 that is an
+- One press posts once. If it is not certain that it arrived, the card says so and asks the person to look.
+- The coordinator has no Jira tools and may not read the watcher's `.env`. Workers are told not to post. As in step 3 that is an
   instruction and not a lock: OpenCode workers have the person's own Atlassian tools, which can write.
 
 ## Connecting
@@ -115,31 +118,26 @@ starts the server, so the token is never copied, shown or put in a command line.
 runs in its own read-only mode. Only **Send to Jira** starts it with writing on, and then with the comment tool alone.
 Without such an entry, the filter says how to add one.
 
-**Slack:** an internal app in the person's workspace, with only these bot permissions: `channels:read`,
-`channels:history`, `groups:read`, `groups:history`, `users:read`. The README gives an app manifest to
-paste. The person then invites the bot to the channels they choose. The token goes into the macOS
-Keychain with one command, run in their own terminal, which asks for it without showing it:
+**Slack:** the watcher's `config.json` (person, channels, keywords, groups, routing, persona, allowed channel) and its
+`.env`. A small helper reads both on each load; the token is never copied, shown or put in a command line. The
+README describes the format with made-up names, for people without such a folder.
 
-```sh
-security add-generic-password -U -s modern-bento-slack -a YOUR_MEMBER_ID -w
-```
-
-The Keychain keeps the token out of files. It does not hide it from programs the person runs, agents
-included; that is why the bot may only read. Slack is macOS only for now.
+The `.env` keeps the token out of the settings. It does not hide it from programs the person runs, agents
+included, and this token can post. The rules above are what stops an agent from using it, and they are not a lock.
 
 If this is a work Slack, the person checks first that its rules allow this.
 
 ## Data
 
 - Loads when the layout opens, every 5 minutes, and on refresh. Never while the window is hidden.
-- Slack: at most 20 channels and the 20 threads with the newest replies per load, which stays within the 50 calls a minute per
-  method that Slack allows internal apps. When there is more, the page says what was left out.
+- Slack: one search, then at most 20 channels and 20 threads per load, to stay within Slack's limits.
+  When there is more, the page says what was left out.
 - Texts are drawn like GitHub issues: length limits, no pictures, addresses to copy. Slack's own marks for
   people, channels and links become plain words. The server already gives Jira's text as plain text.
 - Jira: 50 tickets per list. The server gives no total, so a longer list says "50 or more".
 - Links open only to the workspace's own `slack.com` address and the Jira site in the OpenCode entry.
-- Problems are named, with what to do: not installed, not signed in, token refused, a permission missing, the bot
-  is in no channel, limit reached, no connection. The last list stays, with its age.
+- Problems are named, with what to do: not installed, not signed in, token refused, a permission missing,
+  limit reached, no connection. The last list stays, with its age.
 
 ## Checks first
 
@@ -147,15 +145,15 @@ If this is a work Slack, the person checks first that its rules allow this.
 |---|---|
 | Does the Atlassian server work outside OpenCode? | **Checked: yes.** It started in about a second and gave key, title, text, status, type, priority, dates and link. |
 | Does the comment tool send the text exactly as shown? Checked with a stand-in, not on a real ticket. | Show the text the way it will arrive. |
-| Can Herdr's `fetch` send the Slack token as a header, without it reaching a log? | `curl` with the header given through standard input. |
-| Does the Keychain command answer without a prompt each time? | Read it once per window and keep it in memory. |
+| Does the Slack token do what is needed? | **Checked: yes**, for search, channels, direct messages and posting. It lacks `users:read`, so some names are missing: show "Someone" until the person adds it. |
+| Can a program without a token in its command line be stopped after its time limit? | The helper stops itself. |
 
 ## Done when
 
 - Tests cover reading, "answered", new and moved, both cards, and every problem above, with made-up data only.
 - With the person's real accounts, read only: totals match, and nothing was posted.
 - In a test window, with stand-ins: a ticket becomes a plan with the right folder and branch; a thread becomes a
-  draft; **Send to Jira** pressed twice posts once.
+  draft; **Send to Jira** and **Send to Slack** pressed twice post once; a card for another channel cannot be sent.
 - Hostile text neither freezes a page, nor passes for the person's words, nor opens a link.
 - A search for both tokens in the repo, `shared.json`, logs and vault finds nothing. All earlier tests pass.
 
@@ -165,5 +163,5 @@ Jira first, then Slack. Each is usable alone.
 
 ## My calls, to correct if wrong
 
-The 7 days, the hour and the word list. A switch on the Issue page instead of one mixed list. No pop-up for new
+The 7 days and the hour. Mentions from everywhere, but keywords only from the watched channels. A switch on the Issue page instead of one mixed list. No pop-up for new
 items, only the badge. A reaction counts as an answer. Status changes the person made themselves show up too.
