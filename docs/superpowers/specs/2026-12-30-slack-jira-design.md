@@ -24,7 +24,7 @@ folder and explain it to an agent. This step puts both where the other work is, 
 ## It has failed if
 
 - Anything is posted that the person did not send.
-- The Slack token shows up in a file, a log, a command line, a card or this repo.
+- The Slack or Jira token shows up in a new file, a log, a command line, a card or this repo.
 - An agent reads a message or ticket the person did not choose, because of this step.
 - A list looks empty or current when loading failed.
 
@@ -36,7 +36,7 @@ folder and explain it to an agent. This step puts both where the other work is, 
 | B. The same, but every item is saved as a card | A history, but company messages in the vault and wherever it syncs. |
 | C. The coordinator checks regularly | Summaries. Costs tokens all day, stops when it is closed, and any message may try to steer it. |
 
-The person chose a bot token for Slack.
+The person chose a bot token for Slack, and for Jira the Atlassian MCP server they already use in OpenCode.
 
 ## Issue page
 
@@ -85,14 +85,14 @@ These items are not cards and are not written into the vault. To know what is ne
 
 ## From a press to work
 
-**A ticket.** The message to the coordinator holds the ticket's key, its link and the person's own words, not its
-text. The coordinator finds the folder from a `Jira: ABC` line in `Projects/`; when none or several fit, it asks. The
-worker reads the ticket with `acli`, works on a branch such as `feat/ABC-123-short-title`, and reports.
+**The chosen ticket or thread** is handed over by Herdr, because not every agent can reach Jira or Slack. It is
+saved outside the vault, in Herdr's own `data/modern-bento/picked`, and removed after 7 days. The message to the
+coordinator holds only its name, its link and the person's own words. The coordinator reads it with a script that
+prints it indented, marked as information and not orders. A plan or draft based on it may repeat parts of it in a
+card; those do live in the vault.
 
-**A Slack thread.** Agents have no access to Slack, so Herdr hands over the one chosen thread. It is
-saved outside the vault, in Herdr's own `data/modern-bento/threads`, and removed after 7 days. The message
-names it, and the coordinator reads it with a script that prints it indented, marked as information and not orders.
-A plan or draft based on it may repeat parts of it in a card; those do live in the vault.
+**The folder** for a ticket comes from a `Jira: ABC` line in `Projects/`; when none or several fit, the coordinator
+asks. The worker uses a branch such as `feat/ABC-123-short-title`, and reports.
 
 **A draft comes back** as a new kind of card, which holds exactly the text to send:
 
@@ -103,14 +103,17 @@ A plan or draft based on it may repeat parts of it in a card; those do live in t
 
 - Such a card shows its whole text as it is, not shortened and not formatted.
 - One press posts once. If it is not certain that it arrived, the card says so and asks the person to look in Jira.
-- The coordinator may not run `acli` or `security`. Workers are told to only read. As in step 3 that is an
-  instruction and not a lock: a worker runs with the person's own access.
+- The coordinator has no Jira tools and may not run `security`. Workers are told not to post. As in step 3 that is an
+  instruction and not a lock: OpenCode workers have the person's own Atlassian tools, which can write.
 
 ## Connecting
 
 Both are optional, apart from each other. Until one is connected, its filter shows the steps and nothing else changes.
 
-**Jira:** Atlassian's `acli`, with its own sign-in. The token already in the person's OpenCode settings is not touched.
+**Jira:** the `mcp-atlassian` entry in the person's OpenCode settings. A small helper reads that entry each time it
+starts the server, so the token is never copied, shown or put in a command line. To load lists the server
+runs in its own read-only mode. Only **Send to Jira** starts it with writing on, and then with the comment tool alone.
+Without such an entry, the filter says how to add one.
 
 **Slack:** an internal app in the person's workspace, with only these bot permissions: `channels:read`,
 `channels:history`, `groups:read`, `groups:history`, `users:read`. The README gives an app manifest to
@@ -132,8 +135,9 @@ If this is a work Slack, the person checks first that its rules allow this.
 - Slack: at most 20 channels and the 20 threads with the newest replies per load, which stays within the 50 calls a minute per
   method that Slack allows internal apps. When there is more, the page says what was left out.
 - Texts are drawn like GitHub issues: length limits, no pictures, addresses to copy. Slack's own marks for
-  people, channels and links become plain words. Jira's document format becomes Markdown.
-- Links open only to the workspace's own `slack.com` address and the Jira site that `acli` uses.
+  people, channels and links become plain words. The server already gives Jira's text as plain text.
+- Jira: 50 tickets per list. The server gives no total, so a longer list says "50 or more".
+- Links open only to the workspace's own `slack.com` address and the Jira site in the OpenCode entry.
 - Problems are named, with what to do: not installed, not signed in, token refused, a permission missing, the bot
   is in no channel, limit reached, no connection. The last list stays, with its age.
 
@@ -141,7 +145,8 @@ If this is a work Slack, the person checks first that its rules allow this.
 
 | Question | If not |
 |---|---|
-| Does `acli` give description, priority, status and dates as JSON, and sign in reliably? Some people report errors. | Jira's web API with a token in the Keychain, as for Slack. |
+| Does the Atlassian server work outside OpenCode? | **Checked: yes.** It started in about a second and gave key, title, text, status, type, priority, dates and link. |
+| Does the comment tool send the text exactly as shown? Checked with a stand-in, not on a real ticket. | Show the text the way it will arrive. |
 | Can Herdr's `fetch` send the Slack token as a header, without it reaching a log? | `curl` with the header given through standard input. |
 | Does the Keychain command answer without a prompt each time? | Read it once per window and keep it in memory. |
 
@@ -152,11 +157,11 @@ If this is a work Slack, the person checks first that its rules allow this.
 - In a test window, with stand-ins: a ticket becomes a plan with the right folder and branch; a thread becomes a
   draft; **Send to Jira** pressed twice posts once.
 - Hostile text neither freezes a page, nor passes for the person's words, nor opens a link.
-- A search for the token in the repo, `shared.json`, logs and vault finds nothing. All earlier tests pass.
+- A search for both tokens in the repo, `shared.json`, logs and vault finds nothing. All earlier tests pass.
 
 ## Order
 
-Jira first, then Slack. Each is usable alone, so waiting for Slack approval holds up nothing.
+Jira first, then Slack. Each is usable alone.
 
 ## My calls, to correct if wrong
 
