@@ -6,7 +6,7 @@ import { agentDot, countBars, pillBar, stripedBars } from "./charts.js";
 import { feedAge, feedEmpty } from "./feed-bar.js";
 import { crewRows, openWorker } from "./crew.js";
 import { harness } from "./harness.js";
-import { barHeights, dayLabel, money, moment, priceText, repoWords, skillWords, summary, tokens, workerWords } from "./stats-model.js";
+import { amount, barHeights, dayLabel, money, moment, priceText, repoWords, skillWords, summary, tokens, workerWords } from "./stats-model.js";
 import { cardHeader, clock, empty, filterPill, page, Sized } from "./ui.js";
 import { liveAgents, usageFeed } from "./usage.js";
 import { Hold } from "./watch.js";
@@ -29,8 +29,8 @@ export class StatsPage extends Sized {
 
   costs(s, now) {
     const { total, days } = s, n = days.length, spent = days.reduce((sum, d) => sum + d.dollars, 0);
-    const tip = (d) => [dayLabel(d.day), ...s.agents.filter((a) => d.byAgent[a.agent] > 0).map((a) => `${a.name} ${money(d.byAgent[a.agent])}`), ...(d.dollars > 0 ? [] : ["nothing"])].join(" · ");
-    const about = this.range === "today" ? `today · ${money(spent)} in the last 7 days` : `last ${n} days · ${money(total.dollars / n)} a day`;
+    const tip = (d) => [dayLabel(d.day), ...s.agents.filter((a) => d.byAgent[a.agent] > 0).map((a) => `${a.name} ${money(d.byAgent[a.agent])}${d.estimated.includes(a.agent) ? " est." : ""}`), ...(d.dollars > 0 ? [] : ["nothing"])].join(" · ");
+    const about = this.range === "today" ? `today · ${money(spent)}${days.some((d) => d.estimated.length) ? " est." : ""} in the last 7 days` : `last ${n} days · ${money(total.dollars / n)} a day`;
     const missing = total.unpriced ? `without ${total.unpriced === 1 ? "1 model" : `${total.unpriced} models`} that ${total.unpriced === 1 ? "has" : "have"} no price` : "";
     return card("costs", { dark: true }).child(h_flex().items_center().gap(10).child(div().flex_1().min_w(0).child(cardHeader("Cost per day", "stats", { dark: true })))
       .children(s.agents.filter((a) => days.some((d) => d.byAgent[a.agent] > 0)).map((a) => h_flex().flex_none().gap(6).items_center().child(agentDot(a.agent)).child(small(a.name, C.muted)))))
@@ -70,8 +70,10 @@ export class StatsPage extends Sized {
     const box = card(`agent-${a.agent}`).flex_1().child(h_flex().gap(10).items_center()
       .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(agentDot(a.agent)))
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(a.name)));
-    if (a.state !== "ok") return box.child(div().px(6).child(small(a.state === "none" ? "No usage records on this computer." : "Its records could not be read.")));
-    const [price, est] = priceText(a).split(/ (?=est\.$)/), notes = [
+    if (a.state !== "ok" && !a.kept) return box.child(div().px(6).child(small(a.state === "none" ? "No usage records on this computer." : "Its records could not be read.")));
+    const [price, est] = amount(a).split(/ (?=est\.$)/), notes = [
+      a.state === "none" && "Its records are gone. These are the saved numbers.",
+      a.state === "unreadable" && "Its records could not be read now. These are the numbers from before.",
       a.unpriced.length && `No price for ${a.unpriced.length === 1 ? a.unpriced[0] : `${a.unpriced.length} models`}`,
       a.zero.length && `Recorded as $0: ${a.zero.length === 1 ? a.zero[0] : `${a.zero.length} models`}`].filter(Boolean);
     return box.child(h_flex().px(6).gap(6).items_end().child(div().text_size(30).line_height(1).font_medium().child(price)).child(div().id(`est-${a.agent}`).pb(2).text_size(12.5).text_color(C.label).when(Boolean(est), (el) => el.tooltip(ESTIMATE)).child(est ?? "")))
@@ -131,7 +133,7 @@ export class StatsPage extends Sized {
         .children(RANGES.map(([key, label]) => filterPill(`range-${key}`, label, null, key === this.range, (_e, cx) => { this.range = key; cx.notify(); })))
         .child(feedAge(state.loading ? "Loading…" : state.asOf?.usage ? `as of ${clock(state.asOf.usage)}` : "", state.loading, (_e, cx) => this.feed.refresh(cx))))
       .children(says.map((text, i) => h_flex().id(`says-${i}`).flex_none().px(16).py(10).rounded(22).bg(i === 0 && state.problem ? C.lime : C.card).text_size(13).child(div().min_w(0).child(text))))
-      .child(!s ? empty(...feedEmpty(state, "usage", "")) : s.agents.some((a) => a.state !== "none") ? this.body(s, now)
+      .child(!s ? empty(...feedEmpty(state, "usage", "")) : s.agents.some((a) => a.state !== "none" || a.kept) ? this.body(s, now)
         : empty("No usage records yet", "OpenCode, Codex and Claude Code keep them on this computer once you use one."));
   }
 }

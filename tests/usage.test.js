@@ -157,6 +157,64 @@ test("a second load prints the same, half a line waits, nonsense is skipped", as
   appendFileSync(file, line.slice(200) + "\n");
   assert.equal(sums((await load(p)).rows)[0], sums(first.rows)[0] + 1);
 });
+test("history does not shrink when a session's file is emptied or damaged", async () => {
+  for (const text of ["", "\u0000 nonsense\n", JSON.stringify(reply("m9", NOON)) + "\n"]) {
+    const p = person(), file = p.claude(A, [reply("m1", NOON), reply("m2", NOON)]);
+    await load(p);
+    writeFileSync(file, text);
+    assert.equal(sums((await load(p)).rows)[0], 2, text);
+    assert.equal(sums((await load(p)).rows)[0], 2, text);
+  }
+});
+test("one odd line costs one reply, not the rest of the file, and is said", async () => {
+  const p = person(), odd = reply("m2", NOON), meta = codexMeta(A, NOON), strange = codexCount(NOON, [1, 0, 1], [1, 0, 1]);
+  odd.message.usage.cache_creation = "text"; strange.timestamp = "no time";
+  p.claude(A, [reply("m1", NOON), odd, reply("m3", NOON), reply("m4", NOON)]);
+  p.codex(A, [meta, codexTurn(NOON), codexCount(NOON, [5, 0, 5], [5, 0, 5]), strange, codexCount(NOON + 9000, [5, 0, 5], [10, 0, 10])]);
+  const { rows, skipped } = await load(p), of = (agent) => sums(rows.filter((r) => r.agent === agent))[0];
+  assert.deepEqual([of("claude-code"), of("codex"), skipped], [3, 2, 2]);
+});
+test("a session that may not be read is said", async () => {
+  const p = person(), file = p.claude(A, [reply("m1", NOON)]);
+  chmodSync(file, 0);
+  assert.equal((await load(p)).skipped, 1);
+  chmodSync(file, 0o600);
+  assert.deepEqual([(await load(p)).skipped, sums((await load(p)).rows)[0]], [0, 1]);
+});
+test("a fork whose parent is gone does not count the parent's replies", async () => {
+  const p = person(), one = codexCount(NOON, [100, 50, 10], [100, 50, 10]), two = codexCount(NOON + 1000, [200, 150, 20], [300, 200, 30]);
+  const start = NOON + 5000, at = (t, e) => ({ ...e, timestamp: new Date(t).toISOString() });
+  const fork = (copies) => [codexMeta(B, start, { forked_from_id: A }), codexTurn(start), codexSkill(start, "ui"), ...copies, codexCount(start + 9000, [10, 0, 1], [310, 200, 31])];
+  const late = [at(start + 4000, one), at(start + 4000, two)]; // copied some time after the fork began
+  const parent = p.codex(A, [codexMeta(A, NOON), codexTurn(NOON), codexSkill(NOON, "ui"), one, two]);
+  p.codex(B, fork(late));
+  const first = await load(p);
+  assert.deepEqual([sums(first.rows)[0], first.skills.map((s) => s.count)], [3, [1]]);
+  rmSync(parent);
+  p.codex(B, [...fork(late), codexCount(start + 20000, [10, 0, 1], [320, 200, 32])]);
+  assert.equal(sums((await load(p)).rows)[0], 4);
+  const q = person();
+  q.codex(B, fork([one, two])); // never seen with its parent
+  assert.equal(sums((await load(q)).rows)[0], 1);
+});
+test("only Codex's main limit is shown, and another one when there is no main one", async () => {
+  const limit = (used, id) => ({ limit_id: id, primary: { used_percent: used, window_minutes: 300, resets_at: 1800000000 }, secondary: null });
+  const count = (t, ...l) => codexCount(NOON + t, null, null, limit(...l));
+  const p = person();
+  p.codex(A, [codexMeta(A, NOON), count(0, 92, "codex"), count(1000, 0, "codex_other")]);
+  p.codex(B, [codexMeta(B, NOON), count(5000, 1, "codex_other")]);
+  assert.deepEqual((await load(p)).limits.map((l) => [l.percent, l.at]), [[92, NOON]]);
+  const q = person();
+  q.codex(B, [codexMeta(B, NOON), count(5000, 1, "premium")]);
+  assert.deepEqual((await load(q)).limits, [{ agent: "codex", minutes: 300, percent: 1, resets: 1800000000000, at: NOON + 5000 }]);
+});
+test("one broken row in OpenCode's old tables leaves the others", async () => {
+  const p = person(), m = (id, data) => ({ id, session_id: "ses_1", time_created: NOON, time_updated: NOON, data });
+  p.opencode({ old: { sessions: [{ id: "ses_1", directory: "/none", title: "T", cost: 0, time_created: NOON, time_updated: NOON }],
+    messages: [m("a", "{broken"), m("b", { role: "assistant", modelID: "kimi-k3", cost: 1, tokens: { input: 5, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } })] } });
+  const { rows, agents } = await load(p);
+  assert.deepEqual([agents.opencode, sums(rows)[0]], ["ok", 1]);
+});
 test("a deleted session keeps its numbers, two loads at once and a killed one do no harm", async () => {
   const p = person(), file = p.claude(A, [reply("m1", NOON)]);
   p.claude(B, [reply("m2", NOON)]);

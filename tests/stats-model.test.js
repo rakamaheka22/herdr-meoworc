@@ -52,7 +52,7 @@ test("the days of a range, empty ones too", () => {
   const d = data([row({ input: M }), row({ day: "2026-12-24", input: M, agent: "opencode", cost: 1 }), row({ day: "2026-12-23", input: M })]);
   const week = sum(d), today = sum(d, { range: "today" }), month = sum(d, { range: "30" });
   assert.deepEqual([week.days.length, week.days[0].day, week.days.at(-1).day], [7, "2026-12-24", TODAY]);
-  assert.deepEqual([week.days[0], week.days[1].dollars, week.days.at(-1).byAgent], [{ day: "2026-12-24", byAgent: { opencode: 1 }, dollars: 1 }, 0, { codex: 2 }]);
+  assert.deepEqual([week.days[0], week.days[1].dollars, week.days.at(-1).byAgent], [{ day: "2026-12-24", byAgent: { opencode: 1 }, dollars: 1, estimated: [] }, 0, { codex: 2 }]);
   assert.deepEqual([week.total.dollars, today.total.dollars, today.days.length, month.days.length, month.total.dollars], [3, 2, 7, 30, 5]);
   assert.equal(new Set(summary(d, models, { range: "30", now: new Date(2026, 10, 10, 0, 5).getTime(), live: [] }).days.map((x) => x.day)).size, 30);
 });
@@ -90,7 +90,7 @@ test("limits, tasks and notes", () => {
   assert.deepEqual(s.limits.map((l) => [l.label, l.percent, l.over]), [["5 hours", 41, false], ["30 days", 0, true], ["90 minutes", 100, false]]);
   assert.deepEqual(s.tasks.at(-1), { day: TODAY, plans: 2, done: 0, items: 4 });
   assert.equal(s.tasks.at(-2).done, 1);
-  assert.deepEqual(s.notes, ["Still reading older sessions. The numbers grow at the next load.", "2 sessions could not be read.", "Codex's records could not be read.", "Antigravity keeps no usage records that can be read here."]);
+  assert.deepEqual(s.notes, ["Still reading older sessions. The numbers grow at the next load.", "2 sessions could not be read, or only in part.", "Codex's records could not be read.", "Antigravity keeps no usage records that can be read here."]);
 });
 test("amounts in words", () => {
   assert.deepEqual([0, 0.004, 0.005, 14.2, 999.999, 1234.4, null].map(money), ["$0.00", "<$0.01", "$0.01", "$14.20", "$1,000", "$1,234", "no price"]);
@@ -112,8 +112,9 @@ test("bars: parts add up, small amounts can be seen, nothing gives nothing", () 
   assert.deepEqual(barHeights([day({}), day({})], 100), [[], []]);
 });
 test("prices and days in words", () => {
-  const p = (dollars, estimated = false, unpriced = []) => priceText({ dollars, estimated, unpriced });
-  assert.deepEqual([p(3.2, true), p(3.2), p(0, false, ["x"]), p(1, true, ["x"]), p(0)], ["$3.20 est.", "$3.20", "no price", "$1.00 est.", "$0.00"]);
+  const p = (dollars, estimated = false, unpriced = [], zero = []) => priceText({ dollars, estimated, unpriced, zero });
+  assert.deepEqual([p(3.2, true), p(3.2), p(0, false, ["x"]), p(1, true, ["x"]), p(1, false, ["x", "y"]), p(0), p(0, false, [], ["z"]), p(1, false, [], ["z"])],
+    ["$3.20 est.", "$3.20", "no price", "$1.00 est. + 1 model without a price", "$1.00 + 2 models without a price", "$0.00", "$0 recorded", "$1.00 + 1 model recorded as $0"]);
   assert.deepEqual([dayLabel("2026-12-30", 7), dayLabel("2026-12-30", 30), dayLabel("2026-12-30")], ["Wed", "30", "Wed 30 Dec"]);
 });
 test("a moment is a time today, and a date on other days", () => {
@@ -129,7 +130,7 @@ test("every problem has a sentence", () => {
   assert.doesNotMatch(usageProblem({ ok: false, problem: "odd", detail: "a\nb" }), /\n/);
 });
 test("the words of the leaderboards", () => {
-  const w = { fresh: 1_200_000, cached: 60_000_000, dollars: 3.1, estimated: true, unpriced: [], agents: ["codex"] };
+  const w = { fresh: 1_200_000, cached: 60_000_000, dollars: 3.1, estimated: true, unpriced: [], zero: [], agents: ["codex"] };
   assert.equal(workerWords(w), "1.2M new · 60M cached · $3.10 est.");
   assert.equal(workerWords({ ...w, dollars: 0, estimated: false, unpriced: ["x"] }), "1.2M new · 60M cached · no price");
   assert.deepEqual([repoWords({ replies: 212, agents: ["opencode", "codex", "claude-code"] }), repoWords({ replies: 1, agents: ["codex"] })], ["212 replies · 3 agents", "1 reply · Codex"]);
@@ -155,6 +156,9 @@ test("today on the Board", () => {
   assert.equal(line([row({ agent: "opencode", cost: 0.25, input: 5 })]), "$0.25 today");
   assert.equal(line([row({ model: "codex-auto-review", input: 5 })]), "no price today");
   assert.equal(line([]), "$0.00 today");
+  assert.equal(line([row({ input: M }), row({ model: "codex-auto-review", input: 51 * M })]), "$2.00 est. today + 1 model without a price");
+  assert.equal(line([row({ agent: "opencode", model: "free-one", cost: 0, input: 9 * M })]), "$0 recorded today");
+  assert.equal(line([row({ input: M })], { agents: { "claude-code": "ok", codex: "ok", opencode: "unreadable" } }), "$2.00 est. today + OpenCode not read");
   assert.equal(line([], { agents: { "claude-code": "none", codex: "none", opencode: "none" } }), null);
   assert.equal(line([], { agents: { "claude-code": "ok", codex: "none", opencode: "unreadable" } }), null); // a zero would not be certain
 });
@@ -168,4 +172,23 @@ test("a worker's own session, only when that is certain", () => {
   assert.equal(line("t1", [at("t1", "Something else")]), null);
   assert.equal(line("box/t1", [at("t1", "Add login")]), null);
   assert.equal(line("t1", [at("t1", "New")]), null);
+});
+test("an own price keeps what it does not name, and counts for fast requests too", () => {
+  const { models: own, problem } = readPrices(shipped, '{"nope": {"input": 1, "cached": 0.1, "output": 4}, "gpt-6.2-sol": {"input": 3, "output": 10}, "gpt-5.5": {"input": 5, "output": 30}, "twice": {"input": 1, "output": 1, "fast": 2}}');
+  const of = (model, more) => cost(row({ model, input: M, ...more }), own).dollars;
+  assert.equal(problem, null);
+  assert.deepEqual([of("nope", { fast: true }), of("gpt-6.2-sol"), of("gpt-6.2-sol", { fast: true }), of("gpt-6.2-sol", { input: 0, cached: M }), of("gpt-6.2-sol", { long: true }), of("gpt-5.5", { fast: true }), of("twice", { fast: true })], [1, 3, 6, 0.1, 4, 5, 2]);
+});
+test("a model without a fast price is named so", () => {
+  const s = sum(data([row({ model: "gpt-5.5", input: M, fast: true })]));
+  assert.deepEqual(s.agents.find((a) => a.agent === "codex").unpriced, ["gpt-5.5 in fast mode"]);
+});
+test("saved numbers show although the agent's records are gone or locked", () => {
+  const s = sum(data([row({ input: M })], { agents: { "claude-code": "none", codex: "none", opencode: "unreadable" } }));
+  assert.deepEqual(s.agents.map((a) => [a.agent, a.state, a.kept]), [["opencode", "unreadable", false], ["codex", "none", true], ["claude-code", "none", false]]);
+});
+test("a day says which of its costs are estimates", () => {
+  const s = sum(data([row({ agent: "opencode", cost: 1, input: 5 }), row({ input: M, day: "2026-12-29" })]), { range: "today" });
+  assert.equal(s.total.estimated, false);
+  assert.deepEqual(s.days.slice(-2).map((d) => d.estimated), [["codex"], []]);
 });

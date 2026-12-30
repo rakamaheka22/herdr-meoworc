@@ -53,7 +53,8 @@ export class AgentsCard extends Sized {
     const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
     const body = card().child(h_flex().flex_none().gap(8).items_center().child(div().flex_1().min_w(0).child(cardHeader("Agents", "agents")))
       .when(Boolean(spent), (el) => el.child(div().id("agents-spent").flex_none().px(8).py(5).rounded(10).text_size(12).text_color(C.label).cursor_pointer().hover((s) => s.bg(C.soft))
-        .tooltip("Open Ringkasan").accessibility_label(`${spent}. Open Ringkasan`).on_click(() => showPage("stats")).child(spent ?? ""))));
+        .tooltip("Open Ringkasan").accessibility_label(`${spent}. Open Ringkasan`).on_click(() => showPage("stats")).child((spent ?? "").split(" + ")[0]))))
+      .when(Boolean(spent?.includes(" + ")), (el) => el.child(div().flex_none().px(8).pb(4).text_size(11.5).text_color(C.label).child(`+ ${spent?.split(" + ").slice(1).join(" + ")}`)));
     if (!count.total) {
       return body.child(v_flex().flex_1().min_h(190).items_center().justify_center().gap(14)
         .child(div().text_size(18).font_medium().child("No agents running"))

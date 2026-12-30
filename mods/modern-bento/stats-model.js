@@ -31,7 +31,8 @@ export function readPrices(shipped, ownText) {
   let own;
   try { own = JSON.parse(ownText); } catch { return wrong("is not valid JSON"); }
   if (own === null || typeof own !== "object" || Array.isArray(own)) return wrong("is not a list of models");
-  const read = Object.entries(own).map(([id, p]) => [id, readPrice(p)]);
+  // What an own entry does not name stays as shipped. An own price without `fast` counts for fast requests too.
+  const read = Object.entries(own).map(([id, p]) => [id, readPrice(p) && readPrice({ fast: 1, ...(Object.hasOwn(shipped.models, id) ? shipped.models[id] : null), ...p })]);
   const bad = read.find(([, p]) => !p);
   if (bad) return wrong(`needs numbers for "input" and "output" of ${oneLine(bad[0], 60)}`);
   return { models: new Map([...models, ...read]), problem: null };
@@ -44,7 +45,8 @@ export function cost(row, models) {
   if (!entry && row.model.length > 9) entry = models.get(row.model.replace(/-20\d{6}$/, ""));
   const price = row.long && entry?.long ? entry.long : entry;
   const times = row.fast ? entry?.fast : 1;
-  if (!price || times === undefined) return { dollars: null, estimated: true };
+  if (!price) return { dollars: null, estimated: true, without: row.model || "an unnamed model" };
+  if (times === undefined) return { dollars: null, estimated: true, without: `${row.model} in fast mode` };
   const sum = row.input * price.input + row.write5 * price.write5 + row.write1h * price.write1h + row.cached * price.cached + row.output * price.output;
   return { dollars: (sum / M) * times, estimated: true };
 }
@@ -61,20 +63,22 @@ class Sum {
     this.fresh = this.cached = this.dollars = this.replies = 0;
     this.estimated = false;
     this.unpriced = new Set();
+    this.recorded = new Map(); // model -> the cost its agent recorded
     this.agents = new Set();
   }
-  add(row, { dollars, estimated }) {
+  add(row, { dollars, estimated, without }) {
     const fresh = row.input + row.write5 + row.write1h + row.output;
     this.fresh += fresh;
     this.cached += row.cached;
     this.replies += row.replies;
     this.agents.add(row.agent);
-    if (dollars === null) { if (fresh + row.cached > 0) this.unpriced.add(row.model || "an unnamed model"); return; }
+    if (dollars === null) { if (fresh + row.cached > 0) this.unpriced.add(without); return; }
+    if (!estimated && fresh + row.cached > 0) this.recorded.set(row.model, (this.recorded.get(row.model) ?? 0) + dollars);
     this.dollars += dollars;
     if (estimated && dollars > 0) this.estimated = true;
   }
   read() {
-    return { fresh: this.fresh, cached: this.cached, dollars: this.dollars, estimated: this.estimated, unpriced: [...this.unpriced].sort(), agents: inOrder(this.agents) };
+    return { fresh: this.fresh, cached: this.cached, dollars: this.dollars, estimated: this.estimated, unpriced: [...this.unpriced].sort(), zero: [...this.recorded].filter(([, n]) => n === 0).map(([m]) => m || "an unnamed model").sort(), agents: inOrder(this.agents) };
   }
 }
 const inOrder = (agents) => [...agents].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
@@ -172,7 +176,7 @@ function notesOf(d, live) {
   const others = new Map(live.filter((l) => !Object.hasOwn(AGENTS, l.agent)).map((l) => [l.agent, oneLine(l.label ?? l.agent, 40)]));
   return [
     d.partial && "Still reading older sessions. The numbers grow at the next load.",
-    d.skipped > 0 && `${some(d.skipped, "session", "sessions")} could not be read.`,
+    d.skipped > 0 && `${some(d.skipped, "session", "sessions")} could not be read, or only in part.`,
     ...ORDER.filter((a) => d.agents[a] === "unreadable").map((a) => `${agentName(a)}'s records could not be read.`),
     ...[...others.values()].sort().map((name) => `${name} keeps no usage records that can be read here.`),
   ].filter(Boolean);
@@ -182,23 +186,23 @@ function notesOf(d, live) {
 export function summary(d, models, { range, now, harness = null, live = [], arrivals = {} }) {
   const list = lastDays(now, range === "30" ? 30 : 7), week = new Set(lastDays(now, 7)), shown = new Set(range === "today" ? list.slice(-1) : list);
   const all = d.rows.map((r) => [r, cost(r, models)]), rows = all.filter(([r]) => shown.has(r.day));
-  const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0 }])), recorded = new Map();
+  const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0, estimated: [] }]));
   for (const [r, paid] of all) {
     const day = days.get(r.day);
     if (day && paid.dollars > 0) {
       day.byAgent[r.agent] = (day.byAgent[r.agent] ?? 0) + paid.dollars;
       day.dollars += paid.dollars;
+      if (paid.estimated && !day.estimated.includes(r.agent)) day.estimated.push(r.agent);
     }
   }
   for (const [r, paid] of rows) {
     get(agents, r.agent, () => new Sum()).add(r, paid);
     total.add(r, paid);
-    if (r.cost !== null && r.input + r.cached + r.output > 0) recorded.set(r.model, (recorded.get(r.model) ?? 0) + r.cost);
   }
   const t = total.read();
   return {
     range, days: [...days.values()], total: { ...t, unpriced: t.unpriced.length },
-    agents: [...agents].map(([agent, s]) => ({ ...s.read(), agent, name: agentName(agent), state: d.agents[agent] ?? "ok", zero: agent === "opencode" ? [...recorded].filter(([, n]) => n === 0).map(([m]) => m).sort() : [] })),
+    agents: [...agents].map(([agent, s]) => ({ ...s.read(), agent, name: agentName(agent), state: d.agents[agent] ?? "ok", kept: d.rows.some((r) => r.agent === agent) })),
     workers: workersOf(rows, d, { harness, live }), repos: reposOf(d, week), skills: skillsOf(d, shown),
     tasks: tasksOf(d.tasks, arrivals, list),
     limits: d.limits.map((l) => {
@@ -225,7 +229,11 @@ export function tokens(n) {
 }
 
 /** What a sum cost, in words. Nothing that has a price is not the same as nothing spent. */
-export const priceText = ({ dollars, estimated, unpriced }) => (dollars === 0 && unpriced.length ? money(null) : `${money(dollars)}${estimated ? " est." : ""}`);
+/** The dollars alone. */
+export const amount = ({ dollars, estimated, unpriced, zero }) => (dollars > 0 ? `${money(dollars)}${estimated ? " est." : ""}` : unpriced.length ? money(null) : zero.length ? "$0 recorded" : money(0));
+/** What the dollars leave out, or "". */
+const leftOut = ({ dollars, unpriced, zero }) => (dollars > 0 ? [unpriced.length && `${some(unpriced.length, "model", "models")} without a price`, zero.length && `${some(zero.length, "model", "models")} recorded as $0`].filter(Boolean).join(" + ") : "");
+export const priceText = (s) => [amount(s), leftOut(s)].filter(Boolean).join(" + ");
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** A day under a bar of `n`, or in full. */
@@ -271,7 +279,7 @@ export function todayLine(d, models, now) {
   for (const r of d.rows) if (r.day === day) sum.add(r, cost(r, models));
   const s = sum.read(), states = ORDER.map((a) => d.agents[a] ?? "none");
   if (s.fresh + s.cached === 0 && s.dollars === 0 && (states.includes("unreadable") || !states.includes("ok"))) return null;
-  return `${priceText(s)} today`;
+  return [`${amount(s)} today`, leftOut(s), ...ORDER.filter((a) => d.agents[a] === "unreadable").map((a) => `${agentName(a)} not read`)].filter(Boolean).join(" + ");
 }
 
 /** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */

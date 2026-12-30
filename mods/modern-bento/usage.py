@@ -66,11 +66,14 @@ def repo_of(cwd):
     return repos[cwd]
 
 
+ODD = (ValueError, TypeError, KeyError, AttributeError)  # what a line of an unknown form gives
+
+
 class Source:
     """What one session gave."""
     def __init__(self, agent, session):
         self.agent, self.session, self.parent = agent, session, None
-        self.rows, self.skills, self.limits, self.title_at, self.bad = {}, {}, [], None, False
+        self.rows, self.skills, self.limits, self.title_at, self.bad, self.copied = {}, {}, [], None, False, 0
 
     def add(self, when, model, cwd, counts, long=False, fast=False, cost=None):
         key = (day_of(when), word(model), bool(long), bool(fast), word(cwd, 1000))
@@ -87,7 +90,7 @@ class Source:
 
     def saved(self, size, mtime):
         return {
-            "size": size, "mtime": mtime, "parent": self.parent, "limits": self.limits, "titleAt": self.title_at, "bad": self.bad,
+            "size": size, "mtime": mtime, "parent": self.parent, "limits": self.limits, "titleAt": self.title_at, "bad": self.bad, "copied": self.copied,
             "rows": [{"day": k[0], "agent": self.agent, "session": self.session, "model": k[1], "long": k[2], "fast": k[3], "cwd": k[4], "repo": repo_of(k[4]), **dict(zip(COUNTS, v)), "cost": v[-1]} for k, v in self.rows.items()],
             "skills": [{"day": d, "agent": self.agent, "name": n, "count": c} for (d, n), c in self.skills.items()],
         }
@@ -119,25 +122,28 @@ CLAUDE_MARKS = re.compile(rb'"usage"|"(?:ai|custom)-title"')
 def read_claude(path, src):
     seen, tools, own_title = set(), set(), False
     for at, o, line in objects(path, CLAUDE_MARKS):
-        kind = o.get("type")
-        if kind == "custom-title" or (kind == "ai-title" and not own_title):
-            src.title_at, own_title = at, kind == "custom-title"
-        m = o.get("message")
-        if kind != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or o.get("forkedFrom") or not isinstance(o.get("timestamp"), str):
-            continue
-        if b'"Skill"' in line:
-            for part in m.get("content") or []:
-                if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Skill" and part.get("id") not in tools:
-                    tools.add(part.get("id"))
-                    src.skill(o["timestamp"], (part.get("input") or {}).get("skill"))
-        if m.get("id") in seen:
-            continue
-        seen.add(m.get("id"))
-        u = m["usage"]
-        write, hour = number(u.get("cache_creation_input_tokens")), number((u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens"))
-        counts = [1, number(u.get("input_tokens")), max(0, write - hour), hour, number(u.get("cache_read_input_tokens")), number(u.get("output_tokens"))]
-        if any(counts[1:]):
-            src.add(o["timestamp"], m.get("model"), o.get("cwd"), counts, sum(counts[1:5]) > LONG["claude-code"], u.get("speed") == "fast")
+        try:
+            kind = o.get("type")
+            if kind == "custom-title" or (kind == "ai-title" and not own_title):
+                src.title_at, own_title = at, kind == "custom-title"
+            m = o.get("message")
+            if kind != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or o.get("forkedFrom") or not isinstance(o.get("timestamp"), str):
+                continue
+            if b'"Skill"' in line:
+                for part in m.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == "Skill" and part.get("id") not in tools:
+                        tools.add(part.get("id"))
+                        src.skill(o["timestamp"], (part.get("input") or {}).get("skill"))
+            if m.get("id") in seen:
+                continue
+            u = m["usage"]
+            write, hour = number(u.get("cache_creation_input_tokens")), number((u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens"))
+            counts = [1, number(u.get("input_tokens")), max(0, write - hour), hour, number(u.get("cache_read_input_tokens")), number(u.get("output_tokens"))]
+            if any(counts[1:]):
+                src.add(o["timestamp"], m.get("model"), o.get("cwd"), counts, sum(counts[1:5]) > LONG["claude-code"], u.get("speed") == "fast")
+            seen.add(m.get("id"))
+        except ODD:
+            src.bad = True
 
 
 CODEX_MARKS = re.compile(rb'"type":\s*"(?:session_meta|turn_context|token_count|token_usage_record|thread_settings_applied)"|<skill>')
@@ -162,59 +168,76 @@ def totals_of(path):
     return found
 
 
-def read_codex(path, src, find):
-    me, model, cwd, before, seen, copied, start, fast = None, "", "", None, set(), None, None, False
-    records, events, skills = [], [], []
+def read_codex(path, src, find, known):
+    """`known`: how many events of its parent a fork held at the last load, as the parent may be gone now."""
+    me, model, cwd, before, seen, copied, start, fast = None, "", "", None, set(), [], None, False
+    records, events, skills, forked, orphan = [], [], [], False, False
     for _, o, _ in objects(path, CODEX_MARKS):
-        p, when, kind = o.get("payload"), o.get("timestamp"), o.get("type")
-        if not isinstance(p, dict) or not isinstance(when, str):
-            continue
-        if kind == "session_meta" and me is None:
-            me, cwd, start = p.get("id"), p.get("cwd"), seconds(when)
-            source = p.get("source")
-            if isinstance(source, dict) and isinstance(source.get("subagent"), dict):
-                spawn = source["subagent"].get("thread_spawn")
-                src.parent = word(spawn.get("parent_thread_id")) or None if isinstance(spawn, dict) else None
-            if p.get("forked_from_id"):
-                copied = totals_of(find(p["forked_from_id"]) or "")
-        elif kind == "turn_context":
-            model, cwd = p.get("model") or model, p.get("cwd") or cwd
-        elif kind == "token_usage_record" and isinstance(p.get("usage"), dict):
-            if p.get("thread_id") == me and p.get("response_id") not in seen:
-                seen.add(p.get("response_id"))
-                records.append((when, p.get("model") or model, cwd, p["usage"], fast))
-        elif kind == "event_msg" and p.get("type") == "thread_settings_applied" and isinstance(p.get("thread_settings"), dict):
-            fast = p["thread_settings"].get("service_tier") in ("priority", "fast")  # two names for the same
-        elif kind == "event_msg" and p.get("type") == "token_count":
-            if isinstance(p.get("rate_limits"), dict):
-                at = seconds(when) * 1000
-                src.limits = [{"agent": "codex", "minutes": w["window_minutes"], "percent": number(w.get("used_percent")), "resets": number(w.get("resets_at")) * 1000 or None, "at": at}
-                              for w in (p["rate_limits"].get("primary"), p["rate_limits"].get("secondary")) if isinstance(w, dict) and number(w.get("window_minutes"))]
-            info = p.get("info")
-            if not isinstance(info, dict) or not isinstance(info.get("last_token_usage"), dict):
+        try:
+            p, when, kind = o.get("payload"), o.get("timestamp"), o.get("type")
+            if not isinstance(p, dict) or not isinstance(when, str):
                 continue
-            total = info.get("total_token_usage")
-            if copied and total == copied[0]:  # a fork begins with its parent's history
-                copied.pop(0)
+            if kind == "session_meta" and me is None:
+                me, cwd, start = p.get("id"), p.get("cwd"), seconds(when)
+                source = p.get("source")
+                if isinstance(source, dict) and isinstance(source.get("subagent"), dict):
+                    spawn = source["subagent"].get("thread_spawn")
+                    src.parent = word(spawn.get("parent_thread_id")) or None if isinstance(spawn, dict) else None
+                if p.get("forked_from_id"):
+                    copied, forked = totals_of(find(p["forked_from_id"]) or ""), True
+                    orphan = not copied and known is None
+            elif kind == "turn_context":
+                model, cwd = p.get("model") or model, p.get("cwd") or cwd
+            elif kind == "token_usage_record" and isinstance(p.get("usage"), dict):
+                if p.get("thread_id") == me and p.get("response_id") not in seen:
+                    seen.add(p.get("response_id"))
+                    records.append((when, p.get("model") or model, cwd, p["usage"], fast))
+            elif kind == "event_msg" and p.get("type") == "thread_settings_applied" and isinstance(p.get("thread_settings"), dict):
+                fast = p["thread_settings"].get("service_tier") in ("priority", "fast")  # two names for the same
+            elif kind == "event_msg" and p.get("type") == "token_count":
+                if isinstance(p.get("rate_limits"), dict):
+                    at = seconds(when) * 1000
+                    main = p["rate_limits"].get("limit_id") in (None, "codex")  # others are for single models
+                    if main or not (src.limits and src.limits[0]["main"]):
+                        src.limits = [{"main": main, "agent": "codex", "minutes": w["window_minutes"], "percent": number(w.get("used_percent")), "resets": number(w.get("resets_at")) * 1000 or None, "at": at}
+                                      for w in (p["rate_limits"].get("primary"), p["rate_limits"].get("secondary")) if isinstance(w, dict) and number(w.get("window_minutes"))]
+                info = p.get("info")
+                if not isinstance(info, dict) or not isinstance(info.get("last_token_usage"), dict):
+                    continue
+                total = info.get("total_token_usage")
+                if copied and total == copied[0]:  # a fork begins with its parent's history
+                    copied.pop(0)
+                elif forked and (src.copied < (known or 0) or (orphan and seconds(when) - start < 2)):
+                    pass
+                else:
+                    copied = orphan = None
+                if copied is not None:
+                    src.copied += 1
+                    before = total
+                    continue
+                if total != before:
+                    events.append((when, model, cwd, info["last_token_usage"], fast))
                 before = total
-                continue
-            copied = None
-            if total != before:
-                events.append((when, model, cwd, info["last_token_usage"], fast))
-            before = total
-        elif kind == "response_item" and p.get("type") == "message" and p.get("role") == "user":
-            for part in p.get("content") or []:
-                m = SKILL.match(part.get("text") or "") if isinstance(part, dict) and isinstance(part.get("text"), str) else None
-                if m:
-                    skills.append((when, m[1].strip()))
-    forked = copied is not None
+            elif kind == "response_item" and p.get("type") == "message" and p.get("role") == "user":
+                for part in p.get("content") or []:
+                    m = SKILL.match(part.get("text") or "") if isinstance(part, dict) and isinstance(part.get("text"), str) else None
+                    if m:
+                        skills.append((when, m[1].strip()))
+        except ODD:
+            src.bad = True
     # Older versions had no records; a session that was continued by a newer one has them only for its later part.
     first = records[0][0] if records else "~"
     for when, model, cwd, u, fast in [e for e in events if e[0] < first] + records:
-        src.add(when, model, cwd, codex_counts(u), number(u.get("input_tokens")) > LONG["codex"], fast)
+        try:
+            src.add(when, model, cwd, codex_counts(u), number(u.get("input_tokens")) > LONG["codex"], fast)
+        except ODD:
+            src.bad = True
     for when, name in skills:
-        if not (forked and seconds(when) - start < 2):
-            src.skill(when, name)
+        try:
+            if not (forked and seconds(when) - start < 2):
+                src.skill(when, name)
+        except ODD:
+            src.bad = True
 
 
 def jsonl_files(agent):
@@ -228,8 +251,12 @@ def codex_id(path):
     return m[1] if m else os.path.basename(path)[:-6]
 
 
-def read_files(agent, sources, paths):
-    """Reads the files that changed. Gives whether all were."""
+def replies(source):
+    return sum(r["replies"] for r in source["rows"])
+
+
+def read_files(agent, sources, paths, refused):
+    """Reads the files that changed. Gives whether all were. `refused`: gets those that may not be read."""
     name = codex_id if agent == "codex" else lambda f: os.path.basename(f)[:-6]
     found = {}
     for f in jsonl_files(agent):
@@ -252,16 +279,22 @@ def read_files(agent, sources, paths):
         src = Source(agent, session)
         try:
             if agent == "codex":
-                read_codex(path, src, paths.get)
+                read_codex(path, src, paths.get, (old or {}).get("copied"))
             else:
                 read_claude(path, src)
                 helper = re.search(r"/([^/]+)/subagents/", path)
                 src.parent = helper[1] if helper else None
+        except FileNotFoundError:
+            continue  # it went away: what was known stays
         except OSError:
-            continue  # it went away, or may not be read: what was known stays
-        except (ValueError, TypeError, KeyError, AttributeError):
+            refused.add(key)
+            continue
+        except ODD:
             src.bad = True
-        sources[key] = src.saved(size, mtime)
+        new = src.saved(size, mtime)
+        if old and replies(new) < replies(old):  # emptied or damaged: these files only ever grow
+            new = {**old, "size": size, "mtime": mtime, "bad": src.bad}
+        sources[key] = new
     return found, True
 
 
@@ -282,7 +315,7 @@ def read_opencode(sources):
     db = open_opencode()
     tables = {n for (n,) in db.execute("select name from sqlite_master where type = 'table'")}
     since, titles, have = (START - KEEP) * 1000, {}, set()
-    J = "json_extract(data, '$.%s')"
+    J = "json_extract(case when json_valid(data) then data end, '$.%s')"
     for new in (True, False):
         table, messages, parts = ("session_v2", "session_message", "session_part") if new else ("session", "message", "part")
         if not {table, messages} <= tables:
@@ -431,11 +464,11 @@ def load(args):
 
 
 def count(path, sources, before, harness):
-    agents, whole, paths, skipped, titles = {}, True, {}, 0, {}
+    agents, whole, paths, refused, titles = {}, True, {}, set(), {}
     for agent in ("claude-code", "codex"):
-        found, all_read = read_files(agent, sources, paths)
+        found, all_read = read_files(agent, sources, paths, refused)
         whole = whole and all_read
-        skipped += sum(1 for s in found if (sources.get(f"{agent}:{s}") or {}).get("bad"))
+        refused |= {f"{agent}:{s}" for s in found if (sources.get(f"{agent}:{s}") or {}).get("bad")}
         agents[agent] = "ok" if found else "none"
     if os.path.exists(OPENCODE):
         try:
@@ -470,12 +503,13 @@ def count(path, sources, before, harness):
     latest = {}
     for s in sources.values():
         for w in s["limits"]:
-            if w["at"] > latest.get("at", 0):
-                latest = {"at": w["at"], "all": s["limits"]}
+            rank = (w["main"], w["at"])
+            if rank > latest.get("rank", (False, 0)):
+                latest = {"rank": rank, "all": [{k: v for k, v in l.items() if k != "main"} for l in s["limits"]]}
     return {
         "rows": sorted(rows, key=lambda r: (r["day"], r["agent"], r["session"], r["model"], r["long"], r["fast"], r["cwd"])), "sessions": dict(sorted(sessions.items())),
         "skills": sorted((k for s in sources.values() for k in s["skills"] if k["day"] >= shown), key=lambda k: (k["day"], k["agent"], k["name"])),
-        "limits": claude_limits() + latest.get("all", []), "tasks": tasks(harness), "skipped": skipped, "agents": agents, **({} if whole else {"partial": True}),
+        "limits": claude_limits() + latest.get("all", []), "tasks": tasks(harness), "skipped": len(refused), "agents": agents, **({} if whole else {"partial": True}),
     }
 
 

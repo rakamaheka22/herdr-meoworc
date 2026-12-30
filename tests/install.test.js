@@ -139,3 +139,9 @@ test("fails clearly without a Herdr folder, and on an unknown option", () => {
   assert.ok(!existsSync(missing));
   assert.equal(run(herdrHome(), ["--force"]).status, 1);
 });
+
+test("uninstall says that the saved numbers go too", () => {
+  const home = herdrHome();
+  run(home);
+  assert.match(run(home, ["--uninstall"]).stdout, /saved Ringkasan numbers/);
+});
