@@ -1,7 +1,8 @@
 import { View } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { props } from "herdr";
-import { ActiveCard, ActivityCard, AgentsCard, FinishedCard, TerminalHead } from "./cards.js";
+import { MyPullsCard, SprintCard } from "./board-lists.js";
+import { ActivityCard, AgentsCard, TerminalHead } from "./cards.js";
 import { PaneHeader } from "./pane.js";
 import { InboxPage } from "./inbox.js";
 import { IssuesPage } from "./issue.js";
@@ -16,7 +17,7 @@ import { TopBar } from "./topbar.js";
 // Each block of the layout shows one part of this mod.
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
-  agents: AgentsCard, active: ActiveCard, finished: FinishedCard, activity: ActivityCard,
+  agents: AgentsCard, sprint: SprintCard, pulls: MyPullsCard, activity: ActivityCard,
   inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, stats: StatsPage, setup: Setup, preview: Preview,
 };
 

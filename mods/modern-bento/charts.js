@@ -3,22 +3,10 @@ import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 
 export const KIND = {
-  working: { label: "Working", bg: C.lavender, fg: C.charcoal },
-  needs: { label: "Needs you", bg: C.lime, fg: C.charcoal },
-  idle: { label: "Idle", bg: C.charcoal, fg: C.card },
+  working: { label: "Working", bg: C.lavender },
+  needs: { label: "Needs you", bg: C.lime },
+  idle: { label: "Idle", bg: C.charcoal },
 };
-
-/** Overlapping circles placed by model.bubbles(), each ringed in the card's white. */
-export function bubbleChart(items) {
-  return div().relative().size_full().children(items.map(({ kind, value, x, y, r }) => {
-    const { label, bg, fg } = KIND[kind];
-    // Two circles, not a border: a border lets the fill bleed through at its outer edge.
-    return h_flex().absolute().left(x - r).top(y - r).size(r * 2).items_center().justify_center().rounded_full().bg(C.card)
-      .child(v_flex().size(r * 2 - 6).items_center().justify_center().rounded_full().bg(bg).text_color(fg)
-        .child(div().text_size(Math.max(16, r * 0.62)).line_height(1.1).font_medium().child(String(value)))
-        .when(r >= 40, (el) => el.child(div().text_size(12).opacity(0.75).child(label))));
-  }));
-}
 
 export function pillBar(fraction, color) {
   return div().h(10).w_full().flex_none().rounded_full().bg(C.soft)

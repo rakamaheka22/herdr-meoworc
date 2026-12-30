@@ -12,7 +12,7 @@ import { face } from "./avatar.js";
 import { previewOpen, togglePreview } from "./preview.js";
 import { findNode, icon, page, stop } from "./ui.js";
 
-const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
+const ACTIVITY_NEEDS = 1250; // px of canvas, below which the pull requests need the room more
 
 const PREVIEW = 452; // px the preview takes, with the gap
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { jiraProblem, LIST_FIELDS, readIssue, readTickets, TICKETS } from "../mods/modern-bento/jira-model.js";
+import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/modern-bento/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
@@ -123,3 +123,32 @@ test("one ticket: nothing else is asked for, and errors are said", async () => {
   assert.match(jiraProblem((await jira(["issue", "ABC-404"], { say: "missing" })).answer), /404/);
   assert.match(jiraProblem((await jira(["issue", "ABC-1"], { say: "odd" })).answer), /could not be read/);
 });
+
+test("the running sprint comes with its name, from whichever field holds it", async () => {
+  const { answer, log } = await jira(["sprint", "summary,status,updated", SPRINT]);
+  assert.deepEqual([log[0].readOnly, log[0].tools], ["true", "jira_search,jira_search_fields"]);
+  assert.equal(log[2].a.fields, "summary,status,updated,customfield_10023");
+  const { sprint } = readSprint(answer, Date.parse("2026-12-30T12:00:00Z"));
+  assert.deepEqual([sprint.names, sprint.items.map((i) => [i.key, i.phase])], [["Web 2026 Q4 S7"], [["ABC-2", "doing"], ["ABC-1", "todo"], ["ABC-3", "done"]]]);
+  assert.match(SPRINT, /openSprints\(\)/);
+});
+test("sprints nobody closed are not the current one", () => {
+  const at = (iso) => Date.parse(iso), t = (n, ...sprint) => ({ key: `ABC-${n}`, browse_url: `${SITE}/browse/ABC-${n}`, summary: "x", sprint });
+  const s = (name, startDate, endDate, state = "active") => ({ name, state, startDate, endDate });
+  const old = s("Old", "2025-09-15T02:00:00Z", "2025-09-25T02:00:00Z"), now = s("Now", "2026-12-21T02:00:00Z", "2027-01-03T02:00:00Z"), side = s("Side", "2026-12-28T02:00:00Z", "2027-01-08T02:00:00Z");
+  const read = (when, ...issues) => { const { sprint } = readSprint({ ok: true, site: SITE, lists: [{ issues }] }, at(when)); return [sprint.names, sprint.items.map((i) => i.key).sort()]; };
+  const all = [t(1, old), t(2, old), t(3, old, now), t(4, now), t(5, side), t(6)];
+  assert.deepEqual(read("2026-12-30T00:00:00Z", ...all), [["Now", "Side"], ["ABC-3", "ABC-4", "ABC-5"]]);
+  assert.deepEqual(read("2027-01-20T00:00:00Z", ...all), [["Side"], ["ABC-5"]]); // late to be closed
+  assert.deepEqual(read("2026-12-30T00:00:00Z", t(1, s("Bare", null, null)), t(2)), [["Bare"], ["ABC-1"]]);
+});
+test("without that field the tickets still come", async () => {
+  const { answer, log } = await jira(["sprint", "summary,status", SPRINT], { say: "nofields" });
+  assert.equal(log[2].a.fields, "summary,status");
+  assert.deepEqual([readSprint(answer).sprint.names, readSprint(answer).sprint.items.length], [[], 5]);
+  assert.deepEqual(readSprint({ ok: false, problem: "time" }), {});
+  const failed = (await jira(["sprint", "summary", SPRINT], { say: "auth" })).answer;
+  assert.match(jiraProblem(failed), /token/);
+});
+test("a sprint's name is short where it can be", () =>
+  assert.deepEqual(["Web 2026 Q4 S7", "Q1S12", "Sprint 12", "Mango", ""].map(sprintLabel), ["Sprint Q4S7", "Sprint Q1S12", "Sprint 12", "Sprint Mango", "Current sprint"]));

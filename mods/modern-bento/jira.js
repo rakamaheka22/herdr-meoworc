@@ -2,7 +2,7 @@
 import { appHome, exec, setShared, shared } from "herdr";
 import { countArrivals } from "./arrivals.js";
 import { sites } from "./ui.js";
-import { jiraProblem, LIST_FIELDS, readIssue, readTickets, TICKETS } from "./jira-model.js";
+import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, TICKETS } from "./jira-model.js";
 import { jiraDone, jiraItems, jiraNews } from "./news.js";
 import { savePicked } from "./picked.js";
 
@@ -15,22 +15,27 @@ const NEWS = "modern-bento.news"; // ids, statuses and times only
 const known = () => shared(NEWS)?.jira ?? null;
 const remember = (jira) => { if (jira !== known()) setShared(NEWS, { ...shared(NEWS), jira }); };
 
-async function load(pages, fields, queries, names) {
+async function load(args, read) {
   try {
-    const answer = await run("search", String(pages), fields, ...queries);
+    const answer = await run(...args);
     if (/^https:\/\/[^/@\s]+(\/[^@\s]*)?$/.test(answer.site ?? "")) sites.add(site = answer.site);
-    return { answer, lists: readTickets(answer, names), problem: jiraProblem(answer) };
+    return { answer, lists: read(answer), problem: jiraProblem(answer) };
   } catch (e) {
     return { lists: {}, problem: jiraProblem(e instanceof Error ? e : new Error(String(e))) };
   }
 }
 
+const search = (pages, fields, queries, names) => load(["search", String(pages), fields, ...queries], (answer) => readTickets(answer, names));
+
+/** A load for a Feed: the Board's sprint. */
+export const sprint = () => load(["sprint", "summary,status,issuetype,updated", SPRINT], readSprint);
+
 /** A load for a Feed: the Issue page's three lists. */
-export const tickets = () => load(1, LIST_FIELDS, Object.values(TICKETS), Object.keys(TICKETS));
+export const tickets = () => search(1, LIST_FIELDS, Object.values(TICKETS), Object.keys(TICKETS));
 
 /** A load for a Feed: all the person's tickets, without texts, to see what is new. */
 export async function ticketNews() {
-  const r = await load(4, "summary,status,priority,issuetype,updated", [TICKETS.assigned], ["news"]);
+  const r = await search(4, "summary,status,priority,issuetype,updated", [TICKETS.assigned], ["news"]);
   const list = r.lists.news;
   // An empty answer may also be a hiccup: taking it as true would make every ticket new again later.
   if (list?.items.length) {
@@ -55,7 +60,7 @@ export async function oneTicket(key) {
 export async function pickTicket(item) {
   let full = item;
   if (!item.body) { // the news come without texts
-    const r = await load(1, LIST_FIELDS, [`key = ${item.key}`], ["one"]);
+    const r = await search(1, LIST_FIELDS, [`key = ${item.key}`], ["one"]);
     full = r.lists.one?.items.find((t) => t.key === item.key);
     if (!full) throw new Error(r.problem ?? `Jira did not give ${item.key}.`);
   }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
-  counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
+  counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, stamp, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
 
@@ -136,19 +136,6 @@ test("tab changes on Work open nothing", () =>
 test("closing the last tab opens nothing", () =>
   assert.deepEqual(walk(["board", "a", "a"], ["board", null, null]), [null, null]));
 
-test("bubbles skips zero counts, stays inside the box, and the largest count is the largest", () => {
-  assert.deepEqual(bubbles({ total: 0, working: 0, needs: 0, idle: 0 }, 300, 200), []);
-  for (const [w, h] of [[300, 220], [180, 120], [500, 160]]) {
-    const list = bubbles({ total: 8, working: 5, needs: 1, idle: 2 }, w, h);
-    assert.deepEqual(list.map((b) => b.kind), ["working", "idle", "needs"]);
-    for (const b of list) {
-      assert.ok(b.x - b.r > -0.01 && b.x + b.r < w + 0.01 && b.y - b.r > -0.01 && b.y + b.r < h + 0.01, JSON.stringify([w, h, b]));
-    }
-    assert.ok(list[0].r > list[1].r && list[1].r > list[2].r);
-  }
-  assert.deepEqual(bubbles({ total: 2, working: 0, needs: 0, idle: 2 }, 300, 200).map((b) => b.kind), ["idle"]);
-});
-
 test("shortcut shows the first binding the way the platform writes it", () => {
   assert.equal(shortcut("shift-cmd-p", true), "⇧⌘P");
   assert.equal(shortcut("cmd-shift-p", true), "⇧⌘P");
@@ -168,25 +155,6 @@ test("inkOn picks the readable ink for a program's background", () => {
   assert.equal(inkOn("#D4EE5B"), "dark");
   assert.equal(inkOn("#002b36"), "light");
   assert.equal(inkOn("#0000ff"), "light");
-});
-
-test("no bubble covers another's number, even when all are equal", () => {
-  for (const c of [[1, 1, 1], [5, 1, 5], [1, 5, 1], [2, 9, 9], [9, 1, 1]]) {
-    const list = bubbles({ total: 1, working: c[0], needs: c[1], idle: c[2] }, 360, 400);
-    list.forEach((under, i) => list.slice(i + 1).forEach((over) => {
-      const apart = Math.hypot(under.x - over.x, under.y - over.y);
-      assert.ok(apart >= over.r + under.r * 0.45, `${c}: ${over.kind} over ${under.kind}`);
-    }));
-  }
-});
-
-test("neighbouring bubbles overlap slightly whatever their sizes", () => {
-  for (const c of [[3, 1, 1], [1, 1, 1], [9, 1, 4], [0, 1, 6], [4, 1, 0]]) {
-    const list = bubbles({ total: 1, working: c[0], needs: c[1], idle: c[2] }, 360, 300);
-    list.forEach((a, i) => list.slice(i + 1).forEach((b) => {
-      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r, `${c}: ${a.kind} and ${b.kind}`);
-    }));
-  }
 });
 
 // Terminals without a pane: helpers an agent started, or ones sent to the background.
@@ -380,4 +348,11 @@ test("the coordinator has its name in every list, whatever its tab was called", 
   const names = (lead) => workerRows(spaces, [pane], [], [], workers([agent], [pane], spaces, lead)).filter((r) => r.kind === "tab").map((r) => [r.name, r.place, r.task]);
   assert.deepEqual(names("t1"), [["C.A.T", "", "Plan the week"]]);
   assert.deepEqual(names(null), [["Coordinator", "Coordinator", "Plan the week"]]);
+});
+
+test("a time stamp has the day and time, and the year when it is another", () => {
+  const now = new Date(2026, 11, 30, 9).getTime();
+  assert.equal(stamp(new Date(2026, 11, 29, 14, 5).getTime(), now), "29 Dec, 14:05");
+  assert.equal(stamp(new Date(2025, 0, 2, 3, 4).getTime(), now), "2 Jan 2025, 03:04");
+  assert.equal(stamp(0, now), "");
 });

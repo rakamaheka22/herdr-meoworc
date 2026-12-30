@@ -2,6 +2,7 @@
 """Reads Jira, or posts one comment, through the mcp-atlassian server in the person's OpenCode settings.
 
   jira.py search <pages> <fields> <jql>...    up to 50 tickets a page
+  jira.py sprint <fields> <jql>                the same, with each ticket's sprints
   jira.py issue <KEY>                         its text and comments
   jira.py comment <KEY> <text>
 
@@ -99,8 +100,8 @@ class Server:
         self.ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "modern-bento", "version": "1"}})
         self.send({"method": "notifications/initialized"})
 
-    def call(self, arguments):
-        result = self.ask("tools/call", {"name": self.tool, "arguments": arguments})
+    def call(self, arguments, tool=None):
+        result = self.ask("tools/call", {"name": tool or self.tool, "arguments": arguments})
         text = "".join(c.get("text", "") for c in result.get("content", []) if isinstance(c, dict))
         if result.get("isError"):
             code, sure = verdict(text)
@@ -129,6 +130,20 @@ def search(server, pages, fields, jql):
     return {"issues": issues, "more": bool(token)}
 
 
+def sprint_field(server):
+    """Each Jira has its own number for the field that holds a ticket's sprints."""
+    try:
+        for f in json.loads(server.call({"keyword": "sprint", "limit": 20}, "jira_search_fields")):
+            if str((f.get("schema") or {}).get("custom")).endswith(":gh-sprint") and re.fullmatch(r"customfield_\d+", f["id"]):
+                return f["id"]
+    except Problem as p:
+        if p is late or p.code != "said":
+            raise
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None  # the tickets come without it
+
+
 def main(args):
     server = None
     try:
@@ -147,6 +162,17 @@ def main(args):
             if wrong and not any(lists):
                 raise wrong
             return {"site": server.site, "lists": lists, **({"problem": wrong.code, "detail": hide(wrong.detail)} if wrong else {})}
+        if args[:1] == ["sprint"] and len(args) == 3:
+            server = Server("jira_search,jira_search_fields", False)
+            server.tool = "jira_search"
+            server.open()
+            field = sprint_field(server)
+            found = search(server, 4, ",".join([args[1], *([field] if field else [])]), args[2])
+            for issue in found["issues"]:
+                value = issue.pop(field, None) if field and isinstance(issue, dict) else None
+                if isinstance(value, dict) and isinstance(value.get("value"), list):
+                    issue["sprint"] = [{k: s.get(k) for k in ("name", "state", "startDate", "endDate")} for s in value["value"] if isinstance(s, dict)]
+            return {"site": server.site, "lists": [found]}
         if args[:1] == ["issue"] and len(args) == 2 and KEY.fullmatch(args[1]):
             server = Server("jira_get_issue", False)
             server.open()
@@ -172,7 +198,7 @@ def main(args):
                     p.sure = False
                 raise
             return {}
-        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | issue <KEY> | comment <KEY> <text>")
+        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | sprint <fields> <jql> | issue <KEY> | comment <KEY> <text>")
     finally:
         if server:
             server.stop()

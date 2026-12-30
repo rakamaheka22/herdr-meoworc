@@ -2,8 +2,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, run, shared } from "herdr";
 import { C } from "./palette.js";
-import { bubbles, byUrgency, counts, dots, paneName, today } from "./model.js";
-import { bubbleChart, dotMatrix, KIND, pillBar } from "./charts.js";
+import { byUrgency, counts, dots, paneName, today } from "./model.js";
+import { dotMatrix, KIND, pillBar } from "./charts.js";
 import { todayLine } from "./stats-model.js";
 import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
@@ -11,15 +11,14 @@ import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { face } from "./avatar.js";
 import { cardHeader, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
-const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
+export const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
 
 const metric = (value, unit, size = 38) => h_flex().items_end().gap(6)
   .child(div().text_size(size).line_height(1).font_medium().child(String(value)))
   .child(div().pb(3).text_size(13).text_color(C.label).child(unit));
 
-export class AgentsCard extends Sized {
+export class AgentsCard {
   constructor(cx) {
-    super();
     this.commits = new Commits(cx);
     this.feed = usageFeed(cx, () => page() === "board");
   }
@@ -57,30 +56,22 @@ export class AgentsCard extends Sized {
         .tooltip("Open Overview").accessibility_label(`${spent}. Open Overview`).on_click(() => showPage("stats")).child((spent ?? "").split(" + ")[0]))))
       .when(Boolean(spent?.includes(" + ")), (el) => el.child(div().flex_none().px(8).pb(4).text_size(11.5).text_color(C.label).child(`+ ${spent?.split(" + ").slice(1).join(" + ")}`)));
     if (!count.total) {
-      return body.child(v_flex().flex_1().min_h(190).items_center().justify_center().gap(14)
+      return body.child(v_flex().flex_1().min_h(120).items_center().justify_center().gap(10)
         .child(div().text_size(18).font_medium().child("No agents running"))
         .child(div().text_size(13).text_color(C.label).child("Start one and its status shows up here."))
         .child(pill("agents-new", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker })))
         .when(rows.length > 0, (el) => el.child(list.flex_1()));
     }
-    const { width, height } = this.size ?? { width: 0, height: 0 };
-    return body.child(div().flex_none().px(6).pt(12).child(metric(count.total, count.total === 1 ? "agent" : "agents", 42)))
-      .child(this.measure(div().id("bubbles").flex_1().min_h(110).max_h(190).my(8)).child(bubbleChart(bubbles(count, width, height))))
+    return body.child(div().id("agents-active").flex_none().px(6).pt(6).pb(10).tooltip("Agents that work now, of all agents").child(metric(count.working, `of ${count.total} ${count.total === 1 ? "agent" : "agents"}`)))
       .child(h_flex().flex_none().px(6).pb(10).gap(14).children(["working", "needs", "idle"].map((k) => this.share(k, count))))
       .child(list.flex_1());
   }
 }
 
-export class ActiveCard {
-  render() {
-    const count = counts(everyone());
-    return card().justify_between().child(cardHeader("Active", "bolt"))
-      .child(div().px(6).pb(2).child(metric(count.working, `of ${count.total}`)));
-  }
-}
+const COUNTING = "Counts while this layout is open";
 
-/** The two recorded cards turn over at midnight even when nothing else changes. */
-class Daily extends Sized {
+export class ActivityCard extends Sized {
+  /** It turns over at midnight even when nothing else changes. */
   constructor(cx) {
     super();
     this.day = new Date().getDate();
@@ -91,26 +82,8 @@ class Daily extends Sized {
     });
   }
 
-  read() {
-    const day = today(shared(HISTORY), Date.now());
-    return { ...day, empty: day.buckets.every((n) => n === 0) };
-  }
-}
-
-const COUNTING = "Counts while this layout is open";
-
-export class FinishedCard extends Daily {
   render() {
-    const { finished, empty } = this.read();
-    return card().justify_between().child(cardHeader("Finished", "check"))
-      .child(div().id("finished").px(6).pb(2).tooltip(COUNTING).child(metric(finished, "today"))
-        .when(empty, (el) => el.child(div().pt(4).text_size(11.5).text_color(C.label).truncate().child(COUNTING))));
-  }
-}
-
-export class ActivityCard extends Daily {
-  render() {
-    const { buckets, empty } = this.read();
+    const { buckets } = today(shared(HISTORY), Date.now()), empty = buckets.every((n) => n === 0);
     const { width, height } = this.size ?? { width: 0, height: 0 };
     // 12 columns with gaps, 7 rows with thirds between: whichever runs out first.
     const dot = Math.max(4, Math.min(18, Math.floor(Math.min(width / 17, height / 9))));

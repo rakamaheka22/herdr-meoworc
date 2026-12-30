@@ -14,6 +14,10 @@ export const PULLS = `query {
 fragment f on PullRequest { ${COMMON} isDraft additions deletions reviewDecision mergeable
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
 
+/** For the Board: all the person's open pull requests, drafts too. */
+export const MINE = `query { ${search("mine", "is:pr author:@me sort:updated-desc")} }
+fragment f on PullRequest { ${COMMON} isDraft reviewDecision labels(first: 10) { nodes { name color } } latestReviews(first: 20) { nodes { state } } }`;
+
 /** The quiet ones are asked for by date: among the 50 newest there may be none. */
 export const issues = (now, before = new Date(now - QUIET).toISOString().replace(/\.\d+/, "")) => `query {
   ${search("assigned", "is:issue assignee:@me")}
@@ -62,6 +66,21 @@ export function readPulls(data) {
       drafts: list(data.mine, mine.filter((i) => i.draft).sort(newest)),
     }),
   };
+}
+
+/** GitHub makes no decision where a repository asks for no review, so there the reviews count. */
+function review({ reviewDecision, latestReviews }) {
+  const said = (state) => latestReviews?.nodes?.some((r) => r?.state === state);
+  if (reviewDecision === "CHANGES_REQUESTED" || (!reviewDecision && said("CHANGES_REQUESTED"))) return "changes";
+  return reviewDecision === "APPROVED" || (!reviewDecision && said("APPROVED")) ? "approved" : "waiting";
+}
+
+export function readMine(data) {
+  if (!data?.mine?.nodes) return {};
+  return { mine: list(data.mine, data.mine.nodes.filter(usable).map((n) => ({
+    ...common(n), draft: n.isDraft === true, review: review(n),
+    labels: (n.labels?.nodes ?? []).filter((l) => l?.name).map((l) => ({ name: l.name, color: /^[0-9a-f]{6}$/i.test(l.color) ? `#${l.color}` : null })),
+  })).sort(newest)) };
 }
 
 export function readIssues(data) {

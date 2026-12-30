@@ -18,6 +18,12 @@ test("pages holds every page, starting on the board", () => {
   assert.deepEqual([pages.type, pages.active, pages.children.map((c) => c.id)], ["stack", "board", ["board", "inbox", "pr", "issue", "kanban", "stats", "work"]]);
 });
 
+test("the Board has the sprint below the agents, and the pull requests above the terminal", () => {
+  const board = nodes(layout()).find((n) => n.id === "board"), [left, right] = board.children;
+  assert.deepEqual(left.children.map((c) => c.content.props.part), ["agents", "sprint"]);
+  assert.deepEqual([right.children[0].children.map((c) => c.id), right.children[1].id], [["card-pulls", "card-activity"], "card-terminal"]);
+});
+
 test("the preview stands beside every page, and starts closed", () => {
   const body = nodes(layout()).find((n) => n.id === "body");
   assert.deepEqual([body.type, body.children.map((c) => c.id), body.children[1].hidden], ["row", ["pages", "preview"], true]);

@@ -16,6 +16,12 @@ function call({ name, arguments: a }) {
   if (SAY === "gateway") return text(`504 Server Error: Gateway Timeout for url: ${JIRA_URL}/rest/api/3/issue/${a.issue_key}/comment`, true);
   if (SAY === "missing") return text(`404 Client Error for url: ${JIRA_URL}/issue/${a.issue_key}`, true);
   if (SAY === "forbidden") return text("403 Forbidden: no permission to comment", true);
+  if (name === "jira_search_fields") return SAY === "nofields" ? text("Unknown tool", true) : text([{ id: "customfield_1", name: "ID_Sprint", schema: { custom: "x:textfield" } }, { id: "customfield_10023", name: "Sprint", schema: { custom: "com.pyxis.greenhopper.jira:gh-sprint" } }]);
+  if (a.jql?.includes("openSprints")) {
+    const sprint = (...all) => (a.fields.includes("customfield_10023") ? { customfield_10023: { value: all.map(([name, state, startDate, endDate]) => ({ name, state, startDate, endDate, goal: "x" })) } } : {});
+    const now = ["Web 2026 Q4 S7", "active", "2026-12-21T02:55:05.187Z", "2027-01-03T16:30:00.000Z"], old = ["Web 2025 Q3 S7", "active", "2025-09-15T02:00:00.000Z", "2025-09-25T02:00:00.000Z"];
+    return text({ issues: [issue("ABC-3", { status: { name: "Deployed", category: "Done" }, ...sprint(now) }), issue("ABC-1", sprint(["Web 2026 Q4 S6", "closed"], now)), issue("ABC-2", { status: { name: "Dev Done", category: "In Progress" }, ...sprint(old, now) }), issue("ABC-4", sprint(old)), issue("ABC-5", sprint(old))] });
+  }
   if (name === "jira_get_issue") return text({ ...issue(a.issue_key), comments: Array.from({ length: 25 }, (_x, i) => ({ id: String(i), body: `Comment ${25 - i}`, author: { display_name: i % 2 ? "Mia" : "Noor", name: "x" }, created: `2026-01-${String(25 - i).padStart(2, "0")} 03:04:05 UTC` })) });
   if (name === "jira_add_comment") return text({ id: "9" });
   if (SAY === "half" && a.jql.startsWith("reporter")) return text("Error: a hiccup", true);

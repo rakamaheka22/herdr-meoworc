@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, filesUrl, issues, problem, pullQuery, PULLS, readPull, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
+import { feedStep, filesUrl, issues, MINE, problem, pullQuery, PULLS, readPull, readIssues, readMine, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();
@@ -124,3 +124,18 @@ test("the details of a pull request, newest commit first", () => {
   assert.equal(readPull({ repository: null }), null);
 });
 test("review opens the changed files", () => assert.equal(filesUrl({ url: "https://github.com/team/web/pull/40" }), "https://github.com/team/web/pull/40/files"));
+
+test("the Board's list holds every open pull request of the person, newest first, with labels", () => {
+  assert.match(MINE, /is:open archived:false is:pr author:@me/);
+  assert.ok(!/mutation/.test(MINE));
+  const labels = { nodes: [{ name: "web", color: "0e8a16" }, { name: "odd", color: "red;" }, null] };
+  const { mine } = readMine({ mine: { issueCount: 60, nodes: [pull({ number: 31, updatedAt: at(5) }), pull({ number: 32, isDraft: true, labels, updatedAt: at(2) }), {}] } });
+  assert.deepEqual([mine.items.map((i) => i.number), mine.total, mine.items[0].draft], [[32, 31], 60, true]);
+  assert.deepEqual([mine.items[0].labels, mine.items[1].labels], [[{ name: "web", color: "#0e8a16" }, { name: "odd", color: null }], []]);
+  assert.deepEqual(readMine({ mine: null }), {});
+});
+test("approved is said also where a repository asks for no review", () => {
+  const said = (reviewDecision, ...states) => readMine({ mine: { nodes: [pull({ reviewDecision, latestReviews: { nodes: states.map((state) => ({ state })) } })] } }).mine.items[0].review;
+  assert.deepEqual([said("APPROVED"), said("CHANGES_REQUESTED", "APPROVED"), said("REVIEW_REQUIRED", "APPROVED"), said(null, "APPROVED", "COMMENTED"), said(null, "APPROVED", "CHANGES_REQUESTED"), said(null, "COMMENTED"), said(null)],
+    ["approved", "changes", "waiting", "approved", "changes", "waiting", "waiting"]);
+});

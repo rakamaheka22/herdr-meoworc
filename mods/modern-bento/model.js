@@ -85,6 +85,14 @@ export function ago(ms, now) {
   return min < 1 ? "now" : min < 60 ? `${min}m` : min < 48 * 60 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "29 Dec, 14:05", in the person's own time zone. */
+export function stamp(ms, now) {
+  if (!ms) return "";
+  const d = new Date(ms), year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}, ${[d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":")}`;
+}
+
 const look = (program) => ({ icon: program?.icon ?? null, tint: program?.tint ?? true });
 
 /** Every agent that has a pane, with what the lists show about it. `lead`: the coordinator's address. */
@@ -190,36 +198,6 @@ export function pageStep(state, { page, tab, agentTab, agentTabs, tabs }) {
 
   const moved = !tab || ended || tab === state.settle || (first && tab === agentTab);
   return { state: next(null), open: moved ? null : tab };
-}
-
-const BUBBLE_ORDER = ["working", "idle", "needs"]; // left, right, below; later ones draw on top
-const TOUCH = 0.94; // of the two radii: neighbours overlap a little
-const SMALLEST = 0.4, LARGEST_PX = 96;
-
-/** Touching circles whose area follows the counts, as large as the box allows. */
-export function bubbles(count, width, height) {
-  const kinds = BUBBLE_ORDER.filter((k) => count[k] > 0);
-  if (!kinds.length || width <= 0 || height <= 0) return [];
-  const max = Math.max(...kinds.map((k) => count[k]));
-  const out = kinds.map((kind) => ({ kind, value: count[kind], x: 0, y: 0, r: Math.max(SMALLEST, Math.sqrt(count[kind] / max)) }));
-
-  // Two side by side; the third where it touches both.
-  const [a, b, c] = out;
-  if (b) b.x = (a.r + b.r) * TOUCH;
-  if (c) {
-    const toA = (a.r + c.r) * TOUCH, toB = (b.r + c.r) * TOUCH;
-    c.x = (toA ** 2 - toB ** 2 + b.x ** 2) / (2 * b.x);
-    c.y = Math.sqrt(toA ** 2 - c.x ** 2);
-  }
-
-  const left = Math.min(...out.map((o) => o.x - o.r)), right = Math.max(...out.map((o) => o.x + o.r));
-  const top = Math.min(...out.map((o) => o.y - o.r)), bottom = Math.max(...out.map((o) => o.y + o.r));
-  const scale = Math.min(width / (right - left), height / (bottom - top), LARGEST_PX);
-  return out.map((o) => ({
-    ...o, r: o.r * scale,
-    x: width / 2 + (o.x - (left + right) / 2) * scale,
-    y: height / 2 + (o.y - (top + bottom) / 2) * scale,
-  }));
 }
 
 const MAC_KEYS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", super: "⌘", secondary: "⌘" };

@@ -10,8 +10,8 @@ for whichever one you open.
   time since its status changed. There are no tabs along the top and
   no close buttons; right-click a worker for Rename, Close and the rest.
   Every worker has one of five avatars and keeps it; the small mark on it is its program. C.A.T has its own.
-- **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
-  through the day, and the focused agent's live terminal.
+- **Board:** how many of all agents work now and a list of every worker (most urgent first), your Jira tickets in the running sprint, your open pull
+  requests with their labels and whether they are approved, and the focused agent's live terminal. A wide window also shows activity through the day.
 - **Overview:** what the coding agents used and cost each day, how full their limits are, plans to do and done,
   what reached the Inbox, and the most active workers, repos and skills.
 - **Inbox:** plans to start, questions to answer and finished work from C.A.T. Also Jira tickets that are

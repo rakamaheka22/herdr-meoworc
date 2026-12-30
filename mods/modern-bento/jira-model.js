@@ -7,6 +7,8 @@ export const TICKETS = {
   created: `reporter = currentUser() AND ${OPEN} ORDER BY updated DESC`,
   quiet: `(assignee = currentUser() OR reporter = currentUser()) AND ${OPEN} AND updated < -30d ORDER BY updated ASC`,
 };
+/** The person's own tickets in every open sprint, finished ones too. readSprint() finds the current one. */
+export const SPRINT = "assignee = currentUser() AND sprint in openSprints() ORDER BY updated DESC";
 export const LIST_FIELDS = "summary,description,status,priority,issuetype,updated";
 
 const KEY = /^[A-Z][A-Z0-9_]{0,30}-\d{1,9}$/;
@@ -32,6 +34,35 @@ export function readTickets(answer, names = Object.keys(TICKETS)) {
     out[name] = { items, total: items.length, loaded: items.length, more: list.more === true };
   });
   return out;
+}
+
+/** The names of the sprints that run now. Many a sprint is never closed, so the dates decide; when none fits, the last one that began. */
+function running(sprints, now) {
+  const open = sprints.filter((s) => s?.state === "active" && words(s)), start = (s) => Date.parse(s.startDate) || 0;
+  const fits = open.filter((s) => start(s) && start(s) <= now && now <= (Date.parse(s.endDate) || 0));
+  const last = Math.max(...open.map(start).filter((t) => t <= now));
+  return new Set((fits.length ? fits : open.filter((s) => start(s) === last)).map((s) => s.name));
+}
+
+/** The current sprint: its names, the one with the most tickets first, and its tickets, those in progress first.
+ *  Without any sprint's name, all tickets that came. */
+export function readSprint(answer, now = Date.now()) {
+  const issues = answer?.ok ? answer.lists?.[0]?.issues : null;
+  if (!Array.isArray(issues)) return {};
+  const of = (i) => (Array.isArray(i?.sprint) ? i.sprint : []), current = running(issues.flatMap(of), now), count = new Map();
+  const here = current.size ? issues.filter((i) => of(i).some((s) => current.has(s?.name))) : issues;
+  for (const s of here.flatMap(of)) if (current.has(s?.name)) count.set(s.name, (count.get(s.name) ?? 0) + 1);
+  const phases = new Map(here.map((i) => [i?.key, { "To Do": "todo", Done: "done" }[i?.status?.category] ?? "doing"]));
+  const { list } = readTickets({ ...answer, lists: [{ ...answer.lists[0], issues: here }] }, ["list"]), rank = (i) => ["doing", "todo", "done"].indexOf(i.phase);
+  const items = list.items.map((i) => ({ ...i, phase: phases.get(i.key) })).sort((a, b) => rank(a) - rank(b) || b.updated - a.updated);
+  return { sprint: { ...list, items, names: [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name) } };
+}
+
+/** "Web 2026 Q4 S7" is "Sprint Q4S7". */
+export function sprintLabel(name) {
+  const m = /\bQ([1-4])\s*S(\d{1,2})\b/i.exec(name);
+  if (m) return `Sprint Q${m[1]}S${m[2]}`;
+  return !name ? "Current sprint" : /sprint/i.test(name) ? name : `Sprint ${name}`;
 }
 
 /** A comment's time, in one of the forms the server writes. */
