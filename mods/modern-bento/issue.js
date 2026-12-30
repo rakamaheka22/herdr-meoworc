@@ -3,7 +3,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { feedBar, feedEmpty } from "./feed-bar.js";
-import { Feed } from "./github.js";
+import { Feed } from "./feed.js";
+import { github } from "./github.js";
 import { issues, readIssues } from "./github-model.js";
 import { ago } from "./model.js";
 import { button, empty, page, prose, Sized, tag, TextBox } from "./ui.js";
@@ -16,7 +17,7 @@ const WIDE = 760; // px, below which the list and the issue take turns
 export class IssuesPage extends Sized {
   constructor(cx) {
     super();
-    this.feed = new Feed(cx, issues, readIssues);
+    this.feed = new Feed(cx, github(issues, readIssues));
     this.asking = new Asking();
     this.filter = "assigned";
     this.chosen = null; // the issue itself, so that it stays when the list changes

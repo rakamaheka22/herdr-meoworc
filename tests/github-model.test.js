@@ -91,7 +91,7 @@ test("half an answer changes only the lists it has, each with its own age", () =
   const start = { lists: { a: 1, b: 1 }, asOf: { a: 5, b: 5 }, loading: true, problem: null };
   const half = feedStep(start, { type: "answer", lists: { b: 2 }, now: 9, problem: "Not everything" });
   assert.deepEqual(half, { lists: { a: 1, b: 2 }, asOf: { a: 5, b: 9 }, loading: false, problem: "Not everything" });
-  assert.deepEqual(feedStep(start, { type: "answer", lists: {}, now: 9, problem: null }).problem, "GitHub sent an answer without any list.");
+  assert.deepEqual(feedStep(start, { type: "answer", lists: {}, now: 9, problem: null }).problem, "The answer had no list in it.");
   assert.equal(feedStep({ lists: null, asOf: null, loading: true, problem: null }, { type: "answer", lists: {}, now: 9, problem: "No" }).lists, null);
 });
 test("quiet says when there is more than was loaded, and is left out when half of it is missing", () => {

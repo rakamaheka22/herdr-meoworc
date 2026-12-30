@@ -3,7 +3,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { feedBar, feedEmpty } from "./feed-bar.js";
-import { Feed } from "./github.js";
+import { Feed } from "./feed.js";
+import { github } from "./github.js";
 import { PULLS, readPulls } from "./github-model.js";
 import { ago } from "./model.js";
 import { pullAction } from "./requests.js";
@@ -19,7 +20,7 @@ const TAG = {
 
 export class PullsPage {
   constructor(cx) {
-    this.feed = new Feed(cx, () => PULLS, readPulls);
+    this.feed = new Feed(cx, github(() => PULLS, readPulls));
     this.asking = new Asking();
     this.filter = "review";
     this.hold = new Hold(cx, () => page() === "pr");

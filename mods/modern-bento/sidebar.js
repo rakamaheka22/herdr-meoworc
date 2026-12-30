@@ -6,7 +6,8 @@ import { counts } from "./model.js";
 import { inboxItems } from "./cards-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
-import { Feed } from "./github.js";
+import { Feed } from "./feed.js";
+import { github } from "./github.js";
 import { readWaiting, WAITING } from "./github-model.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
@@ -16,7 +17,7 @@ export class Sidebar {
   constructor(cx) {
     this.commits = new Commits(cx);
     this.cards = new Cards(cx);
-    this.reviews = new Feed(cx, () => WAITING, readWaiting);
+    this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
   }
 
   row(r) {

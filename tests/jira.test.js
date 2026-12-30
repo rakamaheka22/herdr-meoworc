@@ -1,0 +1,95 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { jiraProblem, LIST_FIELDS, readTickets, TICKETS } from "../mods/modern-bento/jira-model.js";
+
+const at = (p) => fileURLToPath(new URL(p, import.meta.url));
+const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
+
+/** Runs jira.py with made-up OpenCode settings. */
+async function jira(args, { say = "", entry = {}, settings, limit } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "bento jira ")), log = join(home, "log");
+  mkdirSync(join(home, "opencode"));
+  const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log }, enabled: true, ...entry } };
+  if (settings !== null) writeFileSync(join(home, "opencode", "opencode.json"), settings ?? JSON.stringify({ mcp }));
+  const child = spawn("python3", [at("../mods/modern-bento/jira.py"), ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MODERN_BENTO_LIMIT: String(limit) }) } });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
+  await new Promise((done) => child.on("close", done));
+  let lines = [];
+  try { lines = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { /* it was never started */ }
+  assert.ok(!(out + err).includes(TOKEN), "the token shows");
+  assert.equal(err, "");
+  return { answer: JSON.parse(out), log: lines };
+}
+const load = (options) => jira(["search", "1", LIST_FIELDS, ...Object.values(TICKETS)], options);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("lists come from the person's own server, which may only read", async () => {
+  const { answer, log } = await load();
+  const lists = readTickets(answer);
+  assert.deepEqual(Object.keys(lists), ["assigned", "created", "quiet"]);
+  assert.deepEqual(lists.assigned.items[0], { key: "ABC-1", project: "ABC", title: "About ABC-1", body: "Do it", status: "To Do", priority: "High", type: "Bug", updated: Date.parse("2026-01-02T03:04:05Z"), url: `${SITE}/browse/ABC-1` });
+  assert.equal(jiraProblem(answer), null);
+  assert.deepEqual([log[0].readOnly, log[0].tools, log[0].tz], ["true", "jira_search", "UTC"]);
+  assert.deepEqual(log.slice(1).map((l) => l.a.jql), Object.values(TICKETS));
+});
+test("every problem has a sentence, without the token", async () => {
+  const cases = [
+    [{ settings: null }, /OpenCode/], [{ settings: "{ nope" }, /cannot be read/], [{ settings: "[]" }, /OpenCode/], [{ settings: '{"mcp":{"x":{"type":"remote"},"y":3}}' }, /OpenCode/],
+    [{ entry: { enabled: false } }, /switched off/], [{ entry: { command: ["no-such-program-x"] } }, /no-such-program-x/], [{ entry: { command: [] } }, /command/],
+    [{ say: "auth" }, /token/], [{ say: "odd" }, /could not be read/], [{ say: "die" }, /could not be read/],
+  ];
+  await Promise.all(cases.map(async ([options, says]) => {
+    const { answer } = await load(options);
+    assert.match(jiraProblem(answer), says, JSON.stringify(options));
+    assert.deepEqual(readTickets(answer), {});
+  }));
+});
+test("silence ends in time and leaves nothing running", async () => {
+  const before = Date.now(), { answer, log } = await load({ say: "silent", limit: 1.5 });
+  assert.ok(Date.now() - before < 5000);
+  assert.match(jiraProblem(answer), /did not answer in time/);
+  await new Promise((done) => setTimeout(done, 200));
+  assert.ok(!alive(log[0].pid));
+});
+test("half an answer keeps the other lists", async () => {
+  const { answer } = await load({ say: "half" });
+  assert.deepEqual(Object.keys(readTickets(answer)), ["assigned", "quiet"]);
+  assert.match(jiraProblem(answer), /did not send everything/);
+});
+test("a full list says there may be more, and more pages can be asked for", async () => {
+  const one = readTickets((await load({ say: "many" })).answer).assigned;
+  assert.deepEqual([one.items.length, one.more], [50, true]);
+  const { answer, log } = await jira(["search", "4", "summary,status", TICKETS.assigned], { say: "many" });
+  assert.deepEqual([answer.lists[0].issues.length, answer.lists[0].more, log.length], [200, true, 5]);
+});
+test("a ticket with a strange key or link is dropped", () => {
+  const i = (key, browse_url) => ({ key, browse_url, summary: "x" });
+  const issues = [i("ABC-1", `${SITE}/browse/ABC-1`), i("abc-1", `${SITE}/browse/abc-1`), i("ABC-2", `${SITE}/browse/ABC-3`), i("ABC-4", "https://evil.example/browse/ABC-4"), i("ABC-5"), null];
+  const list = readTickets({ ok: true, site: SITE, lists: [{ issues, more: false }] }).assigned;
+  assert.deepEqual(list.items.map((t) => t.key), ["ABC-1"]);
+  assert.deepEqual([list.items[0].status, list.items[0].updated, list.items[0].body], ["", 0, ""]);
+});
+test("not being able to run the helper is said too", () => {
+  assert.match(jiraProblem(new Error("No such file or directory")), /python3/);
+  assert.match(jiraProblem(new Error("odd")), /odd/);
+});
+
+test("a comment starts the server with that one tool, and sends the exact text", async () => {
+  const text = "Fixed in `web`.\n\n- don't \"quote\" $HOME";
+  const { answer, log } = await jira(["comment", "ABC-1", text]);
+  assert.deepEqual(answer, { ok: true });
+  assert.deepEqual([log[0].readOnly, log[0].tools, log.length], ["false", "jira_add_comment", 2]);
+  assert.deepEqual(log[1], { name: "jira_add_comment", a: { issue_key: "ABC-1", body: text } });
+});
+test("a comment that failed says whether that is certain", async () => {
+  const sure = async (say, limit) => (await jira(["comment", "ABC-1", "Hi"], { say, limit })).answer.sure;
+  assert.deepEqual(await Promise.all([sure("forbidden"), sure("auth"), sure("timeout"), sure("die"), sure("silent", 1.5)]), [true, true, false, false, false]);
+  assert.equal((await jira(["comment", "ABC-1", "Hi"], { settings: null })).answer.sure, true);
+  for (const key of ["abc-1", "ABC-1,ABC-2", ""]) assert.deepEqual([(await jira(["comment", key, "Hi"])).log.length], [0], key);
+});

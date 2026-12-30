@@ -100,7 +100,7 @@ export function feedStep(state, event) {
   if (event.type === "start") return state.loading ? state : { ...state, loading: true };
   if (event.type === "answer") {
     const came = Object.keys(event.lists);
-    if (!came.length) return { ...state, loading: false, problem: event.problem ?? "GitHub sent an answer without any list." };
+    if (!came.length) return { ...state, loading: false, problem: event.problem ?? "The answer had no list in it." };
     return { lists: { ...state.lists, ...event.lists }, asOf: { ...state.asOf, ...Object.fromEntries(came.map((k) => [k, event.now])) }, loading: false, problem: event.problem };
   }
   return { ...state, loading: false, problem: event.problem };

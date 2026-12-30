@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Reads Jira, or posts one comment, through the mcp-atlassian server in the person's OpenCode settings.
+
+  jira.py search <pages> <fields> <jql>...    up to 50 tickets a page
+  jira.py comment <KEY> <text>
+
+Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
+"""
+import json, os, re, signal, subprocess, sys
+
+LIMIT = float(os.environ.get("MODERN_BENTO_LIMIT") or 40)  # seconds, for everything
+CERTAIN = re.compile(r"\b40[0134]\b|authenticat|unauthori[sz]ed|forbidden|permission|not found|does not exist|unknown tool", re.I)
+secrets = []
+
+
+class Problem(Exception):
+    def __init__(self, code, detail="", sure=True):
+        super().__init__(code)
+        self.code, self.detail, self.sure = code, detail, sure
+
+
+def hide(text):
+    for s in secrets:
+        text = text.replace(s, "***")
+    return " ".join(text.split())[:300]
+
+
+def filled(value):
+    """OpenCode fills {env:NAME} and {file:path} in its settings."""
+    value = re.sub(r"\{env:(\w+)\}", lambda m: os.environ.get(m[1], ""), str(value))
+    def read(m):
+        with open(os.path.expanduser(m[1])) as f:
+            return f.read().strip()
+    return re.sub(r"\{file:([^}]+)\}", read, value)
+
+
+def entry():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(base, "opencode", "opencode.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        raise Problem("none")
+    except (OSError, ValueError):
+        raise Problem("settings")
+    servers = settings.get("mcp") if isinstance(settings, dict) else None
+    for e in (servers.values() if isinstance(servers, dict) else []):
+        env = e.get("environment") if isinstance(e, dict) else None
+        if not isinstance(env, dict) or not env.get("JIRA_URL"):
+            continue
+        if e.get("enabled") is False:
+            raise Problem("off")
+        command = e.get("command")
+        if not isinstance(command, list) or not command:
+            raise Problem("command")
+        try:
+            env = {k: filled(v) for k, v in env.items()}
+        except OSError:
+            raise Problem("settings")
+        secrets.extend(sorted((v for k, v in env.items() if k != "JIRA_URL" and len(v) > 5), key=len, reverse=True))
+        return [filled(c) for c in command], env
+    raise Problem("none")
+
+
+class Server:
+    def __init__(self, tool, writes):
+        self.command, env = entry()
+        self.site = env["JIRA_URL"].rstrip("/")
+        self.count = 0
+        env = {**os.environ, **env, "READ_ONLY_MODE": "false" if writes else "true", "ENABLED_TOOLS": tool, "TZ": "UTC"}
+        try:
+            # Its own group, so that the server and what it started can be stopped together.
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        except OSError:
+            raise Problem("program", self.command[0])
+        self.tool = tool
+
+    def send(self, message):
+        try:
+            self.process.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
+            self.process.stdin.flush()
+        except OSError:
+            raise Problem("odd", "the server stopped")
+
+    def ask(self, method, params):
+        self.count += 1
+        self.send({"id": self.count, "method": method, "params": params})
+        for line in self.process.stdout:
+            try:
+                answer = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(answer, dict) and answer.get("id") == self.count:
+                if "error" in answer:
+                    return {"isError": True, "content": [{"text": json.dumps(answer["error"])}]}
+                return answer.get("result") or {}
+        raise Problem("odd", "the server stopped")
+
+    def open(self):
+        self.ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "modern-bento", "version": "1"}})
+        self.send({"method": "notifications/initialized"})
+
+    def call(self, arguments):
+        result = self.ask("tools/call", {"name": self.tool, "arguments": arguments})
+        text = "".join(c.get("text", "") for c in result.get("content", []) if isinstance(c, dict))
+        if result.get("isError"):
+            raise Problem("auth" if re.search(r"\b401\b|authenticat|unauthori[sz]ed", text, re.I) else "said", text, bool(CERTAIN.search(text)))
+        return text
+
+    def stop(self):
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def search(server, pages, fields, jql):
+    issues, token = [], None
+    for _ in range(pages):
+        text = server.call({"jql": jql, "fields": fields, "limit": 50, **({"page_token": token} if token else {})})
+        try:
+            answer = json.loads(text)
+            issues += answer["issues"]
+            token = answer.get("next_page_token")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Problem("odd", "it was not a list of tickets")
+        if not token:
+            break
+    return {"issues": issues, "more": bool(token)}
+
+
+def main(args):
+    late = Problem("time")  # certain that nothing was posted, until something was asked
+    def ring(*_):
+        raise late
+    signal.signal(signal.SIGALRM, ring)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    server = None
+    try:
+        if args[:1] == ["search"] and len(args) > 3:
+            server = Server("jira_search", False)
+            server.open()
+            lists, wrong = [], None
+            for jql in args[3:]:
+                try:
+                    lists.append(search(server, int(args[1]), args[2], jql))
+                except Problem as p:
+                    if p is late:
+                        raise
+                    lists.append(None)
+                    wrong = wrong or p
+            if wrong and not any(lists):
+                raise wrong
+            return {"ok": True, "site": server.site, "lists": lists, **({"problem": wrong.code, "detail": hide(wrong.detail)} if wrong else {})}
+        if args[:1] == ["comment"] and len(args) == 3:
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", args[1]) or not args[2].strip():
+                raise Problem("said", "That is not one ticket and a text.")
+            server = Server("jira_add_comment", True)
+            server.open()
+            late.sure = False  # from here on it may arrive
+            try:
+                server.call({"issue_key": args[1], "body": args[2]})
+            except Problem as p:
+                if p.code == "odd":  # it stopped after it was asked
+                    p.sure = False
+                raise
+            return {"ok": True}
+        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | comment <KEY> <text>")
+    except Problem as p:
+        return {"ok": False, "problem": p.code, "detail": hide(p.detail), "sure": p.sure}
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        if server:
+            server.stop()
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1:])))
