@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { person } from "./stand-ins/records.mjs";
-import { talkProblem } from "../mods/modern-bento/talk-model.js";
+import { conversation, talkProblem } from "../mods/modern-bento/talk-model.js";
 
 const helper = fileURLToPath(new URL("../mods/modern-bento/talk.py", import.meta.url));
 const A = "aaaaaaaa-0000-4000-8000-000000000001", T0 = Date.parse("2026-12-01T10:00:00Z");
@@ -93,4 +93,8 @@ test("what went wrong, for the person", () => {
   assert.match(talkProblem({ ok: false, problem: "none" }), /no record/i);
   assert.match(talkProblem({ ok: false, problem: "odd", detail: "OSError" }), /could not be read \(OSError\)/);
   assert.match(talkProblem(new Error("python3 not found")), /python3/);
+});
+test("a conversation shows only while its session is certain", () => {
+  const said = { key: "codex:a", messages: [] };
+  assert.deepEqual([conversation(said, "codex:a"), conversation(said, "codex:b"), conversation(said, null), conversation(null, null)], [said, null, null, null]);
 });

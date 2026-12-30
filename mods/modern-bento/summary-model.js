@@ -30,10 +30,12 @@ export function readSummary(text) {
   return { for: about[1], upTo: upTo ? Number(upTo[1]) : null, decisions: readDecisions(m[1]), body };
 }
 
-/** none | asked | late | ready | old. `asked`: when it was asked for here, or null. */
-export function summaryState(item, summary, asked, now, entries) {
+/** none | asked | late | ready | old | broken. `asked`: when it was asked for here, or null. `text`: what the file holds. */
+export function summaryState(item, summary, asked, now, entries, text) {
   const mine = summary && summary.for === (item.ticket?.key ?? item.slack?.key) ? summary : null;
   if (mine && (mine.upTo === null || mine.upTo >= newest(item, entries))) return "ready";
-  if (asked !== null) return now - asked <= WAIT ? "asked" : "late";
+  if (asked !== null && now - asked <= WAIT) return "asked";
+  if (!summary && text?.trim()) return "broken";
+  if (asked !== null) return "late";
   return mine ? "old" : "none";
 }

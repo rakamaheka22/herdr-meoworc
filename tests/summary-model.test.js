@@ -37,6 +37,12 @@ test("what to show: nothing, asked, ready, old or late", () => {
   assert.equal(state(s, T, T + MIN, newer), "asked");
   assert.equal(state({ ...s, upTo: T + 9 }, T, T + MIN, newer), "ready");
 });
+test("a file that cannot be read is said, unless a new one was just asked for", () => {
+  assert.equal(summaryState(ticket, null, null, T, [], "nonsense"), "broken");
+  assert.equal(summaryState(ticket, null, T, T + MIN, [], "nonsense"), "asked");
+  assert.equal(summaryState(ticket, null, T, T + 11 * MIN, [], "nonsense"), "broken");
+  assert.equal(summaryState(ticket, null, null, T, [], " "), "none");
+});
 test("what is newest about an item", () => {
   assert.deepEqual([newest(ticket), newest(slack)], [T + 5, T]);
   assert.equal(newest(slack, [{ at: T + 9 }, { at: null }, { at: T + 3 }]), T + 9);

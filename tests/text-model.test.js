@@ -21,6 +21,12 @@ test("known HTML becomes Markdown", () => {
 test("what only looks like HTML stays as written", () => {
   for (const same of ["GET /core/<uuid>/<agencyId>", "List<String>, Map<S, T> and Set<S>", "<script>alert(1)</script>", "a < b > c", "if (a<b) and c>d", "</b> alone", "<b>open only", "- [ ] todo\n- [x] done", "| a | b |\n|---|---|\n| 1 | 2 |"]) assert.equal(md(same), same);
 });
+test("a placeholder named like a tag stays, unless it is closed or has attributes", () => {
+  for (const same of ["cp <source> <dest>", "SELECT * FROM <table> WHERE id=1", "GET /docs/<section>/<id>", "Vec<p> and Box<u>", "Replace <h1> with <h2>", "press <kbd> then </p>", "<img> and <col>", "a:\n\n    <div>\n    <b>x</b>\n    </div>\n\nb", "\t<b>x</b>"]) assert.equal(toMarkdown(same), same);
+  assert.equal(md("<b><i>x</b></i>"), "**<i>x**</i>");
+  assert.equal(md('<p align="center">x'), "x");
+  assert.equal(md("- a\n\n    <b>x</b>"), "- a\n\n    **x**"); // more of the list, not code
+});
 test("code is left alone", () => {
   for (const same of ["`<b>x</b>`", "``a ` <br> b``", "```html\n<b>x</b>\n<!-- c -->\n![a](https://e.x)\n```", "~~~\n<br>\n~~~", "- a\n  ```\n  <br>\n  ```", "```\n<br>"]) assert.equal(md(same), same);
   assert.equal(md("<b>`<i>`</b>"), "**`<i>`**");

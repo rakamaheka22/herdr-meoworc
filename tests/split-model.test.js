@@ -29,3 +29,11 @@ test("words stay with their item", () => {
   c.sent("a", "for a"); assert.equal(c.text, "");
   c.sent("b", "for b"); c.choose(b); assert.equal(c.text, "");
 });
+test("words about an item that went away are given back once", () => {
+  const c = new Choice();
+  c.items([a, b]); c.text = "not in production";
+  assert.equal(c.lost(), null); // it is still there
+  c.items([b]);
+  assert.deepEqual(c.lost(), { item: a, text: "not in production" });
+  assert.equal(c.lost(), null);
+});

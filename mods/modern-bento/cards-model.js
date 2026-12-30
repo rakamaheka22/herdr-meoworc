@@ -116,6 +116,9 @@ export const withAnswer = (text, answer, now) => close(text, [`answer: ${JSON.st
 export const withStarted = (text, now) => close(text, [`started: ${now}`]);
 
 
+/** A pressed reply, with what the person had typed beside it. */
+export const withWords = (reply, words) => (words.trim() ? `${reply}. In their words: ${words.trim()}` : reply);
+
 /** The text of a comment or reply, as it is sent and shown. */
 export const sendText = (card) => card.body.trim();
 /** Marks a card before its text is sent. It stays listed: only an answer closes it. */

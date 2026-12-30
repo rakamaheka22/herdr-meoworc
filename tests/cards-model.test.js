@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted } from "../mods/modern-bento/cards-model.js";
+import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted, withWords } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
@@ -196,4 +196,8 @@ test("a card may bring a summary and a link", () => {
   assert.equal(card('link: "https://github.com/a/b/pull/1"\n').link, "https://github.com/a/b/pull/1");
   for (const bad of ["javascript:x", "http://e.x/1", "https://a@e.x/1", "https://e.x/a b", '"open']) assert.deepEqual([card(`link: ${bad}\n`).link, card(`link: ${bad}\n`).broken], [null, undefined], bad);
   assert.equal(card('summary: "never closed\n').summary, "");
+});
+test("words in the box go along with a pressed reply", () => {
+  assert.equal(withWords("Yes, run it", "  "), "Yes, run it");
+  assert.equal(withWords("Yes, run it", " Only on staging "), "Yes, run it. In their words: Only on staging");
 });

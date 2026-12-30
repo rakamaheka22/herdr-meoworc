@@ -12,6 +12,7 @@ import { request } from "./requests.js";
 import { factLines, section } from "./split.js";
 import { AGENTS, sessionAt, workerLine } from "./stats-model.js";
 import { talk } from "./talk.js";
+import { conversation } from "./talk-model.js";
 import { button, page, prose, statusBadge, TextBox } from "./ui.js";
 import { liveAgents, usageFeed } from "./usage.js";
 
@@ -158,8 +159,8 @@ export class WorkerPanel {
   }
 
   messages(row, now) {
-    const { said } = this;
-    if (!said) return [div().text_color(C.label).child(this.session() ? "Loading…" : this.silence())];
+    const key = this.session(), said = conversation(this.said, key);
+    if (!said) return [div().text_color(C.label).child(key ? "Loading…" : this.silence())];
     if (said.problem || !said.messages.length) return [div().text_color(C.label).child(said.problem ?? "Nothing was said yet.")];
     return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.lime : C.soft)
       .child(div().text_size(11.5).text_color(m.who === "you" ? C.charcoal : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))

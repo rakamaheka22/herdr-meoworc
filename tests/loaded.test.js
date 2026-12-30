@@ -24,6 +24,14 @@ test("a failure says why, is not asked for again by itself, but on request", asy
   assert.deepEqual([n, l.of(a)], [1, { loading: false, problem: "There is no connection." }]);
   l.again(a, cx); assert.equal(n, 2);
 });
+test("what may change unseen loads again when it is old, and a caller can wait for it", async () => {
+  let n = 0, now = 0;
+  const l = new Loaded(async () => ++n, () => now), a = { key: "a", updated: 1 };
+  assert.equal(await l.again(a, cx), 1);
+  now = 1000; l.want(a, cx, 5000); assert.equal(n, 1);
+  now = 6000; l.want(a, cx, 5000); l.want(a, cx, 5000); assert.equal(n, 2);
+  l.want(a, cx); assert.equal(n, 2);
+});
 test("only the newest 40 are kept", async () => {
   const l = new Loaded(async (i) => i.key);
   for (let i = 0; i < 60; i++) l.want({ key: `k${i}` }, cx);

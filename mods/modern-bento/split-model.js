@@ -37,6 +37,14 @@ export class Choice {
     if (text) this.words.set(this.item.key, text); else this.words.delete(this.item.key);
   }
 
+  /** Gives the words for an item that went away, once, or null. */
+  lost() {
+    const { item, gone, text } = this;
+    if (!item || !gone || !text.trim()) return null;
+    this.words.delete(item.key);
+    return { item, text: text.trim() };
+  }
+
   /** Forgets words that went out. Those typed since stay. */
   sent(key, words) { if (this.words.get(key) === words) this.words.delete(key); }
 }

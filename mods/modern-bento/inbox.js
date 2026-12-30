@@ -3,7 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, home, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { byAge, inboxItems, sendText } from "./cards-model.js";
+import { byAge, inboxItems, sendText, withWords } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { detailOf } from "./detail-model.js";
 import { feedAge } from "./feed-bar.js";
@@ -28,6 +28,8 @@ const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira"
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
 const kindOf = (item) => (item.kind === "comment" || item.kind === "reply" ? "draft" : item.kind);
 const ONWAY = 60_000; // ms in which a text may still be on its way
+const HELD = "This button does not send what you wrote. Send it, or clear the box first.";
+const OLD = 180_000; // ms after which an open thread loads again
 const LONG = 20_000; // characters of a card's text shown before "Open file"
 
 /** Where threads and tickets are. */
@@ -55,15 +57,32 @@ export class InboxPage extends Sized {
     cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
 
-  turn(change) { turn(this.box, () => this.choice, change); }
+  turn(change) {
+    this.keep();
+    const key = this.choice.item?.key, lost = this.choice.lost();
+    if (this.errors.get(key) === HELD) this.errors.delete(key);
+    if (lost) this.notice = [this.notice, `Not sent, as “${this.about(lost.item).title}” left the Inbox: “${lost.text}”.`].filter(Boolean).join(" ");
+    if (lost) this.box.value = "";
+    turn(this.box, () => this.choice, change);
+  }
+
+  /** Whether words in the box hold back a button that would not send them. */
+  holdsBack(item, cx) {
+    this.keep();
+    if (!this.takesWords(item) || this.choice.item?.key !== item.key || !this.choice.text.trim()) return false;
+    this.errors.set(item.key, HELD);
+    cx.notify();
+    return true;
+  }
 
   /** Loads what was said before about the open item, once somebody sees it. */
   look(cx) {
     const { item, listing } = this.choice;
     if (!item || checking() || page() !== "inbox" || window()?.visible === false || (listing && (this.size?.width ?? WIDE) < WIDE) || !historyName(item)) return;
-    this.past.want(this.version(item), cx);
+    this.past.want(this.version(item), cx, item.kind === "jira" ? Infinity : OLD);
   }
-  version(item) { return { key: item.key, updated: item.created ?? 0, item }; }
+  /** A ticket says when it changed. A thread and reports do not, so they load again from time to time. */
+  version(item) { return { key: item.key, updated: item.ticket?.updated ?? item.created ?? 0, item }; }
 
   entries(item) { return this.past.of(item)?.value?.entries; }
 
@@ -86,6 +105,7 @@ export class InboxPage extends Sized {
     this.errors.delete(item.key);
     cx.spawn(async (cx) => {
       const it = item.ticket ?? item.slack;
+      await this.past.again(this.version(item), cx); // so that the summary says up to when it is
       if (await this.asking.send(cx, "summary", { ...it, upTo: newest(item, this.entries(item)), file: summaryName(item) }, "", false)) this.summaries.set(item.key, { ...this.summaries.get(item.key), asked: Date.now() });
       else this.errors.set(item.key, this.asking.notice);
       this.busy.delete(item.key);
@@ -96,21 +116,22 @@ export class InboxPage extends Sized {
   /** The summary of a ticket or thread, with its decisions, or how to get one. */
   summary(item, now) {
     if (!summaryName(item) || !harness()) return [];
-    const { summary, asked = null } = this.summaries.get(item.key) ?? {}, state = summaryState(item, summary, asked, now, this.entries(item));
-    const say = { asked: coordinator() ? `${LEAD} is reading it…` : `Asked. ${LEAD} writes it once it runs.`, late: "No summary came yet.", old: "This changed since the summary was written." }[state];
+    const known = this.summaries.get(item.key), { summary, asked = null } = known ?? {}, state = summaryState(item, summary, asked, now, this.entries(item), known?.text), checked = this.entries(item) !== undefined;
+    const say = { asked: coordinator() ? `${LEAD} is reading it…` : `Asked. ${LEAD} writes it once it runs.`, late: "No summary came yet.", old: "This changed since the summary was written.", broken: "The summary's file cannot be read.", ready: checked ? null : "Not checked yet for anything newer." }[state];
     const ask = this.busy.has(item.key) || state === "asked" || state === "ready" || this.choice.gone ? null
-      : this.button(item, "summarize", state === "old" ? "Summarize again" : "Summarize", { onClick: (_e, cx) => this.summarize(item, cx) });
+      : this.button(item, "summarize", state === "old" || state === "broken" ? "Summarize again" : "Summarize", { onClick: (_e, cx) => this.summarize(item, cx) });
     const mine = summary && state !== "none" && summary.for === (item.ticket?.key ?? item.slack.key) ? summary : null;
-    const decisions = mine && state === "ready" && !this.choice.gone ? mine.decisions : [];
+    const decisions = mine && state === "ready" && checked && !this.choice.gone ? mine.decisions : [];
     return [section(`Summary from ${LEAD}`,
       ...(mine ? [prose(`${item.key}-summary`, mine.body, 4000)] : []),
       ...(decisions.length ? [h_flex().flex_wrap().gap(8).pt(4).children(decisions.map((d, i) => { const key = `${item.key}|${d}`, sent = this.decided.has(key);
-        return this.button(item, `decide-${i}`, sent ? `Sent: ${d}` : d, { strong: i === 0 && !sent, onClick: sent ? null : (_e, cx) => this.hand(item, item.slack ? "aboutThread" : "aboutTicket", cx, d) }); }))] : []),
+        return this.button(item, `decide-${i}`, sent ? `Sent: ${d}` : d, { whole: true, strong: i === 0 && !sent, onClick: sent ? null : (_e, cx) => this.hand(item, item.slack ? "aboutThread" : "aboutTicket", cx, d) }); }))] : []),
       ...(say || ask ? [h_flex().gap(10).items_center().when(Boolean(ask), (el) => el.child(ask ?? div())).when(Boolean(say), (el) => el.child(div().flex_1().min_w(0).text_color(C.label).child(say ?? "")))] : []))];
   }
 
   choose(item, cx) {
     this.turn(() => this.choice.choose(item));
+    if (historyName(item) && item.kind !== "jira") this.past.want(this.version(item), cx, 15_000);
     this.look(cx);
     this.readSummary(cx);
     cx.notify();
@@ -119,6 +140,7 @@ export class InboxPage extends Sized {
   /** Goes on after an item was dealt with. In a narrow window that is back to the list. */
   leave(key) {
     if (this.choice.item?.key !== key) return;
+    this.choice.gone = true;
     this.turn(() => { this.choice.next(); this.choice.listing = true; });
   }
 
@@ -210,18 +232,19 @@ export class InboxPage extends Sized {
     else this.act(item, cx, (a) => a.answer(item, text), text);
   }
 
-  button(item, id, label, { strong, onClick }) {
-    return button(`${item.key}-${id}`, label, { strong, onClick: this.busy.has(item.key) ? null : onClick });
+  button(item, id, label, { strong, onClick, whole }) {
+    return button(`${item.key}-${id}`, label, { strong, whole, onClick: this.busy.has(item.key) ? null : onClick });
   }
 
   buttons(item) {
     const b = (id, label, onClick, strong) => this.button(item, id, label, { strong, onClick });
-    const answer = (text) => (_e, cx) => this.act(item, cx, (a) => a.answer(item, text));
-    const dismiss = (label) => b("dismiss", label, (_e, cx) => this.act(item, cx, (a) => a.dismiss(item)));
+    const answer = (text) => (_e, cx) => { this.keep(); const words = this.choice.item?.key === item.key ? this.choice.text : ""; this.act(item, cx, (a) => a.answer(item, withWords(text, words)), words); };
+    const alone = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) work(cx); }; // for what cannot carry words
+    const dismiss = (label) => b("dismiss", label, alone((cx) => this.act(item, cx, (a) => a.dismiss(item))));
     if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true),
-      b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", (_e, cx) => { this.done(item); cx.notify(); })];
+      b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)),
-      b("open", "Open thread", (_e, cx) => openLink(item.slack.url, cx)), b("done", "Done", (_e, cx) => { this.done(item); cx.notify(); })];
+      b("open", "Open thread", (_e, cx) => openLink(item.slack.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     if (item.broken) return [b("open", "Open file", () => openCard(item.name))];
     if (item.kind === "waiting") return [b("open", "Open", () => {
       const row = crewRows().find((r) => r.address === item.agent.address);
@@ -231,20 +254,20 @@ export class InboxPage extends Sized {
     const more = item.body.length > LONG ? [b("file", "Open file", () => openCard(item.name))] : [];
     if (item.kind === "plan") {
       const n = item.workers.length;
-      return [b("start", n === 1 ? "Start 1 worker" : `Start ${n} workers`, (_e, cx) => this.act(item, cx, (a) => a.start(item)), true), dismiss("Dismiss"), ...more];
+      return [b("start", n === 1 ? "Start 1 worker" : `Start ${n} workers`, alone((cx) => this.act(item, cx, (a) => a.start(item))), true), dismiss("Dismiss"), ...more];
     }
-    const replies = item.replies.map((r, i) => b(`reply-${i}`, r, answer(r), i === 0));
+    const replies = item.replies.map((r, i) => this.button(item, `reply-${i}`, r, { whole: true, strong: i === 0, onClick: answer(r) }));
     return item.kind === "done" ? [...replies, b("ok", "OK", answer("OK"), !replies.length), ...more] : [...replies, dismiss("Dismiss"), ...more];
   }
 
   /** The buttons of a text to send. */
   sending(item, b, dismiss) {
-    const act = (work) => (_e, cx) => this.act(item, cx, work);
+    const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
     const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
     if (item.sending) return [look, b("arrived", "It arrived", act((a) => a.arrived(item))), b("again", "Send again", act((a) => a.again(item)))];
-    const copy = (_e, cx) => { cx.write_to_clipboard(sendText(item)); openLink(url, cx); this.act(item, cx, (a) => a.copied(item)); };
+    const copy = (_e, cx) => { if (this.holdsBack(item, cx)) return; cx.write_to_clipboard(sendText(item)); openLink(url, cx); this.act(item, cx, (a) => a.copied(item)); };
     if (!comment && !canSend(item)) return [b("copy", "Copy and open thread", url && copy, true), dismiss("Do not send")];
     return [b("send-out", comment ? "Send to Jira" : "Send to Slack", act((a) => a.send(item)), true), dismiss("Do not send"), look];
   }
@@ -307,7 +330,7 @@ export class InboxPage extends Sized {
         ...(item.workers?.length ? [section("Workers", ...item.workers.map((w) => this.worker(w)))] : []),
         ...this.before(item, now),
       ],
-      foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child("This is not in the Inbox any more."), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
+      foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child(["This is not in the Inbox any more.", this.choice.text.trim() && `Not sent: ${this.choice.text.trim()}`].filter(Boolean).join(" ")), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
         ...(error ? [div().flex_none().text_size(12.5).font_medium().child(error)] : []),
         ...(words ? [h_flex().flex_none().gap(8).items_center().child(this.box.draw().flex_1()).child(this.button(item, "send", "Send", { onClick: (_e, cx) => this.reply(cx) }))] : []),
         h_flex().flex_none().flex_wrap().gap(8).children(this.buttons(item)),

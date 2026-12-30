@@ -87,12 +87,13 @@ export const filterPill = (id, label, count, on, onClick) =>
   h_flex().id(id).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
     .text_size(13).font_medium().cursor_pointer().accessibility_label(count === null ? label : `${label}, ${count}`).on_click(onClick).child(count ? `${label} ${count}` : label);
 
-/** A small button on a card. Without `onClick` it rests. */
-export const button = (id, label, { strong, onClick }) =>
-  h_flex().id(id).h(34).px(14).flex_none().max_w(320).items_center().rounded_full()
+/** A small button on a card. Without `onClick` it rests. `whole`: a long label takes more lines, for words that
+ *  are sent as they are. */
+export const button = (id, label, { strong, onClick, whole = false }) =>
+  (whole ? h_flex().id(id).min_h(34).px(14).py(7).max_w_full().items_center().rounded(17) : h_flex().id(id).h(34).px(14).flex_none().max_w(320).items_center().rounded_full())
     .bg(strong ? C.charcoal : C.soft).text_color(strong ? C.card : C.charcoal).text_size(13).font_medium().accessibility_label(label)
     .when(!onClick, (el) => el.opacity(0.45)).when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.opacity(0.8)).on_click(onClick))
-    .child(div().min_w(0).truncate().child(label));
+    .child(whole ? div().min_w(0).child(label) : div().min_w(0).truncate().child(label));
 
 export const tag = (label, color) =>
   h_flex().h(20).px(8).flex_none().items_center().rounded_full().bg(color).text_size(11).font_semibold().child(label);

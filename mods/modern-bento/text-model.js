@@ -19,7 +19,7 @@ const entities = (t) => t.replace(/&(lt|gt|quot|amp|nbsp|#39);/g, (_all, n) => (
 /** Splits into pieces of code, kept as written, and the text between them. */
 function pieces(text) {
   const out = [];
-  let plain = "", code = "", fence = null;
+  let plain = "", code = "", fence = null, blank = true, list = false; // blank: the line before; list: within one
   for (const line of text.split(/(?<=\n)/)) {
     const m = /^[ \t>]*(?:[-*+] |\d+[.)] )?[ \t]*(`{3,}|~{3,})/.exec(line);
     if (fence) {
@@ -30,7 +30,17 @@ function pieces(text) {
       plain = "";
       fence = m[1];
       code = line;
-    } else plain += line;
+    } else if (blank && !list && /^(?: {4}|\t)[ \t]*\S/.test(line)) { // code by its indent; `blank` stays for its next line
+      if (plain) spans(plain, out);
+      plain = "";
+      out.push([line, true]);
+      continue;
+    } else {
+      plain += line;
+      if (/^ {0,3}(?:[-*+]|\d+[.)])[ \t]/.test(line)) list = true;
+      else if (/^\S/.test(line)) list = false;
+    }
+    blank = line.trim() === "";
   }
   if (plain) spans(plain, out);
   if (code) out.push([code, true]);
@@ -66,9 +76,32 @@ function withoutNotes(text) {
   }
 }
 
+const ALONE = new Set(["br", "hr", "img", "source", "col"]);
+
+/** Which tags, by their order, are HTML: a pair, one that needs no partner, or one with attributes. The others are
+ *  names in angle brackets that somebody wrote, such as `cp <source> <dest>`. */
+function realTags(parts) {
+  const real = [], open = [], count = {};
+  for (const text of parts) {
+    for (const m of text.matchAll(TAG)) {
+      const at = real.length, name = m[2].toLowerCase(), more = /=/.test(m[3] ?? "");
+      real.push(ALONE.has(name) ? !m[1] && (name === "br" || name === "hr" || more) : !m[1] && more);
+      if (ALONE.has(name)) continue;
+      if (!m[1]) { open.push([name, at]); count[name] = (count[name] ?? 0) + 1; continue; }
+      if (!count[name]) continue;
+      for (;;) { // tags within this pair that were not closed stand alone
+        const [other, start] = open.pop();
+        count[other]--;
+        if (other === name) { real[start] = real[at] = true; break; }
+      }
+    }
+  }
+  return real;
+}
+
 /** Writes the text while it remembers which tags are open and where they began. */
 class Writer {
-  constructor() { this.out = ""; this.open = []; this.rows = []; }
+  constructor(real) { this.out = ""; this.open = []; this.rows = []; this.real = real; this.seen = 0; }
 
   gap(lines) {
     if (!this.out.trim()) return;
@@ -142,7 +175,8 @@ class Writer {
     for (const m of text.matchAll(TAG)) {
       this.out += text.slice(from, m.index);
       from = m.index + m[0].length;
-      if (m[1]) this.end(m[2].toLowerCase(), m[0]); else this.start(m[2].toLowerCase(), m[0]);
+      if (!this.real[this.seen++]) this.out += m[0];
+      else if (m[1]) this.end(m[2].toLowerCase(), m[0]); else this.start(m[2].toLowerCase(), m[0]);
     }
     this.out += text.slice(from);
   }
@@ -179,10 +213,12 @@ const jiraText = (text) => text
 
 /** `jira`: the text may hold Jira's own markup too. */
 export function toMarkdown(text, { jira = false } = {}) {
-  const all = String(text ?? "").replace(/\r\n?/g, "\n"), w = new Writer();
-  for (const [part, code] of pieces(jira ? jiraCode(all) : all)) {
+  const all = String(text ?? "").replace(/\r\n?/g, "\n");
+  const parts = pieces(jira ? jiraCode(all) : all).map(([part, code]) => [code ? part : withoutNotes(jira ? jiraText(part) : part), code]);
+  const w = new Writer(realTags(parts.filter(([, code]) => !code).map(([part]) => part)));
+  for (const [part, code] of parts) {
     if (code) w.out += part;
-    else w.html(withoutNotes(jira ? jiraText(part) : part).replace(/!\[([^[\]\n]{0,300})\]\(/g, (_all, alt) => `[${picture(alt)}](`));
+    else w.html(part.replace(/!\[([^[\]\n]{0,300})\]\(/g, (_all, alt) => `[${picture(alt)}](`));
   }
   return w.done();
 }
