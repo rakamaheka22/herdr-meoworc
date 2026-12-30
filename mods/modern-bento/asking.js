@@ -3,6 +3,7 @@ import { h_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { ask, coordinator, openCoordinator } from "./coordinator.js";
 import { pickTicket, pickWholeTicket } from "./jira.js";
+import { addApproval, dropApproval } from "./investigations.js";
 import { Asked, request } from "./requests.js";
 import { pickThread } from "./slack.js";
 import { LEAD } from "./names.js";
@@ -36,6 +37,29 @@ export class Asking {
       return false;
     } finally {
       cx.notify();
+    }
+  }
+
+  /** Asks for an investigation. The approval is kept first, so that the plan finds it. */
+  async investigate(cx, item, { output, space, words }) {
+    const key = `rca:${item.key}`;
+    if (this.asked.at(key) !== null) return false;
+    this.asked.add(key);
+    cx.notify();
+    let a = null;
+    try {
+      const kind = item.repo ? "rcaIssue" : item.at === undefined ? "rcaTicket" : "rcaThread";
+      const name = kind === "rcaTicket" ? await pickWholeTicket(item) : kind === "rcaThread" ? await pickThread(item) : null;
+      a = addApproval({ item, name, output, space, words });
+      await ask(request(kind, item, words, name, a.id));
+      this.notice = null;
+      this.kept = true;
+      return true;
+    } catch (e) {
+      if (a) dropApproval(a.id);
+      this.asked.drop(key);
+      this.notice = e.message;
+      return false;
     }
   }
 

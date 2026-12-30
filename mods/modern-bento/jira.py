@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Reads Jira, or posts one comment, through the mcp-atlassian server in the person's OpenCode settings.
+"""Reads Jira, posts one comment, or makes one Confluence page, through the mcp-atlassian server in the person's OpenCode settings.
 
   jira.py search <pages> <fields> <jql>...    up to 50 tickets a page
   jira.py sprint <fields> <jql>                the same, with each ticket's sprints
   jira.py issue <KEY>                         its text and comments
   jira.py comment <KEY> <text>
+  jira.py page <SPACE> <title> <file>          a new page from a Markdown file
 
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
 """
@@ -62,9 +63,21 @@ def verdict(text):
     return "auth" if re.search(r"\b401\b|authenticat|unauthori[sz]ed", said, re.I) else "said", bool(CERTAIN.search(said))
 
 
+def confluence(env):
+    """Fills in Confluence's settings. On Atlassian Cloud it stands beside Jira, with the same account."""
+    url = env["JIRA_URL"].rstrip("/")
+    if not env.get("CONFLUENCE_URL"):
+        if not re.fullmatch(r"https://[a-z0-9-]+\.atlassian\.net", url):
+            raise Problem("said", "Confluence is not set up: add CONFLUENCE_URL and its token beside JIRA_URL in your OpenCode settings.")
+        env.update(CONFLUENCE_URL=url + "/wiki", CONFLUENCE_USERNAME=env.get("JIRA_USERNAME", ""), CONFLUENCE_API_TOKEN=env.get("JIRA_API_TOKEN", ""))
+    env["CONFLUENCE_URL"] = env["CONFLUENCE_URL"].rstrip("/")
+    return env["CONFLUENCE_URL"]
+
+
 class Server:
-    def __init__(self, tool, writes):
+    def __init__(self, tool, writes, wiki=False):
         self.command, env = entry()
+        self.wiki = confluence(env) if wiki else None
         self.site = env["JIRA_URL"].rstrip("/")
         self.count = 0
         env = {**os.environ, **env, "READ_ONLY_MODE": "false" if writes else "true", "ENABLED_TOOLS": tool, "TZ": "UTC"}
@@ -198,7 +211,30 @@ def main(args):
                     p.sure = False
                 raise
             return {}
-        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | sprint <fields> <jql> | issue <KEY> | comment <KEY> <text>")
+        if args[:1] == ["page"] and len(args) == 4:
+            _, space, title, path = args
+            try:
+                with open(path, encoding="utf-8") as f:
+                    body = f.read()
+            except (OSError, ValueError):
+                raise Problem("said", "The report's file cannot be read.")
+            if not re.fullmatch(r"~?[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", space) or not title.strip() or not body.strip():
+                raise Problem("said", "That is not one space, a title and a text.")
+            server = Server("confluence_create_page", True, wiki=True)
+            server.open()
+            late.sure = False  # from here on it may be made
+            try:
+                text = server.call({"space_key": space, "title": title, "content": body, "content_format": "markdown"})
+            except Problem as p:
+                if p.code == "odd":
+                    p.sure = False
+                raise
+            try:
+                url = str(json.loads(text)["page"]["url"])
+            except (ValueError, KeyError, TypeError):
+                url = ""
+            return {"url": url if url.startswith(server.wiki + "/") else None}
+        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | sprint <fields> <jql> | issue <KEY> | comment <KEY> <text> | page <SPACE> <title> <file>")
     finally:
         if server:
             server.stop()

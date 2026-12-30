@@ -123,8 +123,8 @@ export class Sidebar {
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
-        .child(image("mods/modern-bento/icons/logo.png").w(23).h(26).flex_none())
-        .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))
+        .child(image("mods/modern-bento/icons/logo.png").size(30).flex_none())
+        .child(div().text_size(18).font_semibold().text_color(C.card).child("meoworc.")))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))

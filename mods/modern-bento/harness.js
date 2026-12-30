@@ -1,7 +1,8 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { parseCard, sendText } from "./cards-model.js";
 import { makeActions } from "./actions.js";
-import { postComment } from "./jira.js";
+import { approvalOf, prepared, reportPath } from "./investigation-model.js";
+import { postComment, postPage } from "./jira.js";
 import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
 import { postReply } from "./slack.js";
@@ -151,6 +152,18 @@ function running(now) {
   return (shared(KEY)?.workers ?? []).filter((w) => busy.has(w.terminal) || now - w.at < (w.place ? 150_000 : 60_000));
 }
 
+const RCA_KEY = "modern-bento.investigations"; // see investigations.js
+const investigations = () => (Array.isArray(shared(RCA_KEY)) ? shared(RCA_KEY) : []);
+
+/** Makes the Confluence page of an investigation, and shows it. */
+async function makePage(card) {
+  const a = approvalOf(card, investigations());
+  if (a?.output !== "confluence") return { ok: false, sure: true, detail: "This is not known as an investigation for Confluence any more." };
+  const r = await postPage(a.space, `RCA: ${a.kind === "thread" ? card.title : a.key}`, reportPath(harness().folder, a));
+  if (r.ok && r.url) openFile(r.url);
+  return r;
+}
+
 /** What the Inbox's buttons do, for real. */
 export function cardActions() {
   const { folder } = harness();
@@ -174,7 +187,9 @@ export function cardActions() {
       save({ workers: [...list.filter((_w, i) => i !== taken), { terminal, at: Date.now() }] });
       return terminal;
     },
-    post: (card) => (card.kind === "comment" ? postComment(card.ticket, sendText(card)) : postReply(card.thread, sendText(card))),
+    prepare: (card) => prepared(card, investigations(), folder, Date.now()),
+    started: (card) => { if (card.workers[0]?.writes) setShared(RCA_KEY, investigations().map((a) => (a.id === card.investigation ? { ...a, started: Date.now(), problem: null, words: "" } : a))); },
+    post: (card) => (card.kind === "done" ? makePage(card) : card.kind === "comment" ? postComment(card.ticket, sendText(card)) : postReply(card.thread, sendText(card))),
     nudge: () => { nudge(); },
     leave: (message) => leave(folder, message),
     archive: (name) => archiveCard(folder, name),

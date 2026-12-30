@@ -75,6 +75,16 @@ export async function pickWholeTicket(item) {
   return savePicked(item.key, [`Jira ticket ${item.key}: ${item.title}`, [item.type, item.priority, item.status].filter(Boolean).join(", "), item.url, "", text || "It has no text.", "", said.length ? "Newest comments, oldest first:" : "It has no comments.", "", ...said].join("\n"));
 }
 
+/** Makes one Confluence page from a Markdown file. Only a press on its card leads here. */
+export async function postPage(space, title, file) {
+  let answer;
+  try { answer = await run("page", space, title, file); } catch (e) {
+    if (/not found|no such file|os error 2/i.test(e.message)) return { ok: false, sure: true, detail: jiraProblem(e) };
+    throw e; // it may have been made
+  }
+  return answer.ok ? { ok: true, url: answer.url } : { ok: false, sure: answer.sure === true, detail: jiraProblem(answer)?.replace(/^Jira could not be read: /, "") };
+}
+
 /** Posts one comment, in the person's name. Only a press on its card leads here. */
 export async function postComment(ticket, text) {
   let answer;

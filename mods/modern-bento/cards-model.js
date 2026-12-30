@@ -87,8 +87,9 @@ export function parseCard(name, text) {
     return {
       name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
       workers, body: parts.body, answer: readAnswer(h.answer), started: readTime(h.started),
-      ...readExtras(h),
+      ...readExtras(h), ...(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(h.investigation ?? "") && { investigation: h.investigation }),
       ...(sends && readTarget(h, kind)),
+      ...(kind === "done" && h.investigation && { sending: readTime(h.sending) }), // its page
     };
   } catch (e) {
     return { name, broken: true, reason: e.message };

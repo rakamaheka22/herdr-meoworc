@@ -32,7 +32,7 @@ if [ "${1:-}" = --uninstall ]; then
   [ ! -f "$mod/preview.sh" ] || sh "$mod/preview.sh" quit "$home/data/$name/browser" || true
   if [ ! -L "$screen" ] && [ -f "$screen/$marker" ]; then rm -rf "$screen"; fi
   rm -rf "$mod" "$home/data/$name"
-  echo "Removed Modern Bento and its saved Overview numbers. Herdr's shared.json still holds its daily totals (numbers only)
+  echo "Removed Modern Bento and its saved Statistics numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are."
   exit 0
 fi

@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
-import { button, canOpen, lined, openLink, tag } from "./ui.js";
+import { button, canOpen, lined, linkBadge, openLink, tag } from "./ui.js";
 
 export const WIDE = 760; // px, below which the list and the detail take turns
 const small = (text, color = C.label) => div().min_w(0).truncate().text_size(12).text_color(color).child(text);
@@ -35,8 +35,8 @@ export const factLines = (list) => v_flex().flex_none().gap(5).children(list.fil
 
 /** An address, to press where links may lead there. */
 export const link = (id, url, label = url.replace(/^https:\/\//, "")) => (canOpen(url) ? open(id, url, label) : div().text_size(12.5).text_color(C.label).child(url));
-const open = (id, url, label) => div().id(id).min_w(0).truncate().text_size(12.5).text_color(C.link).underline().cursor_pointer().hover((s) => s.opacity(0.7))
-  .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(label);
+const open = (id, url, label) => h_flex().id(id).min_w(0).cursor_pointer().hover((s) => s.opacity(0.7))
+  .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(linkBadge(label));
 
 /** The detail's card: `body` scrolls, `foot` stays below it. */
 export const detail = ({ id, title, body, foot = [] }) =>

@@ -9,7 +9,7 @@ const mod = new URL("../mods/modern-bento/", import.meta.url);
 test("the pages, in the order of the menu", () => {
   assert.equal(LEAD, "C.A.T");
   assert.equal(LEAD_TITLE, "C.A.T — Coordinated Agent Taskmaster");
-  assert.deepEqual(PAGES, [["board", "Board"], ["stats", "Overview"], ["inbox", "Inbox"], ["pr", "Pull requests"], ["issue", "Issues"], ["kanban", "Tasks"]]);
+  assert.deepEqual(PAGES, [["board", "Board"], ["stats", "Statistics"], ["inbox", "Inbox"], ["pr", "Pull requests"], ["issue", "Issues"], ["kanban", "Tasks"]]);
   assert.ok(PAGES.every(([id]) => ownPage(id)));
 });
 test("a card from the coordinator is from C.A.T", () => {

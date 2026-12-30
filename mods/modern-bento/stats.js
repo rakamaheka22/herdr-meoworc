@@ -21,7 +21,7 @@ const small = (text, color = C.label) => div().min_w(0).text_size(12).text_color
 export class StatsPage extends Sized {
   constructor(cx) {
     super();
-    this.range = "7";
+    this.range = "today";
     this.feed = usageFeed(cx, () => page() === "stats");
     this.hold = new Hold(cx, () => page() === "stats");
     cx.timer.every(60_000, (cx) => { if (page() === "stats") cx.notify(); }); // resets pass, days end
@@ -32,8 +32,8 @@ export class StatsPage extends Sized {
     const about = this.range === "today" ? ["today", spent > 0 && `${money(spent)}${days.some((d) => d.estimated.length) ? " est." : ""} in the last 7 days`] : [`last ${n} days`, total.dollars > 0 && `${money(total.dollars / n)} a day`];
     return card("costs", { dark: true }).child(h_flex().items_center().gap(10).child(div().flex_1().min_w(0).child(cardHeader("Cost per day", "stats", { dark: true })))
       .children(s.agents.filter((a) => days.some((d) => d.byAgent[a.agent] > 0)).map((a) => h_flex().flex_none().gap(6).items_center().child(agentDot(a.agent)).child(small(a.name, C.muted)))))
-      .child(h_flex().px(6).gap(8).items_end().child(div().id("total").text_size(38).line_height(1).font_medium().when(total.estimated, (el) => el.tooltip(ESTIMATE)).child(total.text))
-        .child(div().pb(3).text_size(13).text_color(C.muted).child([total.estimated && "est.", ...about, total.leftOut && `+ ${total.leftOut}`].filter(Boolean).join(" · "))))
+      .child(h_flex().px(6).gap(8).items_end().child(div().id("total").flex_none().text_size(38).line_height(1).font_medium().when(total.estimated, (el) => el.tooltip(ESTIMATE)).child(total.text))
+        .child(div().flex_1().min_w(0).pb(3).text_size(13).text_color(C.muted).child([total.estimated && "est.", ...about, total.leftOut && `+ ${total.leftOut}`].filter(Boolean).join(" · "))))
       .child(div().px(6).child(stripedBars({ bars: barHeights(days, BARS), height: BARS, solid: n - 1, labels: days.map((d, i) => ({ below: n > 7 && (n - 1 - i) % 5 ? "" : dayLabel(d.day, n), tip: dayTip(d, s.agents) })) })));
   }
 

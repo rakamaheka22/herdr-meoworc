@@ -160,6 +160,20 @@ Thanks, I am on it. I expect to have it fixed today.
 
 You are told what the person did with it. Asked to change it, write a new card.
 
+## Investigations
+
+A request that holds a line `Investigation: <name>` wants the root cause of a problem. The person already said yes to it by pressing
+Investigate, so the worker starts by itself as soon as your plan is there. You still start nothing.
+
+- Find the folder as for other requests. If none or several fit, ask with a question card.
+- Then write a plan with exactly one worker, named `RCA Agent`, and this header line: `investigation: <name>`, as the request gives it.
+  Its task is one sentence: the app gives the worker its full instructions. Use the `agent` the person prefers.
+- The worker writes its report into `Investigations/` and tells you the root cause. Look at the report, and ask the worker when
+  something is claimed without evidence. Then write a `kind: done` card with the same `investigation:` line, the root cause in
+  `summary`, and in the text what is certain, what is not, and the fix it recommends.
+- The person opens the report from that card. When it is for Confluence, they also make the page there: never make one yourself.
+- A fix is a new plan, once the person asks for it.
+
 ## Workers
 
 - Message one as below, with the quotes around MESSAGE, so that every character arrives as written.

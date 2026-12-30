@@ -5,6 +5,8 @@ import { C } from "./palette.js";
 import { paneName, shortcut } from "./model.js";
 import { crewRows } from "./crew.js";
 import { coordinator, followCoordinator } from "./coordinator.js";
+import { Cards } from "./harness.js";
+import { startApproved } from "./investigations.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
 import { LEAD_TITLE, PAGES } from "./names.js";
@@ -22,6 +24,8 @@ export class TopBar {
   constructor(cx) {
     this.watch = new Watch(cx);
     followCoordinator(cx);
+    this.cards = new Cards(cx); // here, as this part is always on screen
+    cx.timer.every(2000, () => { startApproved(this.cards.list); });
     const tidy = () => { if (!checking()) tidyPicked().catch(() => {}); }; // the next one tries again
     cx.timer.after(5000, tidy);
     cx.timer.every(6 * 3_600_000, tidy);
@@ -76,7 +80,8 @@ export class TopBar {
       .when(Boolean(hint), (el) => el.child(div().flex_none().text_size(11.5).child(hint)));
   }
 
-  render() {
+  render(cx) {
+    this.cards.watch(cx);
     this.watch.update();
     const alone = findNode(layout(), "sidebar")?.hidden === true;
     const w = window();

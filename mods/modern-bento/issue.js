@@ -7,6 +7,7 @@ import { feedBar, feedEmpty } from "./feed-bar.js";
 import { Feed } from "./feed.js";
 import { github } from "./github.js";
 import { issues, readIssues } from "./github-model.js";
+import { Investigate } from "./investigate.js";
 import { tickets } from "./jira.js";
 import { ago } from "./model.js";
 import { detail, row, splitView, turn } from "./split.js";
@@ -31,7 +32,11 @@ export class IssuesPage extends Sized {
     this.source = shared(SOURCE) === "jira" ? "jira" : "github";
     this.asking = new Asking();
     this.box = new TextBox(`Tell ${LEAD} what to do with this issue`, (cx) => this.send(cx));
-    this.hold = new Hold(cx, () => page() === "issue", [this.box]);
+    this.rca = new Investigate(this.asking, () => this.box.value, (item, notice, words) => {
+      if (notice) this.asking.notice = notice;
+      if (notice && this.at.choice.item?.key === item.key && this.box.value === words) this.box.value = this.at.choice.text = "";
+    });
+    this.hold = new Hold(cx, () => page() === "issue", [this.box, this.rca.space]);
   }
 
   get at() { return this.sources[this.source]; }
@@ -76,14 +81,15 @@ export class IssuesPage extends Sized {
         h_flex().flex_none().flex_wrap().gap(6).items_center().child(div().text_size(12).text_color(C.label).child([ref(item), ...said].filter(Boolean).join(" · "))).children((item.labels ?? []).map((l) => tag(l, C.soft))),
         item.body.trim() ? prose(`${item.key}-text`, item.body, 20_000, { jira }) : div().text_color(C.label).child(jira ? "This ticket has no text." : "This issue has no text."),
       ],
-      foot: [this.box.draw().flex_none(), h_flex().flex_none().gap(8)
+      foot: [...this.rca.choice(item), this.box.draw().flex_none(), h_flex().flex_none().flex_wrap().gap(8)
         .child(this.asking.button("issue-ask", jira ? "Do this ticket" : "Do this one", item, (_e, cx) => this.send(cx)))
+        .child(this.rca.button(item, "issue-rca"))
         .child(button("issue-open", jira ? "Open in Jira" : "Open on GitHub", { onClick: (_e, cx) => openLink(item.url, cx) }))],
     });
   }
 
   render(_cx) {
-    this.box.typing.begin();
+    for (const b of [this.box, this.rca.space]) b.typing.begin();
     const at = this.at, { state } = at.feed, items = state.lists?.[at.filter]?.items ?? [], now = Date.now();
     // An issue of another filter stays open, with its newest text.
     const { choice } = at, open = choice.item && Object.values(state.lists ?? {}).flatMap((l) => l.items).find((i) => i.key === choice.item.key);

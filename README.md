@@ -12,7 +12,7 @@ for whichever one you open.
   Every worker has one of five avatars and keeps it; the small mark on it is its program. C.A.T has its own.
 - **Board:** how many of all agents work now and a list of every worker (most urgent first), your Jira tickets in the running sprint, your open pull
   requests with their labels and whether they are approved, and the focused agent's live terminal. A wide window also shows activity through the day.
-- **Overview:** what the coding agents used and cost each day, how full their limits are, plans to do and done,
+- **Statistics:** what the coding agents used and cost each day, how full their limits are, plans to do and done,
   what reached the Inbox, and the most active workers, repos and skills.
 - **Inbox:** plans to start, questions to answer and finished work from C.A.T. Also Jira tickets that are
   new for you, Slack messages that wait for your answer, and drafts to send with one press.
@@ -54,6 +54,7 @@ Open **Inbox** and choose your Obsidian vault, or any folder. This creates one f
 | --- | --- |
 | `Inbox/` | open cards; answered ones move to `Inbox/Archive` and are never deleted |
 | `Inbox/Summaries/` | summaries of tickets and threads you asked for |
+| `Investigations/` | reports of RCA Agent |
 | `Projects/` | how to run and test each project, and its pitfalls |
 | `Decisions/` | what you decided, and why |
 | `Daily/` | a summary of the day, when you ask to wrap up |
@@ -61,7 +62,8 @@ Open **Inbox** and choose your Obsidian vault, or any folder. This creates one f
 
 What to expect:
 
-- **Only you start workers.** Start is the only thing in the Inbox that opens them, at most 6 at a time.
+- **Only you start workers.** They open when you press Start on a plan, at most 6 at a time. Investigate is the one
+  button that also approves its worker in advance.
   Every worker, and the coordinator itself, uses your plan or API credit.
 - **You still approve things.** Claude Code asks you in the terminal before the coordinator reads a
   project or runs most commands, and the coordinator shows "Needs you" until you answer. The Inbox never answers
@@ -82,6 +84,11 @@ your Jira site and Slack can be pressed.
   loads when you open the item.
 - **Summarize** asks C.A.T for a short summary of a ticket or thread with up to three decisions to press. It costs one request each time you
   press it, never by itself, and is kept in `Inbox/Summaries`. When the item changed since, it offers to do it again.
+- **Investigate**, on a ticket, thread or issue, looks for the root cause. You choose where the result goes, an HTML report or a Confluence page. C.A.T
+  finds the project's folder, and one worker named **RCA Agent** then starts there by itself. It gets fixed instructions from this app, not from the ticket:
+  find the cause, back it with evidence, change nothing. Those are instructions and not a lock, as it runs with your agent's own permissions. If it cannot start,
+  its plan stays in the Inbox with the reason. The result comes as a card with **Open report**. For Confluence the card also has **Create page**: nothing is
+  published before you press it.
 - What you write under a ticket or thread goes to C.A.T, not to Jira or Slack.
 
 Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
@@ -110,6 +117,9 @@ or copies them; the tokens are not printed, stored or put in a command line.
 { "mcp": { "atlassian": { "type": "local", "command": ["uvx", "mcp-atlassian"],
   "environment": { "JIRA_URL": "https://your-site.atlassian.net", "JIRA_USERNAME": "you@example.com", "JIRA_API_TOKEN": "…" } } } }
 ```
+
+Confluence pages are made with the same server and account. On Atlassian Cloud nothing more is needed; elsewhere add `CONFLUENCE_URL`,
+`CONFLUENCE_USERNAME` and `CONFLUENCE_API_TOKEN` there.
 
 **Slack** uses a folder `~/.config/slack-watch` with a user token in `.env` (`SLACK_USER_TOKEN=xoxp-…`) and a `config.json`:
 
@@ -154,7 +164,7 @@ file pickers, downloads and the browser's own tools are missing: the arrow opens
 
 The preview is adapted from [Over9k](https://github.com/herunan/herdr-over9k) (MIT, see `mods/modern-bento/LICENSE-over9k.txt`).
 
-## Overview: tokens and cost
+## Statistics: tokens and cost
 
 The numbers come from what OpenCode, Codex and Claude Code record on this computer. Nothing is fetched or sent.
 

@@ -11,10 +11,10 @@ const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
 
 /** Runs jira.py with made-up OpenCode settings. */
-async function jira(args, { say = "", entry = {}, settings, limit } = {}) {
+async function jira(args, { say = "", entry = {}, settings, limit, env = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), "bento jira ")), log = join(home, "log");
   mkdirSync(join(home, "opencode"));
-  const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log }, enabled: true, ...entry } };
+  const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log, ...env }, enabled: true, ...entry } };
   if (settings !== null) writeFileSync(join(home, "opencode", "opencode.json"), settings ?? JSON.stringify({ mcp }));
   const child = spawn("python3", [at("../mods/modern-bento/jira.py"), ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MODERN_BENTO_LIMIT: String(limit) }) } });
   let out = "", err = "";
@@ -152,3 +152,30 @@ test("without that field the tickets still come", async () => {
 });
 test("a sprint's name is short where it can be", () =>
   assert.deepEqual(["Web 2026 Q4 S7", "Q1S12", "Sprint 12", "Mango", ""].map(sprintLabel), ["Sprint Q4S7", "Sprint Q1S12", "Sprint 12", "Sprint Mango", "Current sprint"]));
+
+const page = (options, ...args) => {
+  const file = join(mkdtempSync(join(tmpdir(), "bento page ")), "r.md");
+  writeFileSync(file, options?.text ?? "# Cause\n\nIt's `x`.");
+  return jira(["page", ...(args.length ? args : ["DEV", "RCA: ABC-1"]), file], options);
+};
+const wiki = (url) => ({ env: { JIRA_URL: url, ...(url === SITE && { CONFLUENCE_URL: `${SITE}/wiki/` }) } });
+test("a page is made with that one tool, from the file as it is", async () => {
+  const { answer, log } = await page(wiki("https://team.atlassian.net"));
+  assert.equal(answer.problem, undefined);
+  assert.deepEqual([answer.ok, answer.url], [true, "https://team.atlassian.net/wiki/spaces/DEV/pages/7"]);
+  assert.equal((await page(wiki(SITE))).answer.url, `${SITE}/wiki/spaces/DEV/pages/7`);
+  const [start, asked] = log;
+  assert.deepEqual([start.readOnly, start.tools, start.wiki], ["false", "confluence_create_page", "https://team.atlassian.net/wiki"]);
+  assert.equal(log.length, 2);
+  assert.deepEqual(asked, { name: "confluence_create_page", a: { space_key: "DEV", title: "RCA: ABC-1", content: "# Cause\n\nIt's `x`.", content_format: "markdown" } });
+  assert.equal((await page({ ...wiki(SITE), say: "elsewhere" })).answer.url, null);
+});
+test("a page that cannot be made says why, and what is certain", async () => {
+  const none = (await page()).answer;
+  assert.deepEqual([none.ok, none.sure], [false, true]);
+  assert.match(jiraProblem(none), /CONFLUENCE_URL/);
+  for (const args of [["a b", "T"], ["DEV", " "]]) assert.equal((await page(wiki(SITE), ...args)).answer.sure, true);
+  assert.equal((await page({ ...wiki(SITE), text: " " })).answer.sure, true);
+  for (const say of ["die", "timeout", "odd"]) { const { answer } = await page({ ...wiki(SITE), say }); assert.ok(answer.ok || answer.sure === false, say); }
+  assert.equal((await page({ ...wiki(SITE), say: "forbidden" })).answer.sure, true);
+});

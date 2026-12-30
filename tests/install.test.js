@@ -164,5 +164,5 @@ test("fails clearly without a Herdr folder, and on an unknown option", () => {
 test("uninstall says that the saved numbers go too", () => {
   const home = herdrHome();
   run(home);
-  assert.match(run(home, ["--uninstall"]).stdout, /saved Overview numbers/);
+  assert.match(run(home, ["--uninstall"]).stdout, /saved Statistics numbers/);
 });

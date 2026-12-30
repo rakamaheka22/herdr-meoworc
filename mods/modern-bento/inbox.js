@@ -10,6 +10,8 @@ import { feedAge } from "./feed-bar.js";
 import { Feed } from "./feed.js";
 import { cardActions, Cards, harness, openCard, summaryText } from "./harness.js";
 import { history, historyName } from "./history.js";
+import { Investigate } from "./investigate.js";
+import { openReport, problemOf, resultOf } from "./investigations.js";
 import { newTickets, ticketDone, ticketNews, ticketUrl } from "./jira.js";
 import { Loaded } from "./loaded.js";
 import { ago, shortFolder } from "./model.js";
@@ -50,9 +52,19 @@ export class InboxPage extends Sized {
     this.decided = new Set();
     this.box = new TextBox(`Answer ${LEAD}, or say what to do with this`, (cx) => this.reply(cx));
     this.asking = new Asking();
+    this.rca = new Investigate(this.asking, (it) => { this.keep(); return this.within(it) ? this.choice.text : ""; }, (it, notice, words) => {
+      const { item } = this.choice;
+      if (!notice) { if (this.within(it)) this.errors.set(item.key, this.asking.notice); else this.notice = this.asking.notice; return; }
+      this.notice = notice;
+      if (!this.within(it)) return;
+      this.errors.delete(item.key);
+      this.keep();
+      this.choice.sent(item.key, words);
+      this.box.value = this.choice.text;
+    });
     this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
-    this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
+    this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task, this.rca.space]);
     cx.timer.every(300, (cx) => this.look(cx));
     cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
@@ -217,6 +229,9 @@ export class InboxPage extends Sized {
     });
   }
 
+  /** Whether a ticket or thread is the open one. */
+  within(it) { const { item } = this.choice; return (item?.ticket ?? item?.slack)?.key === it.key; }
+
   done(item) {
     if (item.ticket) ticketDone(item.ticket.key); else threadDone(item.slack);
     this.leave(item.key);
@@ -241,9 +256,9 @@ export class InboxPage extends Sized {
     const answer = (text) => (_e, cx) => { this.keep(); const words = this.choice.item?.key === item.key ? this.choice.text : ""; this.act(item, cx, (a) => a.answer(item, withWords(text, words)), words); };
     const alone = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) work(cx); }; // for what cannot carry words
     const dismiss = (label) => b("dismiss", label, alone((cx) => this.act(item, cx, (a) => a.dismiss(item))));
-    if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true),
+    if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true), this.rca.button(item.ticket, `${item.key}-rca`),
       b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
-    if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)),
+    if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)), this.rca.button(item.slack, `${item.key}-rca`),
       b("open", "Open thread", (_e, cx) => openLink(item.slack.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     if (item.broken) return [b("open", "Open file", () => openCard(item.name))];
     if (item.kind === "waiting") return [b("open", "Open", () => {
@@ -251,6 +266,8 @@ export class InboxPage extends Sized {
       if (row) openWorker(row.kind === "tab" ? { ...row, kind: "agent" } : row);
     }, true)];
     if (kindOf(item) === "draft") return this.sending(item, b, dismiss);
+    const found = resultOf(item);
+    if (found) return this.result(item, found, b, answer);
     const more = item.body.length > LONG ? [b("file", "Open file", () => openCard(item.name))] : [];
     if (item.kind === "plan") {
       const n = item.workers.length;
@@ -258,6 +275,15 @@ export class InboxPage extends Sized {
     }
     const replies = item.replies.map((r, i) => this.button(item, `reply-${i}`, r, { whole: true, strong: i === 0, onClick: answer(r) }));
     return item.kind === "done" ? [...replies, b("ok", "OK", answer("OK"), !replies.length), ...more] : [...replies, dismiss("Dismiss"), ...more];
+  }
+
+  /** The buttons of an investigation's result. */
+  result(item, a, b, answer) {
+    const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
+    const open = b("report", "Open report", (_e, cx) => cx.spawn(async (cx) => { try { await openReport(a); this.errors.delete(item.key); } catch (e) { this.errors.set(item.key, e.message); } cx.notify(); }), a.output === "html");
+    if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Creating the page…", null)];
+    if (item.sending) return [open, b("arrived", "The page is there", act((x) => x.arrived(item))), b("again", "Create it again", act((x) => x.again(item)))];
+    return [...(a.output === "confluence" ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
   }
 
   /** The buttons of a text to send. */
@@ -316,7 +342,7 @@ export class InboxPage extends Sized {
   }
 
   detail(item, now) {
-    const d = this.about(item), [label, color] = TAG[item.broken ? "broken" : item.kind], { gone } = this.choice, error = this.errors.get(item.key), words = this.takesWords(item);
+    const d = this.about(item), [label, color] = TAG[item.broken ? "broken" : item.kind], { gone } = this.choice, error = this.errors.get(item.key) ?? problemOf(item), words = this.takesWords(item);
     const text = d.jira ? this.past.of(item)?.value?.text ?? "" : d.text, mine = kindOf(item) === "draft" && !item.broken;
     return detail({ id: `inbox-text-${item.key}`, title: d.title,
       body: [
@@ -332,6 +358,7 @@ export class InboxPage extends Sized {
       ],
       foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child(["This is not in the Inbox any more.", this.choice.text.trim() && `Not sent: ${this.choice.text.trim()}`].filter(Boolean).join(" ")), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
         ...(error ? [div().flex_none().text_size(12.5).font_medium().child(error)] : []),
+        ...(item.ticket?.key || item.slack ? this.rca.choice(item.ticket ?? item.slack) : []),
         ...(words ? [h_flex().flex_none().gap(8).items_center().child(this.box.draw().flex_1()).child(this.button(item, "send", "Send", { onClick: (_e, cx) => this.reply(cx) }))] : []),
         h_flex().flex_none().flex_wrap().gap(8).children(this.buttons(item)),
       ],
@@ -357,7 +384,7 @@ export class InboxPage extends Sized {
   }
 
   render(cx) {
-    for (const b of [this.box, this.task]) b.typing.begin();
+    for (const b of [this.box, this.task, this.rca.space]) b.typing.begin();
     this.cards.watch(cx);
     this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets), ...mentions(this.slack)].sort(byAge);
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing

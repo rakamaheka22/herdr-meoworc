@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const { SAY = "", LOG, JIRA_API_TOKEN, JIRA_URL } = process.env;
 const log = (x) => LOG && appendFileSync(LOG, `${JSON.stringify(x)}\n`);
-log({ readOnly: process.env.READ_ONLY_MODE, tools: process.env.ENABLED_TOOLS, tz: process.env.TZ, pid: process.pid });
+log({ readOnly: process.env.READ_ONLY_MODE, tools: process.env.ENABLED_TOOLS, tz: process.env.TZ, ...(process.env.CONFLUENCE_URL && { wiki: process.env.CONFLUENCE_URL }), pid: process.pid });
 const issue = (key, more = {}) => ({ id: "1", key, summary: `About ${key}`, browse_url: `${JIRA_URL.replace(/\/$/, "")}/browse/${key}`, description: "Do it", status: { name: "To Do", category: "To Do" }, issue_type: { name: "Bug" }, priority: { name: "High" }, created: "2026-01-02 03:04:05 UTC", updated: "2026-01-02 03:04:05 UTC", ...more });
 const text = (x, isError = false) => ({ isError, content: [{ type: "text", text: typeof x === "string" ? x : JSON.stringify(x) }] });
 function call({ name, arguments: a }) {
@@ -23,6 +23,7 @@ function call({ name, arguments: a }) {
     return text({ issues: [issue("ABC-3", { status: { name: "Deployed", category: "Done" }, ...sprint(now) }), issue("ABC-1", sprint(["Web 2026 Q4 S6", "closed"], now)), issue("ABC-2", { status: { name: "Dev Done", category: "In Progress" }, ...sprint(old, now) }), issue("ABC-4", sprint(old)), issue("ABC-5", sprint(old))] });
   }
   if (name === "jira_get_issue") return text({ ...issue(a.issue_key), comments: Array.from({ length: 25 }, (_x, i) => ({ id: String(i), body: `Comment ${25 - i}`, author: { display_name: i % 2 ? "Mia" : "Noor", name: "x" }, created: `2026-01-${String(25 - i).padStart(2, "0")} 03:04:05 UTC` })) });
+  if (name === "confluence_create_page") return text({ message: "Page created successfully", page: { id: "7", title: a.title, url: SAY === "elsewhere" ? "https://evil.example/x" : `${process.env.CONFLUENCE_URL}/spaces/${a.space_key}/pages/7` } });
   if (name === "jira_add_comment") return text({ id: "9" });
   if (SAY === "half" && a.jql.startsWith("reporter")) return text("Error: a hiccup", true);
   if (SAY === "many") return text({ total: -1, issues: Array.from({ length: a.limit }, (_x, i) => issue(`ABC-${(Number(a.page_token ?? 0) * 50) + i + 1}`)), next_page_token: String(Number(a.page_token ?? 0) + 1) });

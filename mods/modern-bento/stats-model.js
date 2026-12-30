@@ -1,4 +1,4 @@
-// What the Overview shows, worked out from the rows usage.py counted. Nothing from Herdr, so Node can test it.
+// What the Statistics page shows, worked out from the rows usage.py counted. Nothing from Herdr, so Node can test it.
 import { LEAD } from "./names.js";
 
 export const AGENTS = { opencode: "OpenCode", codex: "Codex", "claude-code": "Claude Code" };

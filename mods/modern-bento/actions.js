@@ -24,7 +24,7 @@ When something stops you, or you need a decision you should not make alone, ask 
 ${report} <<'REPORT'
 ${worker.name}: what you need
 REPORT
-Then wait. Do not write in ${folder} yourself.`;
+Then wait. Do not write in ${folder} yourself${worker.writes ? ", except for that report" : ""}.`;
 }
 
 /** Names a card so the coordinator knows whom to tell and where to read it again. */
@@ -70,7 +70,7 @@ export function makeActions(io) {
   /** Posts a card's text, at most once. The mark comes first, so another press or window finds it. */
   async function send(shown) {
     const card = parseCard(shown.name, shown.text);
-    if (card.kind !== "comment" && card.kind !== "reply") throw new Error("This card has no text to send.");
+    if (card.kind !== "comment" && card.kind !== "reply" && !(card.kind === "done" && card.investigation)) throw new Error("This card has no text to send.");
     let marked;
     await close(shown, (t) => (marked = withSending(t, io.now())));
     const r = await io.post(card).catch((e) => ({ ok: false, sure: false, detail: e.message }));
@@ -105,7 +105,7 @@ export function makeActions(io) {
 
     /** Opens a plan's workers. Marking the card comes first, so a second click finds it taken. */
     async start(shown) {
-      const card = parseCard(shown.name, shown.text);
+      const read = parseCard(shown.name, shown.text), card = io.prepare?.(read) ?? read;
       const check = () => { const may = canStart(card, io.running()); if (!may.ok) throw new Error(may.reason); };
       check();
       for (const w of card.workers) {
@@ -131,6 +131,7 @@ export function makeActions(io) {
         await io.write(card.name, shown.text, marked); // so that Start can be pressed again
         throw new Error(`Nothing was opened: ${reason}`);
       }
+      io.started?.(card);
       await finish(card, () => [
         `The person started your plan "${card.title}".`,
         opened.length ? `Workers: ${opened.join(", ")}.` : "",

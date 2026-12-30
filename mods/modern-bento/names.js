@@ -4,7 +4,7 @@ export const LEAD = "C.A.T";
 export const LEAD_TITLE = `${LEAD} — Coordinated Agent Taskmaster`;
 
 /** The pages, in the order of the menu. */
-export const PAGES = [["board", "Board"], ["stats", "Overview"], ["inbox", "Inbox"], ["pr", "Pull requests"], ["issue", "Issues"], ["kanban", "Tasks"]];
+export const PAGES = [["board", "Board"], ["stats", "Statistics"], ["inbox", "Inbox"], ["pr", "Pull requests"], ["issue", "Issues"], ["kanban", "Tasks"]];
 
 /** Who a card is from, as shown. */
 export const shownFrom = (from) => (/^coordinator$/i.test(from) ? LEAD : from);

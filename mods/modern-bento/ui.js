@@ -85,7 +85,8 @@ export function newWorker() {
 /** One choice of a row of filters. */
 export const filterPill = (id, label, count, on, onClick) =>
   h_flex().id(id).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
-    .text_size(13).font_medium().cursor_pointer().accessibility_label(count === null ? label : `${label}, ${count}`).on_click(onClick).child(count ? `${label} ${count}` : label);
+    .text_size(13).font_medium().cursor_pointer().accessibility_label(count === null ? label : `${label}, ${count}`).on_click(onClick).gap(7).child(label)
+    .when(Boolean(count), (el) => el.mr(0).pr(8).child(badge(count)));
 
 /** A small button on a card. Without `onClick` it rests. `whole`: a long label takes more lines, for words that
  *  are sent as they are. */
@@ -102,6 +103,9 @@ export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
 /** The rows of a list with a line between them. */
 export const lined = (rows, color = C.line) => rows.map((el, i) => (i === rows.length - 1 ? el : v_flex().flex_none().pb(2).border_b_1().border_color(color).child(el)));
+
+/** How a link looks: a light badge. */
+export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkBack).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));
 
 /** An empty page's sentence. */
 export const empty = (title, text) => v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
