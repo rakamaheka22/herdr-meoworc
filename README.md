@@ -78,7 +78,7 @@ What to expect:
 
 In the Inbox, Pull requests and Issues you choose from a list and read on the right; in a narrow window they take turns. Texts are shown as
 Markdown. HTML in them is turned into Markdown, and pictures become links, because loading one would tell its server that you looked. Only links to GitHub,
-your Jira site and Slack can be pressed. Links are purple on lime; their colour is the layout's `accent`.
+your Jira site and Slack can be pressed. Links are purple on light purple; their colour is the layout's `accent`.
 
 - **Below an item** is what was said before: the Slack thread, the newest 20 Jira comments, or what that worker reported in the last 7 days. It
   loads when you open the item.

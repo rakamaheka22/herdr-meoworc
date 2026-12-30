@@ -165,8 +165,8 @@ function cleaned(id, text, max, jira) {
 
 /** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. */
 export function prose(id, text, max, { jira = false } = {}) {
-  // Links in a text take the theme's accent, which the layout makes purple. Lime goes behind them.
-  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.lime), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink));
+  // Links in a text take the theme's accent, which the layout makes purple. The light purple of linkBadge goes behind them.
+  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.linkBack), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink));
   const parts = cleaned(id, text, max, jira);
   if (parts.length === 1 && !parts[0].rows) return view(id, parts[0].text);
   return v_flex().gap(10).children(parts.map(({ text: part, rows }, i) => (rows ? table(rows, (n, cell) => view(`${id}-${i}-${n}`, cell)) : view(`${id}-${i}`, part))));
