@@ -176,7 +176,7 @@ export class WorkerPanel {
     const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.lime : C.soft).text_size(12).font_medium().cursor_pointer()
       .accessibility_label(`Write to ${label}`).on_click((_e, cx) => this.address(to, cx)).child(label);
     return v_flex().w(360).flex_none().min_h(0).p(16).gap(12).rounded(22).bg(C.card)
-      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 32))
+      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48))
         .child(div().flex_1().min_w(0).truncate().text_size(16).font_semibold().child(row.name)).child(statusBadge(row.status))
         .child(button("panel-close", "Close", { onClick: close })))
       .child(v_flex().id("panel-body").flex_1().min_h(60).gap(14).overflow_y_scrollbar().mode("hover").text_size(12.5)

@@ -38,8 +38,8 @@ export class AgentsCard extends Sized {
       .hover((s) => s.bg(C.soft)).on_click(() => openWorker(r))
       .accessibility_label([r.name, STATUS[r.status]?.[0], r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
-      .child(r.status && r.address ? face(r.address, r, 32)
-        : h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 16, C.card)))
+      .child(r.status && r.address ? face(r.address, r, 48)
+        : h_flex().size(48).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 20, C.card)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().text_size(13).font_medium().truncate().child(r.name))
         .when(Boolean(r.task), (el) => el.child(div().text_size(11.5).truncate().child(r.task ?? "")))
@@ -140,7 +140,7 @@ export class TerminalHead {
       run("agent.focus", { terminal: agent.address });
     };
     return row
-      .child(face(agent.address, agent.program, 32))
+      .child(face(agent.address, agent.program, 40))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(agent.space_name))
       .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))

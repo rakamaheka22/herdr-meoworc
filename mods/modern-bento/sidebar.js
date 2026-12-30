@@ -16,7 +16,7 @@ import { LEAD, PAGES } from "./names.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
-const FACE = 32;
+const FACE = 48;
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
@@ -59,7 +59,7 @@ export class Sidebar {
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
       .when(agent, (el) => el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
-          .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
+          .child(div().truncate().font_medium().child(r.name)).child(h_flex().child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
@@ -72,7 +72,7 @@ export class Sidebar {
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
     const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").flex_none().h(44).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
+    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())

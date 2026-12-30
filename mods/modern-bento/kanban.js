@@ -41,7 +41,7 @@ export class KanbanPage {
     let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
     const lead = a.address === coordinator()?.address;
     if (lead) row = { ...row, name: LEAD };
-    return this.box(entry, row.name, [face(a.address, row, 32), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
+    return this.box(entry, row.name, [face(a.address, row, 48), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
       (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row));
   }
 
@@ -55,7 +55,7 @@ export class KanbanPage {
         .on_click((_e, cx) => { this.notices.splice(i, 1); cx.notify(); }).child(div().min_w(0).child(text))))
       .child(h_flex().flex_1().min_h(0).gap(12).items_stretch()
         .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()
-          .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(144).min_h(0).gap(8)
+          .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(158).min_h(0).gap(8)
             .child(h_flex().flex_none().h(28).px(4).gap(8).items_center().child(div().text_size(14).font_semibold().child(title))
               .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card })))
             .child(v_flex().id(`column-${key}`).flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(all[key].map((e) => this.entry(e, rows, now)))))))
