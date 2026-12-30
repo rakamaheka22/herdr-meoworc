@@ -2,9 +2,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
-import { button, tag } from "./ui.js";
+import { button, openLink, tag } from "./ui.js";
 
-const WIDE = 760; // px, below which the list and the detail take turns
+export const WIDE = 760; // px, below which the list and the detail take turns
 const small = (text, color = C.label) => div().min_w(0).truncate().text_size(12).text_color(color).child(text);
 
 /** Puts away what was typed for the open item, and brings back what was typed for the next.
@@ -32,6 +32,10 @@ export const section = (title, ...parts) => v_flex().flex_none().gap(6).child(di
 /** Label and value lines, such as Branch and Author. Those without a value are left out. */
 export const factLines = (list) => v_flex().flex_none().gap(5).children(list.filter(([, value]) => Boolean(value)).map(([label, value]) =>
   h_flex().gap(8).items_start().text_size(12.5).child(div().w(74).flex_none().text_color(C.label).child(label)).child(div().flex_1().min_w(0).child(value))));
+
+/** An address that can be opened. */
+export const link = (id, url, label = url.replace(/^https:\/\//, "")) => div().id(id).min_w(0).truncate().text_size(12.5).underline().cursor_pointer().hover((s) => s.opacity(0.7))
+  .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(label);
 
 /** The detail's card: `body` scrolls, `foot` stays below it. */
 export const detail = ({ id, title, body, foot = [] }) =>

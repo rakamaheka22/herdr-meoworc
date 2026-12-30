@@ -79,6 +79,31 @@ export function readIssues(data) {
   return out;
 }
 
+/** Everything the list does not hold about one pull request. */
+export function pullQuery(repo, number) {
+  const m = /^([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100})$/.exec(repo);
+  if (!m || !Number.isSafeInteger(number) || number < 1) throw new Error("That is not one pull request.");
+  return `query { repository(owner: "${m[1]}", name: "${m[2]}") { pullRequest(number: ${number}) {
+  body author { login } headRefName baseRefName assignees(first: 10) { nodes { login } } labels(first: 20) { nodes { name } }
+  commits(last: 20) { totalCount nodes { commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } } } } } }`;
+}
+
+export function readPull(data) {
+  const p = data?.repository?.pullRequest;
+  if (!p) return null;
+  const names = (found, field) => (found?.nodes ?? []).map((n) => n?.[field]).filter(Boolean);
+  const nodes = (p.commits?.nodes ?? []).filter((n) => n?.commit);
+  return {
+    body: p.body ?? "", author: p.author?.login ?? "", branch: p.headRefName ?? "", base: p.baseRefName ?? "",
+    assignees: names(p.assignees, "login"), labels: names(p.labels, "name"),
+    commits: nodes.map(({ commit: c }) => ({ id: c.abbreviatedOid ?? "", title: c.messageHeadline ?? "", who: c.author?.user?.login ?? c.author?.name ?? "", at: Date.parse(c.committedDate) || 0 })).reverse(),
+    more: Math.max(0, (p.commits?.totalCount ?? nodes.length) - nodes.length),
+  };
+}
+
+/** The page of a pull request where a review is written. */
+export const filesUrl = (item) => `${item.url}/files`;
+
 /** What went wrong, in a sentence for the person, or null. `result` is what `gh` gave, or the
  *  error of not being able to run it. `answer` is its parsed output, if any. */
 export function problem(result, answer) {

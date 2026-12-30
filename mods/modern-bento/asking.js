@@ -39,9 +39,9 @@ export class Asking {
     }
   }
 
-  button(id, label, item, onClick) {
+  button(id, label, item, onClick, strong = true) {
     const at = this.asked.at(item.key);
-    return button(id, at === null ? label : `Asked at ${clock(at)}`, { strong: true, onClick: at === null ? onClick : null });
+    return button(id, at === null ? label : `Asked at ${clock(at)}`, { strong, onClick: at === null ? onClick : null });
   }
 
   speaks() { return Boolean(this.notice || (this.kept && !coordinator())); }

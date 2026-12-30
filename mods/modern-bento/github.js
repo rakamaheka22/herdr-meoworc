@@ -1,6 +1,6 @@
 // The only file that runs `gh`, and only to read.
 import { exec } from "herdr";
-import { problem } from "./github-model.js";
+import { problem, pullQuery, readPull } from "./github-model.js";
 
 /** A load for a Feed. `query` gets the time, `read` makes lists of the answer. */
 export const github = (query, read) => async (now) => {
@@ -13,3 +13,10 @@ export const github = (query, read) => async (now) => {
     return { lists: {}, problem: problem(e instanceof Error ? e : new Error(String(e))) };
   }
 };
+
+/** The details of one pull request. */
+export async function onePull(item) {
+  const { lists, problem: wrong } = await github(() => pullQuery(item.repo, item.number), readPull)();
+  if (lists?.commits) return lists;
+  throw new Error(wrong ?? "GitHub did not send this pull request.");
+}

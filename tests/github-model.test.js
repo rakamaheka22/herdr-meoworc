@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, issues, problem, PULLS, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
+import { feedStep, filesUrl, issues, problem, pullQuery, PULLS, readPull, readIssues, readPulls, readWaiting, WAITING } from "../mods/modern-bento/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();
@@ -106,3 +106,21 @@ test("a note comes with an answer and goes with the next", () => {
   assert.equal(noted.note, "More");
   assert.equal(feedStep(noted, { type: "answer", lists: { a: 1 }, now: 6, problem: null }).note, undefined);
 });
+
+test("one pull request is asked for by its checked name, and only read", () => {
+  const q = pullQuery("team/web.js", 40);
+  assert.match(q, /^query \{/);
+  assert.match(q, /repository\(owner: "team", name: "web\.js"\)/);
+  assert.match(q, /pullRequest\(number: 40\)/);
+  assert.match(q, /commits\(last: 20\)/);
+  for (const [repo, number] of [['a/b"){x', 1], ["a", 1], ["a/b/c", 1], ["a/b", "1) x"], ["a/b", 1.5], ["a/b", -1]]) assert.throws(() => pullQuery(repo, number), /not one pull request/);
+});
+test("the details of a pull request, newest commit first", () => {
+  const commit = (i) => ({ commit: { abbreviatedOid: `abc${i}`, messageHeadline: `Step ${i}`, committedDate: at(9 - i), author: { name: "Mia B", user: i === 2 ? { login: "mia" } : null } } });
+  const p = readPull({ repository: { pullRequest: { body: "Why", author: { login: "mia" }, headRefName: "login", baseRefName: "main", assignees: { nodes: [{ login: "noor" }, null] }, labels: { nodes: [{ name: "bug" }] }, commits: { totalCount: 25, nodes: [commit(1), commit(2)] } } } });
+  assert.deepEqual(p, { body: "Why", author: "mia", branch: "login", base: "main", assignees: ["noor"], labels: ["bug"], more: 23,
+    commits: [{ id: "abc2", title: "Step 2", who: "mia", at: Date.parse(at(7)) }, { id: "abc1", title: "Step 1", who: "Mia B", at: Date.parse(at(8)) }] });
+  assert.deepEqual(readPull({ repository: { pullRequest: { author: null, commits: null } } }), { body: "", author: "", branch: "", base: "", assignees: [], labels: [], more: 0, commits: [] });
+  assert.equal(readPull({ repository: null }), null);
+});
+test("review opens the changed files", () => assert.equal(filesUrl({ url: "https://github.com/team/web/pull/40" }), "https://github.com/team/web/pull/40/files"));
