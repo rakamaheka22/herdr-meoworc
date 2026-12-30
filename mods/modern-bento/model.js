@@ -13,13 +13,6 @@ export function counts(agents) {
   return out;
 }
 
-/** The blocked agent that has waited longest; unknown times come last. */
-export function longestWaiting(agents) {
-  const waiting = agents.filter((a) => a.status === "blocked");
-  waiting.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || 0);
-  return waiting[0]?.address ?? null;
-}
-
 export function snapshot(agents) {
   return Object.fromEntries(agents.map((a) => [a.address, a.status]));
 }

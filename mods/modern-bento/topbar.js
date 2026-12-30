@@ -2,16 +2,19 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
 import { C } from "./palette.js";
-import { counts, longestWaiting, paneName, shortcut } from "./model.js";
-import { crewRows, everyone, openWorker } from "./crew.js";
+import { paneName, shortcut } from "./model.js";
+import { crewRows } from "./crew.js";
 import { followCoordinator } from "./coordinator.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
 import { PAGES } from "./names.js";
 import { face } from "./avatar.js";
-import { badge, findNode, icon, page, stop } from "./ui.js";
+import { previewOpen, togglePreview } from "./preview.js";
+import { findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
+
+const PREVIEW = 452; // px the preview takes, with the gap
 
 const TITLES = Object.fromEntries(PAGES);
 
@@ -24,9 +27,10 @@ export class TopBar {
     cx.timer.every(6 * 3_600_000, tidy);
   }
 
-  /** Hides the Activity card on a narrow canvas. Runs only when the line is crossed. */
-  resized(width) {
-    const wide = width / (settings().zoom ?? 1) >= ACTIVITY_NEEDS;
+  /** Hides the Activity card when the pages are narrow. Runs only when the line is crossed. */
+  resized(width, preview = previewOpen()) {
+    this.width = width;
+    const wide = width / (settings().zoom ?? 1) - (preview ? PREVIEW : 0) >= ACTIVITY_NEEDS;
     if (wide === this.wide || checking()) return;
     this.wide = wide;
     run(wide ? "layout.show" : "layout.hide", { id: "card-activity" });
@@ -58,22 +62,9 @@ export class TopBar {
     } });
   }
 
-  bell() {
-    const list = everyone();
-    const waiting = counts(list).needs;
-    const label = waiting === 0 ? "No agent needs you" : "Go to the agent that has waited longest";
-    const bell = h_flex().id("bell").size(40).relative().flex_none().items_center().justify_center().rounded_full().bg(C.card)
-      .tooltip(label).accessibility_label(label).on_mouse_down("left", stop)
-      .child(icon("bell", 18, waiting ? C.charcoal : C.muted));
-    if (!waiting) return bell;
-    return bell.cursor_pointer().hover((s) => s.opacity(0.8))
-      .on_click(() => {
-        const terminal = longestWaiting(everyone());
-        if (!terminal) return;
-        const row = crewRows().find((r) => r.address === terminal);
-        if (row) openWorker(row.kind === "tab" ? { ...row, kind: "agent" } : row);
-      })
-      .child(div().absolute().top(-4).right(-4).child(badge(waiting)));
+  preview() {
+    const on = previewOpen();
+    return this.round("preview-button", on ? "Hide the preview" : "Preview a web app", "globe", { on, onClick: () => { togglePreview(); this.resized(this.width, !on); } });
   }
 
   search() {
@@ -102,6 +93,6 @@ export class TopBar {
           .when(Boolean(task), (el) => el.child(div().min_w(0).truncate().text_color(C.charcoal).child(task ?? "")))
           .when(Boolean(branch), (el) => el.child(icon("branch", 13, C.label)).child(div().min_w(0).truncate().child(branch ?? ""))))))
       .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")))
-      .child(this.search()).child(this.bell());
+      .child(this.search()).child(this.preview());
   }
 }

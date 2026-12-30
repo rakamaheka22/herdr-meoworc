@@ -17,7 +17,7 @@ export class Hold {
     cx.timer.every(150, () => this.check());
   }
 
-  own() { return this.boxes.some((b) => b.typing.on()); }
+  own() { return this.boxes.some((b) => b.typing.on()) || globalThis.modernBentoPreview?.() === true; }
 
   check() {
     if (checking()) return;

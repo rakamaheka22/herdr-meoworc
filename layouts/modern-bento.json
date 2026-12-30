@@ -75,97 +75,197 @@
           }
         },
         {
-          "id": "pages",
-          "type": "stack",
-          "active": "board",
+          "id": "body",
+          "type": "row",
+          "gap": 12,
           "children": [
             {
-              "id": "board",
-              "type": "row",
-              "gap": 12,
-              "resizable": false,
+              "id": "pages",
+              "type": "stack",
+              "active": "board",
               "children": [
                 {
-                  "id": "card-agents",
-                  "type": "block",
-                  "background": "#FFFFFF",
-                  "radius": 22,
-                  "size": {
-                    "weight": 4
-                  },
-                  "content": {
-                    "mod": "modern-bento",
-                    "props": {
-                      "part": "agents"
-                    }
-                  }
-                },
-                {
-                  "id": "board-right",
-                  "type": "column",
+                  "id": "board",
+                  "type": "row",
                   "gap": 12,
-                  "size": {
-                    "weight": 7
-                  },
                   "resizable": false,
                   "children": [
                     {
-                      "id": "board-top",
-                      "type": "row",
-                      "gap": 12,
+                      "id": "card-agents",
+                      "type": "block",
+                      "background": "#FFFFFF",
+                      "radius": 22,
                       "size": {
                         "weight": 4
+                      },
+                      "content": {
+                        "mod": "modern-bento",
+                        "props": {
+                          "part": "agents"
+                        }
+                      }
+                    },
+                    {
+                      "id": "board-right",
+                      "type": "column",
+                      "gap": 12,
+                      "size": {
+                        "weight": 7
                       },
                       "resizable": false,
                       "children": [
                         {
-                          "id": "board-small",
-                          "type": "column",
+                          "id": "board-top",
+                          "type": "row",
                           "gap": 12,
+                          "size": {
+                            "weight": 4
+                          },
                           "resizable": false,
                           "children": [
                             {
-                              "id": "card-active",
-                              "type": "block",
-                              "background": "#FFFFFF",
-                              "radius": 22,
-                              "content": {
-                                "mod": "modern-bento",
-                                "props": {
-                                  "part": "active"
+                              "id": "board-small",
+                              "type": "column",
+                              "gap": 12,
+                              "resizable": false,
+                              "children": [
+                                {
+                                  "id": "card-active",
+                                  "type": "block",
+                                  "background": "#FFFFFF",
+                                  "radius": 22,
+                                  "content": {
+                                    "mod": "modern-bento",
+                                    "props": {
+                                      "part": "active"
+                                    }
+                                  }
+                                },
+                                {
+                                  "id": "card-finished",
+                                  "type": "block",
+                                  "background": "#FFFFFF",
+                                  "radius": 22,
+                                  "content": {
+                                    "mod": "modern-bento",
+                                    "props": {
+                                      "part": "finished"
+                                    }
+                                  }
                                 }
-                              }
+                              ]
                             },
                             {
-                              "id": "card-finished",
+                              "id": "card-activity",
                               "type": "block",
                               "background": "#FFFFFF",
                               "radius": 22,
                               "content": {
                                 "mod": "modern-bento",
                                 "props": {
-                                  "part": "finished"
+                                  "part": "activity"
                                 }
                               }
                             }
                           ]
                         },
                         {
-                          "id": "card-activity",
-                          "type": "block",
-                          "background": "#FFFFFF",
+                          "id": "card-terminal",
+                          "type": "column",
+                          "background": "#1E1E1E",
                           "radius": 22,
-                          "content": {
-                            "mod": "modern-bento",
-                            "props": {
-                              "part": "activity"
+                          "padding": [
+                            8,
+                            14
+                          ],
+                          "size": {
+                            "weight": 6
+                          },
+                          "resizable": false,
+                          "children": [
+                            {
+                              "id": "term-head",
+                              "type": "block",
+                              "size": {
+                                "px": 48
+                              },
+                              "content": {
+                                "mod": "modern-bento",
+                                "props": {
+                                  "part": "termhead"
+                                }
+                              }
+                            },
+                            {
+                              "id": "term",
+                              "type": "block",
+                              "content": {
+                                "agent": "focused"
+                              }
                             }
-                          }
+                          ]
                         }
                       ]
-                    },
+                    }
+                  ]
+                },
+                {
+                  "id": "inbox",
+                  "type": "block",
+                  "content": {
+                    "mod": "modern-bento",
+                    "props": {
+                      "part": "inbox"
+                    }
+                  }
+                },
+                {
+                  "id": "pr",
+                  "type": "block",
+                  "content": {
+                    "mod": "modern-bento",
+                    "props": {
+                      "part": "pr"
+                    }
+                  }
+                },
+                {
+                  "id": "issue",
+                  "type": "block",
+                  "content": {
+                    "mod": "modern-bento",
+                    "props": {
+                      "part": "issue"
+                    }
+                  }
+                },
+                {
+                  "id": "kanban",
+                  "type": "block",
+                  "content": {
+                    "mod": "modern-bento",
+                    "props": {
+                      "part": "kanban"
+                    }
+                  }
+                },
+                {
+                  "id": "stats",
+                  "type": "block",
+                  "content": {
+                    "mod": "modern-bento",
+                    "props": {
+                      "part": "stats"
+                    }
+                  }
+                },
+                {
+                  "id": "work",
+                  "type": "row",
+                  "gap": 12,
+                  "children": [
                     {
-                      "id": "card-terminal",
+                      "id": "work-card",
                       "type": "column",
                       "background": "#1E1E1E",
                       "radius": 22,
@@ -173,173 +273,98 @@
                         8,
                         14
                       ],
-                      "size": {
-                        "weight": 6
-                      },
-                      "resizable": false,
                       "children": [
                         {
-                          "id": "term-head",
+                          "id": "main",
                           "type": "block",
-                          "size": {
-                            "px": 48
-                          },
                           "content": {
-                            "mod": "modern-bento",
-                            "props": {
-                              "part": "termhead"
+                            "tab": "active",
+                            "pane": {
+                              "gap": 8,
+                              "background": "#1E1E1E",
+                              "lone": true,
+                              "veil": 0.15,
+                              "header": {
+                                "content": {
+                                  "mod": "modern-bento",
+                                  "props": {
+                                    "part": "pane"
+                                  }
+                                },
+                                "height": 36,
+                                "program_background": true
+                              }
                             }
-                          }
-                        },
-                        {
-                          "id": "term",
-                          "type": "block",
-                          "content": {
-                            "agent": "focused"
                           }
                         }
                       ]
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "inbox",
-              "type": "block",
-              "content": {
-                "mod": "modern-bento",
-                "props": {
-                  "part": "inbox"
-                }
-              }
-            },
-            {
-              "id": "pr",
-              "type": "block",
-              "content": {
-                "mod": "modern-bento",
-                "props": {
-                  "part": "pr"
-                }
-              }
-            },
-            {
-              "id": "issue",
-              "type": "block",
-              "content": {
-                "mod": "modern-bento",
-                "props": {
-                  "part": "issue"
-                }
-              }
-            },
-            {
-              "id": "kanban",
-              "type": "block",
-              "content": {
-                "mod": "modern-bento",
-                "props": {
-                  "part": "kanban"
-                }
-              }
-            },
-            {
-              "id": "stats",
-              "type": "block",
-              "content": {
-                "mod": "modern-bento",
-                "props": {
-                  "part": "stats"
-                }
-              }
-            },
-            {
-              "id": "work",
-              "type": "row",
-              "gap": 12,
-              "children": [
-                {
-                  "id": "work-card",
-                  "type": "column",
-                  "background": "#1E1E1E",
-                  "radius": 22,
-                  "padding": [
-                    8,
-                    14
-                  ],
-                  "children": [
+                    },
                     {
-                      "id": "main",
-                      "type": "block",
-                      "content": {
-                        "tab": "active",
-                        "pane": {
-                          "gap": 8,
-                          "background": "#1E1E1E",
-                          "lone": true,
-                          "veil": 0.15,
-                          "header": {
-                            "content": {
-                              "mod": "modern-bento",
-                              "props": {
-                                "part": "pane"
+                      "id": "panel",
+                      "type": "column",
+                      "hidden": true,
+                      "background": "#1E1E1E",
+                      "radius": 22,
+                      "padding": [
+                        8,
+                        8
+                      ],
+                      "size": {
+                        "px": 368
+                      },
+                      "min": 280,
+                      "max": 900,
+                      "children": [
+                        {
+                          "id": "panel-body",
+                          "type": "stack",
+                          "active": "files",
+                          "children": [
+                            {
+                              "id": "files",
+                              "type": "block",
+                              "content": {
+                                "mod": "files",
+                                "props": {
+                                  "bare": true
+                                }
                               }
                             },
-                            "height": 36,
-                            "program_background": true
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                {
-                  "id": "panel",
-                  "type": "column",
-                  "hidden": true,
-                  "background": "#1E1E1E",
-                  "radius": 22,
-                  "padding": [
-                    8,
-                    8
-                  ],
-                  "size": {
-                    "px": 368
-                  },
-                  "min": 280,
-                  "max": 900,
-                  "children": [
-                    {
-                      "id": "panel-body",
-                      "type": "stack",
-                      "active": "files",
-                      "children": [
-                        {
-                          "id": "files",
-                          "type": "block",
-                          "content": {
-                            "mod": "files",
-                            "props": {
-                              "bare": true
+                            {
+                              "id": "changes",
+                              "type": "block",
+                              "content": {
+                                "mod": "changes",
+                                "props": {
+                                  "bare": true
+                                }
+                              }
                             }
-                          }
-                        },
-                        {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "changes",
-                            "props": {
-                              "bare": true
-                            }
-                          }
+                          ]
                         }
                       ]
                     }
                   ]
                 }
               ]
+            },
+            {
+              "id": "preview",
+              "type": "block",
+              "hidden": true,
+              "background": "#FFFFFF",
+              "radius": 22,
+              "size": {
+                "px": 440
+              },
+              "min": 320,
+              "max": 1400,
+              "content": {
+                "mod": "modern-bento",
+                "props": {
+                  "part": "preview"
+                }
+              }
             }
           ]
         }

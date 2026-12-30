@@ -10,6 +10,7 @@ src=$(cd "$(dirname "$0")" && pwd)
 home=${HERDR_APP_HOME:-"$HOME/.config/herdr-app"}
 name=modern-bento
 mod=$home/mods/$name
+screen=$home/mods/$name-screen # the preview's pictures
 layout=$home/layouts/$name
 marker=.installed-by-$name
 
@@ -28,6 +29,8 @@ if [ "${1:-}" = --uninstall ]; then
     fail "Nothing removed: Modern Bento is showing. Switch to another layout first: herdr-app do layout.switch '{\"name\":\"main\"}'"
   fi
   rm -f "$layout.json" "$layout.svg" "$home/layouts/.state/$name.json"
+  [ ! -f "$mod/preview.sh" ] || sh "$mod/preview.sh" quit "$home/data/$name/browser" || true
+  if [ ! -L "$screen" ] && [ -f "$screen/$marker" ]; then rm -rf "$screen"; fi
   rm -rf "$mod" "$home/data/$name"
   echo "Removed Modern Bento and its saved Overview numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are."
@@ -39,13 +42,20 @@ if [ $ours = no ]; then
     if exists "$f"; then fail "Nothing changed: $f already exists and was not installed by this script."; fi
   done
 fi
-for f in "mods/$name/main.js" "mods/$name/mod.json" "layouts/$name.json" "layouts/$name.svg"; do
+if exists "$screen" && { [ -L "$screen" ] || [ ! -f "$screen/$marker" ]; }; then
+  fail "Nothing changed: $screen already exists and was not installed by this script."
+fi
+for f in "mods/$name/main.js" "mods/$name-screen/main.js" "mods/$name/mod.json" "layouts/$name.json" "layouts/$name.svg"; do
   [ -f "$src/$f" ] || fail "Nothing changed: $src/$f is missing."
 done
 
 # Herdr reloads as files change: move the whole mod into place, then the layout that uses it.
 new=$home/.$name.new.$$
-trap 'rm -rf "$new"' EXIT
+trap 'rm -rf "$new" "$new.screen"' EXIT
+cp -R "$src/mods/$name-screen" "$new.screen"
+: > "$new.screen/$marker"
+rm -rf "$screen"
+mv "$new.screen" "$screen"
 cp -R "$src/mods/$name" "$new"
 : > "$new/$marker"
 rm -rf "$mod"

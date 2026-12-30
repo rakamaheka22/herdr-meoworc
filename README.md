@@ -20,6 +20,8 @@ for whichever one you open.
   description and commits; **Review** opens its changed files on GitHub.
 - **Tasks:** all work under Queued, Working, Needs you or Done. Choose a worker to see its repository, branch, session and
   last conversation, and to write to it or to J.A.R.V.I.S about it.
+- **Preview:** the globe at the top right opens a web page beside any page, such as the app a worker builds. Type `3000` for `localhost:3000`, or choose
+  a server that runs in a worker's folder. Click, scroll and type in it as in a browser.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
 ## Install
@@ -29,7 +31,7 @@ sh install.sh
 herdr-app do layout.switch '{"name":"modern-bento"}'
 ```
 
-This copies one layout and one mod into `~/.config/herdr-app` (or `HERDR_APP_HOME`). Your
+This copies one layout, one mod and a folder for the preview's pictures into `~/.config/herdr-app` (or `HERDR_APP_HOME`). Your
 other layouts, keys and settings are not touched. To go back, run the same command
 with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for the next layout.
 `ctrl-alt-shift-escape` always returns to Herdr's own layout.
@@ -138,6 +140,19 @@ OpenCode keep on this computer, for the open panel only, and are not saved or se
 terminal's title. When that does not fit exactly one session, or for other agents and other machines, the panel says so and shows none.
 
 A worker that waits for your permission is answered in its own terminal; you can still write to J.A.R.V.I.S about it.
+
+## Preview
+
+The page runs in a hidden Chrome, Chromium, Brave or Edge, which you need to have, and the panel shows pictures of it. So it is a moment behind, and
+file pickers, downloads and the browser's own tools are missing: the arrow opens the page in your real browser.
+
+- The hidden browser has a profile of its own in `data/modern-bento/browser`: it knows none of your logins, and keeps those you make in the preview.
+  Uninstalling deletes it. It ends two minutes after you close the panel.
+- It can be controlled from this computer only, on a random port, by programs that run as you.
+- The address you typed is kept in Herdr's `shared.json`; pages you go to from there are not. The pictures are deleted when the browser ends.
+- What a page wants to open in a new window opens in the panel. Its messages show above the page, and its questions are answered with no.
+
+The preview is adapted from [Over9k](https://github.com/herunan/herdr-over9k) (MIT, see `mods/modern-bento/LICENSE-over9k.txt`).
 
 ## Overview: tokens and cost
 

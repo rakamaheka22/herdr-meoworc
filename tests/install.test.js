@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -20,13 +20,13 @@ const run = (home, args = [], source = repo) =>
   spawnSync("sh", [join(source, "install.sh"), ...args], { env: { ...process.env, HERDR_APP_HOME: home }, encoding: "utf8" });
 const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
   .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
-const mine = (line) => /^(mods\/modern-bento\/|layouts\/modern-bento\.)/.test(line);
+const mine = (line) => /^(mods\/modern-bento(-screen)?\/|layouts\/modern-bento\.)/.test(line);
 
 test("installs the mod and layout and nothing else", () => {
   const home = herdrHome(), before = tree(home);
   const r = run(home);
   assert.equal(r.status, 0, r.stderr);
-  for (const f of [MARKER, "mods/modern-bento/main.js", "mods/modern-bento/fonts/OFL.txt", "layouts/modern-bento.json", "layouts/modern-bento.svg"]) {
+  for (const f of [MARKER, "mods/modern-bento-screen/main.js", "mods/modern-bento/preview.sh", "mods/modern-bento/main.js", "mods/modern-bento/fonts/OFL.txt", "layouts/modern-bento.json", "layouts/modern-bento.svg"]) {
     assert.ok(existsSync(join(home, f)), f);
   }
   assert.deepEqual(tree(home).filter((l) => !mine(l)), before);
@@ -51,6 +51,27 @@ test("refuses and changes nothing when someone else's mod has the name", () => {
   const r = run(home);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /not installed by/);
+  assert.deepEqual(tree(home), before);
+});
+
+test("refuses and changes nothing when someone else's folder has the preview's name", () => {
+  const home = herdrHome();
+  mkdirSync(join(home, "mods/modern-bento-screen"));
+  writeFileSync(join(home, "mods/modern-bento-screen/main.js"), "theirs");
+  const before = tree(home);
+  assert.equal(run(home).status, 1);
+  assert.equal(run(home, ["--uninstall"]).status, 1);
+  assert.deepEqual(tree(home), before);
+});
+
+test("a copy from before the preview is updated and removed", () => {
+  const home = herdrHome(), before = tree(home);
+  run(home);
+  rmSync(join(home, "mods/modern-bento-screen"), { recursive: true });
+  assert.equal(run(home).status, 0);
+  assert.ok(existsSync(join(home, "mods/modern-bento-screen/main.js")));
+  writeFileSync(join(home, "mods/modern-bento-screen/frame-1.jpg"), "a picture");
+  assert.equal(run(home, ["--uninstall"]).status, 0);
   assert.deepEqual(tree(home), before);
 });
 

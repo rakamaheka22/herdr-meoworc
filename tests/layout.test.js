@@ -18,11 +18,16 @@ test("pages holds every page, starting on the board", () => {
   assert.deepEqual([pages.type, pages.active, pages.children.map((c) => c.id)], ["stack", "board", ["board", "inbox", "pr", "issue", "kanban", "stats", "work"]]);
 });
 
+test("the preview stands beside every page, and starts closed", () => {
+  const body = nodes(layout()).find((n) => n.id === "body");
+  assert.deepEqual([body.type, body.children.map((c) => c.id), body.children[1].hidden], ["row", ["pages", "preview"], true]);
+});
+
 test("every part the layout asks for is one the mod has", () => {
   const parts = [...read("mods/modern-bento/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
   const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
   const used = contents.filter((c) => c?.mod === "modern-bento").map((c) => c.props.part);
-  assert.equal(used.length, 13);
+  assert.equal(used.length, 14);
   for (const part of used) assert.ok(parts.includes(part), part);
 });
 

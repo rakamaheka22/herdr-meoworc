@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
-  counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
+  counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
 
@@ -13,11 +13,6 @@ test("counts blocked as needs and done as idle", () =>
   assert.deepEqual(counts([a("1", "working"), a("2", "blocked"), a("3", "done"), a("4", "idle")]),
     { total: 4, working: 1, needs: 1, idle: 2 }));
 
-test("longest waiting ranks unknown times last", () => {
-  assert.equal(longestWaiting([a("1", "blocked", null), a("2", "blocked", 9), a("3", "blocked", 5), a("4", "working", 1)]), "3");
-  assert.equal(longestWaiting([a("1", "blocked", null)]), "1");
-  assert.equal(longestWaiting([]), null);
-});
 
 test("snapshot maps address to status", () =>
   assert.deepEqual(snapshot([a("1", "working"), a("vps/2", "idle")]), { 1: "working", "vps/2": "idle" }));
