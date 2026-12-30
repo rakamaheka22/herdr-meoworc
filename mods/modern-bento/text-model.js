@@ -182,7 +182,7 @@ export function toMarkdown(text, { jira = false } = {}) {
   const all = String(text ?? "").replace(/\r\n?/g, "\n"), w = new Writer();
   for (const [part, code] of pieces(jira ? jiraCode(all) : all)) {
     if (code) w.out += part;
-    else w.html(withoutNotes(jira ? jiraText(part) : part).replace(/!\[([^\]\n]{0,300})\]\(/g, (_all, alt) => `[${picture(alt)}](`));
+    else w.html(withoutNotes(jira ? jiraText(part) : part).replace(/!\[([^[\]\n]{0,300})\]\(/g, (_all, alt) => `[${picture(alt)}](`));
   }
   return w.done();
 }
