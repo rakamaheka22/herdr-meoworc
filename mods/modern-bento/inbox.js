@@ -8,7 +8,7 @@ import { crewRows, everyone, openWorker } from "./crew.js";
 import { detailOf } from "./detail-model.js";
 import { feedAge } from "./feed-bar.js";
 import { Feed } from "./feed.js";
-import { cardActions, Cards, openCard } from "./harness.js";
+import { cardActions, Cards, harness, openCard, summaryText } from "./harness.js";
 import { history, historyName } from "./history.js";
 import { newTickets, ticketDone, ticketNews, ticketUrl } from "./jira.js";
 import { Loaded } from "./loaded.js";
@@ -16,6 +16,7 @@ import { ago, shortFolder } from "./model.js";
 import { outsideState } from "./news.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
+import { newest, readSummary, summaryName, summaryState } from "./summary-model.js";
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
 import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
@@ -43,12 +44,15 @@ export class InboxPage extends Sized {
     this.errors = new Map();
     this.choice = new Choice();
     this.past = new Loaded(({ item }) => history(item));
+    this.summaries = new Map(); // key -> { summary, asked }: what was read, and when one was asked for here
+    this.decided = new Set();
     this.box = new TextBox(`Answer ${LEAD}, or say what to do with this`, (cx) => this.reply(cx));
     this.asking = new Asking();
     this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
     cx.timer.every(300, (cx) => this.look(cx));
+    cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
 
   turn(change) { turn(this.box, () => this.choice, change); }
@@ -61,9 +65,54 @@ export class InboxPage extends Sized {
   }
   version(item) { return { key: item.key, updated: item.created ?? 0, item }; }
 
+  entries(item) { return this.past.of(item)?.value?.entries; }
+
+  /** Reads the open item's summary, if there is one. */
+  readSummary(cx) {
+    const { item } = this.choice, file = item && summaryName(item);
+    if (!file || checking() || page() !== "inbox" || !harness()) return;
+    cx.spawn(async (cx) => {
+      const text = await summaryText(file), known = this.summaries.get(item.key);
+      if (known && known.text === text) return;
+      const summary = readSummary(text), came = summary && known?.text !== undefined; // written while this page looked on
+      this.summaries.set(item.key, { asked: came ? null : known?.asked ?? null, text, summary });
+      cx.notify();
+    });
+  }
+
+  summarize(item, cx) {
+    if (this.busy.has(item.key)) return;
+    this.busy.add(item.key);
+    this.errors.delete(item.key);
+    cx.spawn(async (cx) => {
+      const it = item.ticket ?? item.slack;
+      if (await this.asking.send(cx, "summary", { ...it, upTo: newest(item, this.entries(item)), file: summaryName(item) }, "", false)) this.summaries.set(item.key, { ...this.summaries.get(item.key), asked: Date.now() });
+      else this.errors.set(item.key, this.asking.notice);
+      this.busy.delete(item.key);
+      cx.notify();
+    });
+  }
+
+  /** The summary of a ticket or thread, with its decisions, or how to get one. */
+  summary(item, now) {
+    if (!summaryName(item) || !harness()) return [];
+    const { summary, asked = null } = this.summaries.get(item.key) ?? {}, state = summaryState(item, summary, asked, now, this.entries(item));
+    const say = { asked: coordinator() ? `${LEAD} is reading it…` : `Asked. ${LEAD} writes it once it runs.`, late: "No summary came yet.", old: "This changed since the summary was written." }[state];
+    const ask = this.busy.has(item.key) || state === "asked" || state === "ready" || this.choice.gone ? null
+      : this.button(item, "summarize", state === "old" ? "Summarize again" : "Summarize", { onClick: (_e, cx) => this.summarize(item, cx) });
+    const mine = summary && state !== "none" && summary.for === (item.ticket?.key ?? item.slack.key) ? summary : null;
+    const decisions = mine && state === "ready" && !this.choice.gone ? mine.decisions : [];
+    return [section(`Summary from ${LEAD}`,
+      ...(mine ? [prose(`${item.key}-summary`, mine.body, 4000)] : []),
+      ...(decisions.length ? [h_flex().flex_wrap().gap(8).pt(4).children(decisions.map((d, i) => { const key = `${item.key}|${d}`, sent = this.decided.has(key);
+        return this.button(item, `decide-${i}`, sent ? `Sent: ${d}` : d, { strong: i === 0 && !sent, onClick: sent ? null : (_e, cx) => this.hand(item, item.slack ? "aboutThread" : "aboutTicket", cx, d) }); }))] : []),
+      ...(say || ask ? [h_flex().gap(10).items_center().when(Boolean(ask), (el) => el.child(ask ?? div())).when(Boolean(say), (el) => el.child(div().flex_1().min_w(0).text_color(C.label).child(say ?? "")))] : []))];
+  }
+
   choose(item, cx) {
     this.turn(() => this.choice.choose(item));
     this.look(cx);
+    this.readSummary(cx);
     cx.notify();
   }
 
@@ -126,14 +175,15 @@ export class InboxPage extends Sized {
 
   /** Asks the coordinator about a ticket or thread, with the words in the box. It leaves the list once the request is
    *  kept, unless it was only words: then the person decides when it is done. */
-  hand(item, kind, cx) {
+  hand(item, kind, cx, decision = null) {
     if (this.busy.has(item.key)) return;
     this.keep();
-    const words = this.choice.item?.key === item.key ? this.choice.text : "", stays = kind.startsWith("about");
+    const words = decision ?? (this.choice.item?.key === item.key ? this.choice.text : ""), stays = kind.startsWith("about");
     this.busy.add(item.key);
     this.errors.delete(item.key);
     cx.spawn(async (cx) => {
       if (await this.asking.send(cx, kind, item.ticket ?? item.slack, words, !stays)) {
+        if (decision) this.decided.add(`${item.key}|${decision}`);
         this.keep();
         this.choice.sent(item.key, words);
         this.box.value = this.choice.text;
@@ -252,6 +302,7 @@ export class InboxPage extends Sized {
           .when(Boolean(d.note), (el) => el.child(div().text_size(12.5).child(d.note)))
           .children(d.link ? [link("inbox-link", d.link)] : []),
         ...(d.summary ? [section(`Summary from ${LEAD}`, prose(`${item.key}-summary`, d.summary, 2000))] : []),
+        ...this.summary(item, now),
         ...(mine ? [this.draft(item)] : text ? [section("Description", prose(`${item.key}-text`, text, LONG, { jira: d.jira }))] : []),
         ...(item.workers?.length ? [section("Workers", ...item.workers.map((w) => this.worker(w)))] : []),
         ...this.before(item, now),

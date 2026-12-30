@@ -63,6 +63,13 @@ export async function pickTicket(item) {
   return savePicked(item.key, `Jira ticket ${full.key}: ${full.title}\n${facts}\n${full.url}\n\n${full.body || "It has no text."}`);
 }
 
+/** The same with its comments, for a summary. */
+export async function pickWholeTicket(item) {
+  const { text, entries } = await oneTicket(item.key);
+  const said = entries.map((e) => `${e.who}${e.at ? `, ${new Date(e.at).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}:\n${e.text}\n`);
+  return savePicked(item.key, [`Jira ticket ${item.key}: ${item.title}`, [item.type, item.priority, item.status].filter(Boolean).join(", "), item.url, "", text || "It has no text.", "", said.length ? "Newest comments, oldest first:" : "It has no comments.", "", ...said].join("\n"));
+}
+
 /** Posts one comment, in the person's name. Only a press on its card leads here. */
 export async function postComment(ticket, text) {
   let answer;

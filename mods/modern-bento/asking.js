@@ -2,14 +2,14 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { ask, coordinator, openCoordinator } from "./coordinator.js";
-import { pickTicket } from "./jira.js";
+import { pickTicket, pickWholeTicket } from "./jira.js";
 import { Asked, request } from "./requests.js";
 import { pickThread } from "./slack.js";
 import { LEAD } from "./names.js";
 import { button, clock } from "./ui.js";
 
 /** What is saved for the agents to read, before they are told. */
-const PICK = { ticket: pickTicket, draft: pickThread, handoff: pickThread, aboutTicket: pickTicket, aboutThread: pickThread };
+const PICK = { ticket: pickTicket, draft: pickThread, handoff: pickThread, aboutTicket: pickTicket, aboutThread: pickThread, summary: (item) => (item.at === undefined ? pickWholeTicket(item) : pickThread(item)) };
 
 /** A page's requests to the coordinator, and what it says about them. */
 export class Asking {

@@ -181,6 +181,9 @@ export function cardActions() {
   });
 }
 
+/** The text of one summary, or null. */
+export const summaryText = (file) => readTextFile(`${inbox(harness().folder)}/Summaries/${file}`).catch(() => null);
+
 /** Opens a note in whatever shows Markdown. */
 export const openFile = (path) => exec(window()?.platform === "macos" ? "open" : "xdg-open", [path]).catch(() => {});
 export const openCard = (name) => openFile(`${inbox(harness().folder)}/${name}`);

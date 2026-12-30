@@ -278,6 +278,14 @@ export const localSpace = (spaces) => {
  *  `--continue` ends at once without an earlier conversation, so that start must have been seen alive. */
 export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });
 
+/** The rows below the menu: the coordinator has its own place above, and its space may hold nothing else. */
+export function withoutLead(rows, address) {
+  const at = address ? rows.findIndex((r) => r.address === address) : -1;
+  if (at < 0) return rows;
+  const alone = rows[at - 1]?.kind === "space" && [undefined, "space", "machine"].includes(rows[at + 1]?.kind);
+  return rows.filter((_r, i) => i !== at && !(alone && i === at - 1));
+}
+
 /** Pages this mod draws, without a terminal at full size. */
 export const ownPage = (page) => ["board", "inbox", "pr", "issue", "kanban", "stats"].includes(page);
 

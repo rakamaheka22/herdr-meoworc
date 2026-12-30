@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
+import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
   counts, longestWaiting, snapshot, record, today, dots, workerRows, agentOrder, pageStep, bubbles, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/modern-bento/model.js";
@@ -369,4 +369,11 @@ test("a notification does not count as an open window: it never has the keyboard
   assert.equal(covered({ overlays: ["toast"] }), false);
   assert.equal(covered({ overlays: ["toast", "prompt"], floats: {} }), true);
   assert.equal(covered({ overlays: [], floats: { a: 1 } }), true);
+});
+test("the coordinator's own row leaves the list, with a heading that has nothing else under it", () => {
+  const space = (id) => ({ kind: "space", id }), tab = (address) => ({ kind: "tab", address });
+  assert.deepEqual(withoutLead([space(1), tab("t1"), space(2), tab("t2"), { kind: "tab" }], "t1"), [space(2), tab("t2"), { kind: "tab" }]);
+  assert.deepEqual(withoutLead([space(1), tab("t1"), tab("t3")], "t1"), [space(1), tab("t3")]);
+  const all = [{ kind: "machine" }, space(1), space(2), tab("t2")];
+  assert.deepEqual(withoutLead(all, undefined), all); // an empty space of the person's own stays
 });

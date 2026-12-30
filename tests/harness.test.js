@@ -15,7 +15,7 @@ test("init makes the folder, prints its path, and leaves the vault's own notes",
   const v = vault(), r = run("init", v, NAME), home = join(v, NAME);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), home);
-  for (const d of ["Inbox/Archive", "Inbox/Reports", "Projects", "Decisions", "Daily"]) assert.ok(existsSync(join(home, d)), d);
+  for (const d of ["Inbox/Archive", "Inbox/Reports", "Inbox/Summaries", "Projects", "Decisions", "Daily"]) assert.ok(existsSync(join(home, d)), d);
   assert.ok(existsSync(join(home, "Preferences.md")));
   assert.deepEqual(readdirSync(v).sort(), [NAME, "mine.md"]);
 });

@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { openOverlay, run, window } from "herdr";
 import { C } from "./palette.js";
-import { counts } from "./model.js";
+import { counts, withoutLead } from "./model.js";
 import { inboxItems } from "./cards-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
@@ -117,7 +117,7 @@ export class Sidebar {
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(rows.filter((r) => !r.address || r.address !== coordinator()?.address).map((r) => this.row(r))))
+        .on_mouse_down("left", stop).children(withoutLead(rows, coordinator()?.address).map((r) => this.row(r))))
       .child(this.footer(count));
   }
 }
