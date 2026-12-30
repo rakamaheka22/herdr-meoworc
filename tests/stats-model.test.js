@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, tokens, usageProblem, workerWords } from "../mods/modern-bento/stats-model.js";
+import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/modern-bento/stats-model.js";
 
 const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
@@ -148,4 +148,24 @@ test("the coordinator is always on the list, below when it used little", () => {
 test("Inbox items are cards and what came from Slack and Jira", () => {
   const s = sum(data([], { tasks: { plans: { [TODAY]: 1 }, done: {}, cards: { [TODAY]: 2 } } }), { arrivals: { "slack:a": TODAY, "jira:b": TODAY, "slack:c": "2026-12-29", "slack:d": "2026-11-01" } });
   assert.deepEqual(s.tasks.slice(-2), [{ day: "2026-12-29", plans: 0, done: 0, items: 1 }, { day: TODAY, plans: 1, done: 0, items: 4 }]);
+});
+test("today on the Board", () => {
+  const line = (rows, more) => todayLine(data(rows, more), models, NOW);
+  assert.equal(line([row({ input: 2 * M, output: 0.01 * M }), row({ day: "2026-12-29", input: M })]), "$4.10 est. today");
+  assert.equal(line([row({ agent: "opencode", cost: 0.25, input: 5 })]), "$0.25 today");
+  assert.equal(line([row({ model: "codex-auto-review", input: 5 })]), "no price today");
+  assert.equal(line([]), "$0.00 today");
+  assert.equal(line([], { agents: { "claude-code": "none", codex: "none", opencode: "none" } }), null);
+  assert.equal(line([], { agents: { "claude-code": "ok", codex: "none", opencode: "unreadable" } }), null); // a zero would not be certain
+});
+test("a worker's own session, only when that is certain", () => {
+  const at = (address, title, more = {}) => ({ agent: "codex", address, title, cwd: "/code/web", ...more });
+  const d = data([row({ session: "a", input: M, cached: 2 * M }), row({ session: "b", input: 0.5 * M, day: "2026-12-10" }), row({ session: "c", input: 9 * M })],
+    { sessions: { "codex:a": { title: "Add login", parent: null }, "codex:b": { title: "A helper", parent: "a" }, "codex:c": { title: "Other", parent: null }, "codex:d": { title: "New", parent: null } } });
+  const line = (address, live) => workerLine(d, models, address, live);
+  assert.equal(line("t1", [at("t1", "Add login"), at("t2", "Other")]), `1.5M new · 2M cached · ${money(cost(row({ input: 1.5 * M, cached: 2 * M }), models).dollars)} est.`);
+  assert.equal(line("t1", [at("t1", "Add login"), at("t2", "Add login")]), null);
+  assert.equal(line("t1", [at("t1", "Something else")]), null);
+  assert.equal(line("box/t1", [at("t1", "Add login")]), null);
+  assert.equal(line("t1", [at("t1", "New")]), null);
 });

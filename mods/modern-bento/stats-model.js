@@ -264,3 +264,23 @@ export function usageProblem(answer) {
 export const workerWords = (w) => `${tokens(w.fresh)} new · ${tokens(w.cached)} cached · ${priceText(w)}`;
 export const repoWords = (r) => `${some(r.replies, "reply", "replies")} · ${r.agents.length === 1 ? agentName(r.agents[0]) : `${r.agents.length} agents`}`;
 export const skillWords = (s) => s.agents.map(agentName).join(", ");
+
+/** Today's cost for the Board, or null when there is nothing certain to say. */
+export function todayLine(d, models, now) {
+  const day = dayKey(new Date(now)), sum = new Sum();
+  for (const r of d.rows) if (r.day === day) sum.add(r, cost(r, models));
+  const s = sum.read(), states = ORDER.map((a) => d.agents[a] ?? "none");
+  if (s.fresh + s.cached === 0 && s.dollars === 0 && (states.includes("unreadable") || !states.includes("ok"))) return null;
+  return `${priceText(s)} today`;
+}
+
+/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
+export function workerLine(d, models, address, live) {
+  const places = placesOf(d.sessions, d.rows), found = live.map((l) => [l.address, find(l, places)]);
+  const key = found.find(([a]) => a === address)?.[1];
+  if (!key || found.filter(([, k]) => k === key).length > 1) return null;
+  const sum = new Sum();
+  for (const r of d.rows) if (rootOf(`${r.agent}:${r.session}`, d.sessions) === key) sum.add(r, cost(r, models));
+  const s = sum.read();
+  return s.fresh + s.cached > 0 ? workerWords(s) : null;
+}

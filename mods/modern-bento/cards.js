@@ -4,9 +4,11 @@ import { agents, focused, panes, run, shared } from "herdr";
 import { C } from "./palette.js";
 import { bubbles, byUrgency, counts, dots, paneName, today } from "./model.js";
 import { bubbleChart, dotMatrix, KIND, pillBar } from "./charts.js";
+import { todayLine } from "./stats-model.js";
+import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
-import { cardHeader, newWorker, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
+import { cardHeader, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
 
@@ -18,6 +20,7 @@ export class AgentsCard extends Sized {
   constructor(cx) {
     super();
     this.commits = new Commits(cx);
+    this.feed = usageFeed(cx, () => page() === "board");
   }
 
   share(kind, count) {
@@ -47,7 +50,10 @@ export class AgentsCard extends Sized {
     const rows = byUrgency(crewRows());
     this.commits.watch(rows, cx);
     const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(rows.map((r) => this.row(r)));
-    const body = card().child(cardHeader("Agents", "agents"));
+    const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
+    const body = card().child(h_flex().flex_none().gap(8).items_center().child(div().flex_1().min_w(0).child(cardHeader("Agents", "agents")))
+      .when(Boolean(spent), (el) => el.child(div().id("agents-spent").flex_none().px(8).py(5).rounded(10).text_size(12).text_color(C.label).cursor_pointer().hover((s) => s.bg(C.soft))
+        .tooltip("Open Ringkasan").accessibility_label(`${spent}. Open Ringkasan`).on_click(() => showPage("stats")).child(spent ?? ""))));
     if (!count.total) {
       return body.child(v_flex().flex_1().min_h(190).items_center().justify_center().gap(14)
         .child(div().text_size(18).font_medium().child("No agents running"))

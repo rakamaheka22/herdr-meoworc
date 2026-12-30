@@ -6,7 +6,9 @@ import { crewRows } from "./crew.js";
 import { harness } from "./harness.js";
 import { gitFacts, lastLines, Letters, sent, who } from "./kanban-model.js";
 import { ago, shortFolder } from "./model.js";
-import { button, statusBadge, TextBox } from "./ui.js";
+import { workerLine } from "./stats-model.js";
+import { button, page, statusBadge, TextBox } from "./ui.js";
+import { liveAgents, usageFeed } from "./usage.js";
 
 const LOOK_EVERY = 5000, LINES = 12;
 
@@ -17,6 +19,7 @@ export class WorkerPanel {
     this.say = say; // tells the page a sentence
     this.letters = new Letters();
     this.box = new TextBox("Write to this worker", (cx) => this.send(cx));
+    this.usage = usageFeed(cx, () => page() === "kanban" && this.row !== null);
     cx.timer.every(LOOK_EVERY, (cx) => { if (this.row && window()?.visible !== false) this.look(cx); });
   }
 
@@ -32,6 +35,7 @@ export class WorkerPanel {
     this.box.value = this.letters.of(row).text;
     cx.notify();
     this.look(cx);
+    this.usage.look(cx);
   }
 
   close() {
@@ -105,6 +109,7 @@ export class WorkerPanel {
 
   render({ openTerminal, openNote, close }) {
     const { row, git } = this, off = this.off(), { sending, result } = this.letters.of(row);
+    const usage = this.usage.state.lists?.usage, used = usage && !row.machine ? workerLine(usage.data, usage.models, row.address, liveAgents()) : null;
     const many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
     const fact = (label, value) => div().text_size(12.5).when(Boolean(value), (el) => el.child(h_flex().gap(8).items_start()
       .child(div().w(62).flex_none().text_color(C.label).child(label)).child(div().flex_1().min_w(0).child(value ?? ""))));
@@ -115,7 +120,7 @@ export class WorkerPanel {
         .child(button("panel-close", "Close", { onClick: close })))
       .child(v_flex().flex_none().gap(5)
         .child(fact("Task", row.task)).child(fact("Since", ago(row.since, Date.now()))).child(fact("Folder", row.cwd && shortFolder(row.cwd, home())))
-        .child(fact("Branch", branch)).child(fact("Changes", git && (git.changed ? many(git.changed, "file") : "none"))))
+        .child(fact("Branch", branch)).child(fact("Changes", git && (git.changed ? many(git.changed, "file") : "none"))).child(fact("Used", used)))
       .child(v_flex().id("panel-lines").flex_1().min_h(60).p(10).rounded(14).bg(C.charcoal).text_color(C.card).text_size(11).overflow_y_scrollbar().mode("hover")
         .children(this.lines.map((l) => div().flex_none().child(l))))
       .child(off ? div().flex_none().text_size(12.5).text_color(C.label).child(off)
