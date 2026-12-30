@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, withAnswer, withStarted } from "../mods/modern-bento/cards-model.js";
+import { openable, agentFor, canStart, preview, formatCard, inboxItems, parseCard, sendText, withAnswer, withoutSending, withSending, withStarted } from "../mods/modern-bento/cards-model.js";
 
 const worker = (name, more = {}) => ({ name, folder: `/code/${name}`, agent: "claude", task: `Do ${name}`, ...more });
 const plan = (workers, more = {}) => ({ kind: "plan", title: "Add login", from: "coordinator", created: 1000, replies: [], workers, body: "Why: people asked.\n", answer: null, started: null, ...more });
@@ -144,4 +144,39 @@ test("only links to github.com may open", () => {
   assert.equal(openable("https://github.com/team/web"), true);
   for (const u of ["HTTPS://evil.test", "https://github.com.evil.test/", "https://github.com@evil.test/", "http://github.com/a", "file:///etc", "", null]) assert.equal(openable(u), false, String(u));
   assert.equal(preview("<HTTPS://x.test/a>", 99), "`HTTPS://x.test/a`");
+});
+
+const draft = (head, body = "Hi") => `---\ntitle: "Tell Mia"\n${head}\n---\n${body}`;
+
+test("a comment names one ticket", () => {
+  assert.equal(parseCard("a.md", draft("kind: comment\nticket: ABC-1")).ticket, "ABC-1");
+  assert.equal(parseCard("a.md", draft('kind: comment\nticket: "A_2-10"')).ticket, "A_2-10");
+  for (const t of ["ticket: ABC-1,ABC-2", "ticket: abc-1", "ticket: ../x", "ticket:\n  - ABC-1", "ticket:", "from: x"]) {
+    const c = parseCard("a.md", draft(`kind: comment\n${t}`));
+    assert.ok(c.broken, t);
+    assert.match(c.reason, /ticket/);
+  }
+});
+test("a reply names one thread", () => {
+  assert.equal(parseCard("a.md", draft("kind: reply\nthread: C0123ABCD/1700000000.000100")).thread, "C0123ABCD/1700000000.000100");
+  for (const t of ["thread: C0123ABCD", "thread: C0123ABCD/17", "thread: C0123ABCD/1700000000.000100 C2/1", "thread:\n  - C0123ABCD/1700000000.000100", "from: x"]) {
+    const c = parseCard("a.md", draft(`kind: reply\n${t}`));
+    assert.ok(c.broken, t);
+    assert.match(c.reason, /thread/);
+  }
+});
+test("what is sent is the card's text", () => {
+  assert.equal(sendText(parseCard("a.md", draft("kind: comment\nticket: ABC-1", "\n Hi *there* <@U1> \n\n"))), "Hi *there* <@U1>");
+  const empty = parseCard("a.md", draft("kind: comment\nticket: ABC-1", " \n"));
+  assert.ok(empty.broken);
+  assert.match(empty.reason, /text/);
+});
+test("a card being sent cannot be sent again", () => {
+  const text = draft("kind: comment\nticket: ABC-1"), once = withSending(text, 5000), card = parseCard("a.md", once);
+  assert.equal(card.sending, 5000);
+  assert.throws(() => withSending(once, 6000), /already/);
+  assert.equal(inboxItems([card], [])[0].sending, 5000);
+  assert.equal(sendText(card), "Hi");
+  assert.equal(withoutSending(once), text);
+  assert.equal(parseCard("a.md", withAnswer(once, "Sent", 7000)).answer, "Sent");
 });

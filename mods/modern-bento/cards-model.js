@@ -1,7 +1,8 @@
 // Inbox cards: Markdown files with a short header. No imports, so Node can test it.
 // Header values are JSON; plain text is accepted for simple ones, as people and agents write it.
 
-const KINDS = ["plan", "question", "done"];
+const KINDS = ["plan", "question", "done", "comment", "reply"];
+export const TICKET = /^[A-Z][A-Z0-9_]{0,30}-\d{1,9}$/, THREAD = /^[CDG][A-Z0-9]{5,20}\/\d{9,11}\.\d{6}$/;
 export const DEFAULT_AGENT = "opencode"; // for workers whose plan names none
 export const MAX_WORKERS = 6;
 
@@ -40,6 +41,14 @@ function readAnswer(raw) {
   return readText(raw, "answer") || null;
 }
 
+/** Where a text to send goes: one place, in the only form it can have. */
+function readTarget(h, kind) {
+  const [field, form, what] = kind === "comment" ? ["ticket", TICKET, "one Jira ticket, such as ABC-123"] : ["thread", THREAD, "one Slack thread"];
+  const value = readText(h[field], field);
+  if (!form.test(value)) throw new Error(`Its ${field} must be ${what}.`);
+  return { [field]: value, sending: readTime(h.sending) };
+}
+
 /** The header's fields. A list over several lines, as Obsidian writes them, becomes one line of JSON. */
 function fields(header) {
   const h = {}, lists = {};
@@ -65,9 +74,12 @@ export function parseCard(name, text) {
     if (!isText(title)) throw new Error("It has no title.");
     const workers = readList(h.workers, "workers", (w) => isText(w?.name) && isText(w.folder) && isText(w.task))
       .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : DEFAULT_AGENT, task: w.task }));
+    const sends = kind === "comment" || kind === "reply";
+    if (sends && !parts.body.trim()) throw new Error("It has no text to send.");
     return {
       name, kind, title, from: readText(h.from, "sender"), created: readTime(h.created), replies: readList(h.replies, "replies", isText),
       workers, body: parts.body, answer: readAnswer(h.answer), started: readTime(h.started),
+      ...(sends && readTarget(h, kind)),
     };
   } catch (e) {
     return { name, broken: true, reason: e.message };
@@ -93,6 +105,20 @@ function close(text, lines) {
 
 export const withAnswer = (text, answer, now) => close(text, [`answer: ${JSON.stringify(answer)}`, `answered: ${now}`]);
 export const withStarted = (text, now) => close(text, [`started: ${now}`]);
+
+
+/** The text of a comment or reply, as it is sent and shown. */
+export const sendText = (card) => card.body.trim();
+/** Marks a card before its text is sent. It stays listed: only an answer closes it. */
+export function withSending(text, now) {
+  if (parseCard("", text).sending) throw new Error("This card was already sent, or is being sent.");
+  return close(text, [`sending: ${now}`]);
+}
+/** Takes the mark off when it is certain that nothing arrived. */
+export function withoutSending(text) {
+  const { header } = split(text), at = text.indexOf(header);
+  return text.slice(0, at) + header.replace(/^sending:.*\r?\n/gm, "") + text.slice(at + header.length);
+}
 
 /** Everything that waits for the person. `agents` are all agents; blocked ones become items. */
 export function inboxItems(cards, agents) {
