@@ -3,19 +3,21 @@ import { h_flex, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { byAge, inboxItems } from "./cards-model.js";
+import { byAge, inboxItems, sendText } from "./cards-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { Feed } from "./feed.js";
 import { cardActions, Cards, openCard } from "./harness.js";
-import { newTickets, ticketDone, ticketNews } from "./jira.js";
+import { newTickets, ticketDone, ticketNews, ticketUrl } from "./jira.js";
 import { ago, shortFolder } from "./model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { button, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
 import { Hold } from "./watch.js";
 
-const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", waiting: "Waiting", done: "Done" };
-const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
+const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", draft: "To send", waiting: "Waiting", done: "Done" };
+const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
+const kindOf = (item) => (item.kind === "comment" || item.kind === "reply" ? "draft" : item.kind);
+const ONWAY = 60_000; // ms in which a text may still be on its way
 const LONG = 600; // characters of a card's text shown before "Open file"
 
 const newsTitle = ({ what, was, ticket }) =>
@@ -32,6 +34,7 @@ export class InboxPage {
     this.box = new TextBox("Write to the coordinator", (cx) => this.reply(cx));
     this.asking = new Asking();
     this.task = new TextBox("Give the coordinator a task", (cx) => this.give(cx));
+    cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
   }
 
@@ -115,6 +118,7 @@ export class InboxPage {
       const row = crewRows().find((r) => r.address === item.agent.address);
       if (row) openWorker(row.kind === "tab" ? { ...row, kind: "agent" } : row);
     }, true)];
+    if (kindOf(item) === "draft") return this.sending(item, b, write, dismiss);
     const more = item.body.length > LONG ? [b("file", "Open file", () => openCard(item.name))] : [];
     if (item.kind === "plan") {
       const n = item.workers.length;
@@ -122,6 +126,22 @@ export class InboxPage {
     }
     const replies = item.replies.map((r, i) => b(`reply-${i}`, r, answer(r), i === 0));
     return item.kind === "done" ? [...replies, b("ok", "OK", answer("OK"), !replies.length), write("Reply…"), ...more] : [...replies, write("Reply…"), dismiss("Dismiss"), ...more];
+  }
+
+  /** The buttons of a text to send. */
+  sending(item, b, write, dismiss) {
+    const act = (work) => (_e, cx) => this.act(item, cx, work);
+    const look = b("look", "Open in Jira", (_e, cx) => openLink(ticketUrl(item.ticket), cx));
+    if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
+    if (item.sending) return [look, b("arrived", "It arrived", act((a) => a.arrived(item))), b("again", "Send again", act((a) => a.again(item)))];
+    return [b("send-out", "Send to Jira", act((a) => a.send(item)), true), write("Change…"), dismiss("Do not send"), look];
+  }
+
+  /** A text to send, whole and as it is. */
+  draft(item) {
+    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(`Comment on ${item.ticket}, in your name`))
+      .child(div().id(`${item.key}-draft`).max_h(320).overflow_y_scrollbar().px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
+      .when(Boolean(item.sending) && Date.now() - item.sending >= ONWAY, (el) => el.child(div().text_size(12.5).font_medium().child("It is not certain that this arrived. Look there before you send it again.")));
   }
 
   worker(w) {
@@ -137,7 +157,7 @@ export class InboxPage {
     const [tag, color] = TAG[item.broken ? "broken" : item.kind];
     const agent = item.agent && crewRows().find((r) => r.address === item.agent.address);
     const title = item.broken ? item.name : item.kind === "jira" ? newsTitle(item) : agent ? `${agent.name} is waiting in its terminal` : item.title ?? "An agent is waiting";
-    const text = item.broken ? item.reason : item.kind === "jira" ? null : item.kind === "waiting" ? agent?.task : item.body?.trim();
+    const text = item.broken ? item.reason : item.kind === "jira" || kindOf(item) === "draft" ? null : item.kind === "waiting" ? agent?.task : item.body?.trim();
     const error = this.errors.get(item.key);
     return v_flex().id(item.key).flex_none().p(16).gap(12).rounded(22).bg(C.card)
       .child(h_flex().gap(10).items_start()
@@ -146,6 +166,7 @@ export class InboxPage {
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
         .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([item.from, ago(item.created, now)].filter(Boolean).join(" · "))))
       .when(item.kind === "jira", (el) => el.child(div().text_size(13).child([item.ticket?.title, item.ticket?.type, item.ticket?.priority].filter(Boolean).join(" · "))))
+      .when(kindOf(item) === "draft" && !item.broken, (el) => el.child(kindOf(item) === "draft" && !item.broken ? this.draft(item) : div()))
       .when(Boolean(text), (el) => el.child(div().text_size(13).child(prose(`${item.key}-text`, text, LONG))))
       .when(item.workers?.length > 0, (el) => el.child(v_flex().gap(6).children((item.workers ?? []).map((w) => this.worker(w)))))
       .child(h_flex().flex_wrap().gap(8).children(this.buttons(item)))
@@ -176,10 +197,10 @@ export class InboxPage {
     this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets)].sort(byAge);
     if (this.writing && !this.items.some((i) => i.key === this.writing)) this.writing = null;
     const now = Date.now();
-    const shown = this.items.filter((i) => this.filter === "all" || i.kind === this.filter);
+    const shown = this.items.filter((i) => this.filter === "all" || kindOf(i) === this.filter);
     const pills = Object.entries(FILTERS).map(([key, label]) => {
       const on = key === this.filter;
-      const n = key === "all" ? this.items.length : this.items.filter((i) => i.kind === key).length;
+      const n = key === "all" ? this.items.length : this.items.filter((i) => kindOf(i) === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.filter = key; cx.notify(); });
     });
     const quiet = this.filter === "jira" ? this.quiet(this.tickets.state, "Tickets that are new for you, or that moved, show up here.")

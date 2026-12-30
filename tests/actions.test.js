@@ -175,3 +175,57 @@ test("the coordinator is told the name the card was filed under", async () => {
   await stuck.do.answer(stuck.card, "Yes");
   assert.match(stuck.sent[0], /, Inbox\/c\.md\)/);
 });
+
+const comment = '---\nkind: comment\ntitle: "Comment on ABC-1"\nfrom: "coordinator"\nticket: ABC-1\n---\nFixed in `web`.\n';
+const said = (r, w = {}) => ({ post: async (card) => { (w.posts ??= []).push(card); if (r instanceof Error) throw r; return r; } });
+test("sending marks the card first, posts once and tells the coordinator", async () => {
+  const seen = {}, w = world(comment, { post: async (card) => { seen.disk = parseCard("c.md", w.files["c.md"]).sending; seen.n = (seen.n ?? 0) + 1; seen.card = card; return { ok: true }; } });
+  const both = await Promise.allSettled([w.do.send(w.card), w.do.send(w.card)]);
+  assert.deepEqual(both.map((b) => b.status).sort(), ["fulfilled", "rejected"]);
+  assert.deepEqual([seen.disk, seen.n, seen.card.ticket], [5000, 1, "ABC-1"]);
+  assert.equal(parseCard("c.md", w.files["c.md"]).answer, "sent");
+  assert.deepEqual(w.archived, ["c.md"]);
+  assert.match(w.sent[0], /The person sent .*Comment on ABC-1/);
+});
+test("a clear failure gives the card back", async () => {
+  const w = world(comment, said({ ok: false, sure: true, detail: "No permission." }));
+  await assert.rejects(w.do.send(w.card), /Not sent: No permission\./);
+  assert.equal(w.files["c.md"], comment);
+  assert.deepEqual([w.sent, w.archived], [[], []]);
+});
+test("an unclear failure stays marked, and nothing is posted by itself", async () => {
+  for (const r of [{ ok: false, sure: false, detail: "" }, new Error("timed out")]) {
+    const log = {}, w = world(comment, said(r, log));
+    await assert.rejects(w.do.send(w.card), /not certain/);
+    const now = { ...parseCard("c.md", w.files["c.md"]), text: w.files["c.md"] };
+    assert.deepEqual([now.sending, now.answer, log.posts.length], [5000, null, 1]);
+    await assert.rejects(w.do.send(now), /already/);
+    await assert.rejects(w.do.again(now), /Wait/); // it may still be on its way
+    w.io.now = () => 70_000;
+    await assert.rejects(w.do.again(now), /not certain/);
+    assert.equal(log.posts.length, 2);
+  }
+});
+test("the person can say that it arrived", async () => {
+  const w = world(comment, said({ ok: false, sure: false }));
+  await assert.rejects(w.do.send(w.card));
+  const text = w.files["c.md"];
+  await w.do.arrived({ ...parseCard("c.md", text), text });
+  assert.equal(parseCard("c.md", w.files["c.md"]).answer, "sent");
+  assert.equal(w.sent.length, 1);
+  const early = world(comment); await refuses(early, () => early.do.arrived(early.card), /was not sent/);
+});
+test("a card that changed, or is not a text to send, is not sent", async () => {
+  const log = {}, w = world(comment, said({ ok: true }, log));
+  w.files["c.md"] = comment.replace("Fixed", "Paid");
+  await assert.rejects(w.do.send(w.card), /changed/);
+  const q = world(question, said({ ok: true }, log));
+  await assert.rejects(q.do.send(q.card), /no text to send/);
+  assert.equal(log.posts, undefined);
+});
+test("a copied reply is closed, and the coordinator knows the person sends it", async () => {
+  const text = "---\nkind: reply\ntitle: x\nthread: C0123ABCD/1700000000.000100\n---\nHi\n", w = world(text);
+  await w.do.copied(w.card);
+  assert.equal(parseCard("c.md", w.files["c.md"]).answer, "copied");
+  assert.match(w.sent[0], /sends .* themselves/);
+});

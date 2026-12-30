@@ -7,6 +7,9 @@ import { savePicked } from "./picked.js";
 
 const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/modern-bento/jira.py`, ...args], { timeout: 50_000 })).stdout);
 
+let site = null; // known after the first load
+export const ticketUrl = (key) => `${site ?? ""}/browse/${key}`;
+
 const NEWS = "modern-bento.news"; // ids, statuses and times only
 const known = () => shared(NEWS)?.jira ?? null;
 const remember = (jira) => { if (jira !== known()) setShared(NEWS, { ...shared(NEWS), jira }); };
@@ -14,7 +17,7 @@ const remember = (jira) => { if (jira !== known()) setShared(NEWS, { ...shared(N
 async function load(pages, fields, queries, names) {
   try {
     const answer = await run("search", String(pages), fields, ...queries);
-    if (/^https:\/\/[^/@\s]+(\/[^@\s]*)?$/.test(answer.site ?? "")) sites.add(answer.site);
+    if (/^https:\/\/[^/@\s]+(\/[^@\s]*)?$/.test(answer.site ?? "")) sites.add(site = answer.site);
     return { answer, lists: readTickets(answer, names), problem: jiraProblem(answer) };
   } catch (e) {
     return { lists: {}, problem: jiraProblem(e instanceof Error ? e : new Error(String(e))) };
@@ -48,4 +51,14 @@ export async function pickTicket(item) {
   }
   const facts = [full.type, full.priority, full.status].filter(Boolean).join(", ");
   return savePicked(item.key, `Jira ticket ${full.key}: ${full.title}\n${facts}\n${full.url}\n\n${full.body || "It has no text."}`);
+}
+
+/** Posts one comment, in the person's name. Only a press on its card leads here. */
+export async function postComment(ticket, text) {
+  let answer;
+  try { answer = await run("comment", ticket, text); } catch (e) {
+    if (/not found|no such file|os error 2/i.test(e.message)) return { ok: false, sure: true, detail: jiraProblem(e) };
+    throw e; // it may have been posted
+  }
+  return answer.ok ? { ok: true } : { ok: false, sure: answer.sure === true, detail: jiraProblem(answer) };
 }

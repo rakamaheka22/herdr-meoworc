@@ -1,7 +1,9 @@
 // What the Inbox's buttons do. Disk and Herdr come in as `io`, so Node can test the rules.
-import { agentFor, canStart, parseCard, withAnswer, withStarted } from "./cards-model.js";
+import { agentFor, canStart, parseCard, withAnswer, withoutSending, withSending, withStarted } from "./cards-model.js";
 
 const CHANGED = "This card changed just now. Look again before you choose.";
+
+const ONWAY = 60_000; // ms in which a text may still be on its way
 
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
@@ -50,8 +52,41 @@ export function makeActions(io) {
     await finish(card, (place) => `Inbox answer to ${which(card, place)}: ${text}`);
   }
 
+  const sent = (card, text) => finishSent({ ...card, text }, "sent", (what) => `The person sent ${what}.`);
+  async function finishSent(card, word, message) {
+    await close(card, (t) => withAnswer(t, word, io.now()));
+    await finish(card, (place) => message(which(card, place)));
+  }
+
+  /** Posts a card's text, at most once. The mark comes first, so another press or window finds it. */
+  async function send(shown) {
+    const card = parseCard(shown.name, shown.text);
+    if (card.kind !== "comment" && card.kind !== "reply") throw new Error("This card has no text to send.");
+    let marked;
+    await close(shown, (t) => (marked = withSending(t, io.now())));
+    const r = await io.post(card).catch((e) => ({ ok: false, sure: false, detail: e.message }));
+    if (r.ok) return sent(card, marked);
+    if (!r.sure) throw new Error("It is not certain that this arrived. Look there before you send it again.");
+    await io.write(card.name, shown.text, marked); // so that Send can be pressed again
+    throw new Error(`Not sent: ${r.detail || "no reason was given."}`);
+  }
+
   return {
-    answer,
+    answer, send,
+
+    /** For a text whose sending ended unclear: the person looked, and it did not arrive. */
+    async again(card) {
+      if (io.now() - (card.sending ?? 0) < ONWAY) throw new Error("Wait a minute: it may still be on its way.");
+      const text = withoutSending(card.text);
+      await close(card, () => text);
+      await send({ ...card, text });
+    },
+    /** The person looked, and it did arrive. */
+    async arrived(card) {
+      if (!card.sending) throw new Error("This was not sent yet.");
+      await sent(card, card.text);
+    },
+    copied: (card) => finishSent(card, "copied", (what) => `The person copied ${what} and sends it themselves.`),
 
     async dismiss(card) {
       await close(card, (t) => withAnswer(t, "dismissed", io.now()));

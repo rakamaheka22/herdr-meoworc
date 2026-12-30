@@ -1,6 +1,7 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
-import { parseCard } from "./cards-model.js";
+import { parseCard, sendText } from "./cards-model.js";
 import { makeActions } from "./actions.js";
+import { postComment } from "./jira.js";
 import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
 
@@ -166,6 +167,7 @@ export function cardActions() {
       save({ workers: [...list.filter((_w, i) => i !== taken), { terminal, at: Date.now() }] });
       return terminal;
     },
+    post: (card) => postComment(card.ticket, sendText(card)),
     nudge: () => { nudge(); },
     leave: (message) => leave(folder, message),
     archive: (name) => archiveCard(folder, name),
