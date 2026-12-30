@@ -9,17 +9,17 @@ for whichever one you open.
 - **Sidebar:** every space, tab and helper agent, with its status, task, latest commit and the
   time since its status changed. There are no tabs along the top and
   no close buttons; right-click a worker for Rename, Close and the rest.
-  Every worker has one of five avatars and keeps it; the small mark on it is its program. J.A.R.V.I.S has its own.
+  Every worker has one of five avatars and keeps it; the small mark on it is its program. C.A.T has its own.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
 - **Overview:** what the coding agents used and cost each day, how full their limits are, plans to do and done,
   what reached the Inbox, and the most active workers, repos and skills.
-- **Inbox:** plans to start, questions to answer and finished work from J.A.R.V.I.S. Also Jira tickets that are
+- **Inbox:** plans to start, questions to answer and finished work from C.A.T. Also Jira tickets that are
   new for you, Slack messages that wait for your answer, and drafts to send with one press.
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, the most urgent first. A pull request shows its
   description and commits; **Review** opens its changed files on GitHub.
 - **Tasks:** all work under Queued, Working, Needs you or Done. Choose a worker to see its repository, branch, session and
-  last conversation, and to write to it or to J.A.R.V.I.S about it.
+  last conversation, and to write to it or to C.A.T about it.
 - **Preview:** the globe at the top right opens a web page beside any page, such as the app a worker builds. Type `3000` for `localhost:3000`, or choose
   a server that runs in a worker's folder. Click, scroll and type in it as in a browser.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
@@ -37,11 +37,11 @@ with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for 
 `ctrl-alt-shift-escape` always returns to Herdr's own layout.
 
 Run `install.sh` again to update. It replaces the installed copy, so make changes here
-rather than there. After an update, close the terminal of J.A.R.V.I.S and open it again: it reads its rules when it starts. To remove it, switch to another layout and run `sh install.sh --uninstall`.
+rather than there. After an update, close the terminal of C.A.T and open it again: it reads its rules when it starts. To remove it, switch to another layout and run `sh install.sh --uninstall`.
 
-## J.A.R.V.I.S
+## C.A.T
 
-J.A.R.V.I.S, the coordinator, is a Claude Code session you give goals to. It writes a plan into the Inbox;
+C.A.T, the coordinator, is a Claude Code session you give goals to. It writes a plan into the Inbox;
 you press Start, and one worker opens for each project in the plan. Workers use OpenCode
 unless you ask for another agent, such as Claude Code, Codex or Antigravity: any agent that Herdr knows and
 that is installed works, and one plan can mix them. Workers report back to it, and it
@@ -80,9 +80,9 @@ your Jira site and Slack can be pressed.
 
 - **Below an item** is what was said before: the Slack thread, the newest 20 Jira comments, or what that worker reported in the last 7 days. It
   loads when you open the item.
-- **Summarize** asks J.A.R.V.I.S for a short summary of a ticket or thread with up to three decisions to press. It costs one request each time you
+- **Summarize** asks C.A.T for a short summary of a ticket or thread with up to three decisions to press. It costs one request each time you
   press it, never by itself, and is kept in `Inbox/Summaries`. When the item changed since, it offers to do it again.
-- What you write under a ticket or thread goes to J.A.R.V.I.S, not to Jira or Slack.
+- What you write under a ticket or thread goes to C.A.T, not to Jira or Slack.
 
 Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
 
@@ -139,7 +139,7 @@ The panel shows the newest 20 messages between you and a worker, newest first, w
 OpenCode keep on this computer, for the open panel only, and are not saved or sent. The session is found by its folder and its
 terminal's title. When that does not fit exactly one session, or for other agents and other machines, the panel says so and shows none.
 
-A worker that waits for your permission is answered in its own terminal; you can still write to J.A.R.V.I.S about it.
+A worker that waits for your permission is answered in its own terminal; you can still write to C.A.T about it.
 
 ## Preview
 

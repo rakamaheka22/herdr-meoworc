@@ -76,7 +76,7 @@ export class Sidebar {
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
-      .child(image("mods/modern-bento/icons/avatars/jarvis.jpg").size(FACE).flex_none().rounded_full())
+      .child(image("mods/modern-bento/icons/avatars/cat.jpg").size(FACE).flex_none().rounded_full())
       .child(div().flex_1().min_w(0).truncate().child(LEAD))
       .child(statusBadge(agent?.status, { dark: !on }));
   }

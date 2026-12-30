@@ -6,14 +6,14 @@ const to = { ticketUrl: (k) => `https://site.example/browse/${k}`, threadUrl: (t
 const card = (more) => ({ key: "card:a.md", name: "a.md", kind: "question", title: "Which one?", from: "web, t5", body: " Text ", summary: "", link: null, replies: [], workers: [], ...more });
 const facts = (i) => { const d = detailOf(i, to); return [d.title, d.source, d.link, d.summary, d.text]; };
 
-test("cards: a worker's with its address, or J.A.R.V.I.S's", () => {
+test("cards: a worker's with its address, or C.A.T's", () => {
   assert.deepEqual(facts(card({ summary: "Short.", link: "https://github.com/a/b/pull/1" })), ["Which one?", "Worker · web, t5", "https://github.com/a/b/pull/1", "Short.", "Text"]);
-  for (const kind of ["plan", "done", "question"]) assert.equal(facts(card({ kind, from: "coordinator" }))[1], "J.A.R.V.I.S");
-  assert.equal(facts(card({ from: "" }))[1], "J.A.R.V.I.S");
+  for (const kind of ["plan", "done", "question"]) assert.equal(facts(card({ kind, from: "coordinator" }))[1], "C.A.T");
+  assert.equal(facts(card({ from: "" }))[1], "C.A.T");
 });
 test("texts to send link to where they go, and are not shown as Markdown", () => {
-  assert.deepEqual(facts(card({ kind: "comment", from: "coordinator", ticket: "ABC-1" })), ["Which one?", "J.A.R.V.I.S · for Jira, ABC-1", "https://site.example/browse/ABC-1", "", ""]);
-  assert.deepEqual(facts(card({ kind: "reply", from: "coordinator", thread: "C1/2" })).slice(1, 3), ["J.A.R.V.I.S · for Slack", "https://team.slack.com/archives/C1/2"]);
+  assert.deepEqual(facts(card({ kind: "comment", from: "coordinator", ticket: "ABC-1" })), ["Which one?", "C.A.T · for Jira, ABC-1", "https://site.example/browse/ABC-1", "", ""]);
+  assert.deepEqual(facts(card({ kind: "reply", from: "coordinator", thread: "C1/2" })).slice(1, 3), ["C.A.T · for Slack", "https://team.slack.com/archives/C1/2"]);
 });
 test("tickets and messages", () => {
   const ticket = { key: "ABC-1", title: "Login fails", status: "Blocked", type: "Bug", priority: "High", url: "https://site.example/browse/ABC-1" };

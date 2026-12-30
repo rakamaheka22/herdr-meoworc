@@ -4,10 +4,10 @@ import { agents, checking, keys, layout, panes, run, settings, spaces, window } 
 import { C } from "./palette.js";
 import { paneName, shortcut } from "./model.js";
 import { crewRows } from "./crew.js";
-import { followCoordinator } from "./coordinator.js";
+import { coordinator, followCoordinator } from "./coordinator.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
-import { PAGES } from "./names.js";
+import { LEAD_TITLE, PAGES } from "./names.js";
 import { face } from "./avatar.js";
 import { previewOpen, togglePreview } from "./preview.js";
 import { findNode, icon, page, stop } from "./ui.js";
@@ -43,7 +43,7 @@ export class TopBar {
     const own = panes().filter((p) => p.tab === tab.id), rows = crewRows();
     const pane = own.find((p) => p.focused) ?? own[0];
     const agent = agents().find((a) => a.pane === pane?.pane), row = agent && rows.find((r) => r.address === agent.address);
-    return { title: row?.name ?? (tab.named ? tab.name : paneName(pane) ?? tab.name), task: row?.task, branch: pane?.branch, agent };
+    return { title: agent && agent.address === coordinator()?.address ? LEAD_TITLE : row?.name ?? (tab.named ? tab.name : paneName(pane) ?? tab.name), task: row?.task, branch: pane?.branch, agent };
   }
 
   round(id, label, glyph, { on, onClick }) {

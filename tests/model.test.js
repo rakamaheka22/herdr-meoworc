@@ -378,6 +378,6 @@ test("the coordinator has its name in every list, whatever its tab was called", 
   const agent = { address: "t1", tab: "b1", pane: "p1", status: "idle", since: 1, title: "Plan the week", program: { name: "Claude Code" } };
   const spaces = [{ id: "s1", name: "Coordinator", tabs: [{ id: "b1", name: "Coordinator", named: true, status: "idle" }] }];
   const names = (lead) => workerRows(spaces, [pane], [], [], workers([agent], [pane], spaces, lead)).filter((r) => r.kind === "tab").map((r) => [r.name, r.place, r.task]);
-  assert.deepEqual(names("t1"), [["J.A.R.V.I.S", "", "Plan the week"]]);
+  assert.deepEqual(names("t1"), [["C.A.T", "", "Plan the week"]]);
   assert.deepEqual(names(null), [["Coordinator", "Coordinator", "Plan the week"]]);
 });
