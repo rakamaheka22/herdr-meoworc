@@ -7,22 +7,10 @@
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
 """
 import json, os, re, signal, subprocess, sys
+sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
+from outside import CONFIG, Problem, hide, late, run, secrets
 
-LIMIT = float(os.environ.get("MODERN_BENTO_LIMIT") or 40)  # seconds, for everything
 CERTAIN = re.compile(r"\b40[0134]\b|authenticat|unauthori[sz]ed|forbidden|permission|not found|does not exist|unknown tool", re.I)
-secrets = []
-
-
-class Problem(Exception):
-    def __init__(self, code, detail="", sure=True):
-        super().__init__(code)
-        self.code, self.detail, self.sure = code, detail, sure
-
-
-def hide(text):
-    for s in secrets:
-        text = text.replace(s, "***")
-    return " ".join(text.split())[:300]
 
 
 def filled(value):
@@ -35,8 +23,7 @@ def filled(value):
 
 
 def entry():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    path = os.path.join(base, "opencode", "opencode.json")
+    path = os.path.join(CONFIG, "opencode", "opencode.json")
     try:
         with open(path, encoding="utf-8") as f:
             settings = json.load(f)
@@ -131,11 +118,6 @@ def search(server, pages, fields, jql):
 
 
 def main(args):
-    late = Problem("time")  # certain that nothing was posted, until something was asked
-    def ring(*_):
-        raise late
-    signal.signal(signal.SIGALRM, ring)
-    signal.setitimer(signal.ITIMER_REAL, LIMIT)
     server = None
     try:
         if args[:1] == ["search"] and len(args) > 3:
@@ -152,7 +134,7 @@ def main(args):
                     wrong = wrong or p
             if wrong and not any(lists):
                 raise wrong
-            return {"ok": True, "site": server.site, "lists": lists, **({"problem": wrong.code, "detail": hide(wrong.detail)} if wrong else {})}
+            return {"site": server.site, "lists": lists, **({"problem": wrong.code, "detail": hide(wrong.detail)} if wrong else {})}
         if args[:1] == ["comment"] and len(args) == 3:
             if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", args[1]) or not args[2].strip():
                 raise Problem("said", "That is not one ticket and a text.")
@@ -165,15 +147,12 @@ def main(args):
                 if p.code == "odd":  # it stopped after it was asked
                     p.sure = False
                 raise
-            return {"ok": True}
+            return {}
         raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | comment <KEY> <text>")
-    except Problem as p:
-        return {"ok": False, "problem": p.code, "detail": hide(p.detail), "sure": p.sure}
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         if server:
             server.stop()
 
 
 if __name__ == "__main__":
-    print(json.dumps(main(sys.argv[1:])))
+    run(main, sys.argv[1:])
