@@ -1,6 +1,6 @@
 # Modern Bento, step 5: Ringkasan
 
-Status: waiting for approval. Builds on steps 1 to 4. The last step of the blueprint.
+Status: approved 2026-12-30. Builds on steps 1 to 4. The last step of the blueprint.
 
 ## Why
 
@@ -70,14 +70,14 @@ the tokens and cost of its session. When it is not certain which session belongs
 
 - **New tokens** are input that was not cached, input written to the cache, and output. **Cached** is input read again from the
   cache. They are shown apart, because in real records 95 to 98 of 100 tokens are cached and much cheaper. Leaderboards sort by new tokens.
-- **Cost.** OpenCode records its own, and that is used. Claude Code and Codex record none: theirs is worked out from a list of public API
+- **Cost.** OpenCode records its own, and that is used. Codex records none, and Claude Code only a total for a whole session, without days: theirs is worked out from a list of public API
   prices and marked **est.**, with a line saying that a subscription is billed differently. A total with an estimate in it is marked too.
 - **No price, no guess.** A model that is not in the list counts its tokens, and the card says "no price for 1 model".
   OpenCode usage recorded as $0 is shown as "$0 recorded", because it may be free or simply unknown.
 - **Limits** are what the agent itself last saved. Each has its age. After its reset time a bar is empty and says
   "reset since". An agent without a saved limit gets no bar.
 - **Agents and workers.** One row for each session, with the tokens of its helpers. Sessions in the coordinator's folder are one row,
-  "Coordinator". A worker started from a plan has the plan's name; others have the session's title or folder.
+  "Coordinator". A worker that is running has its name from Herdr; others have the session's title or folder.
 - **Repos** are ranked by the agents' replies in them. Worktrees and subfolders count for their repository.
 - **Skills** count each time an agent loaded one, over all agents together, with the agents named.
 - **To do** is a plan that reached the Inbox that day. **Done** is a started plan whose worker reported that it is finished. A worker says so
