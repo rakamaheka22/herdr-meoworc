@@ -68,7 +68,7 @@ the tokens and cost of its session. When it is not certain which session belongs
 
 ## What the numbers mean
 
-- **New tokens** are input that was not cached, input written to the cache, and output. **Cached** is input read again from the
+- **New tokens** are input that was not cached, input written to the cache, and output, thinking included. **Cached** is input read again from the
   cache. They are shown apart, because in real records 95 to 98 of 100 tokens are cached and much cheaper. Leaderboards sort by new tokens.
 - **Cost.** OpenCode records its own, and that is used. Codex records none, and Claude Code only a total for a whole session, without days: theirs is worked out from a list of public API
   prices and marked **est.**, with a line saying that a subscription is billed differently. A total with an estimate in it is marked too.
@@ -101,7 +101,7 @@ A helper program reads the agents' own files and prints totals. It only reads th
   opens the tables or files with logins.
 - Daily totals are kept in Herdr's own `data/modern-bento/usage`, so that history stays when an agent
   deletes old sessions. They hold folder paths and ids, no titles and no text. Uninstalling explains how to remove them.
-- It remembers how far it read, so that a refresh reads only what is new.
+- It remembers which sessions it has read, so that a refresh reads only those that changed.
 - It runs when the page opens, every 5 minutes while the page or Board is visible, and on refresh. Two windows do not spoil each other's totals.
 - A file it cannot understand is skipped and counted: "2 sessions could not be read". The last numbers stay, with their age.
 
