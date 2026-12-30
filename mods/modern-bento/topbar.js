@@ -7,11 +7,12 @@ import { crewRows, everyone, openWorker } from "./crew.js";
 import { followCoordinator } from "./coordinator.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
+import { PAGES } from "./names.js";
 import { badge, findNode, icon, page, stop } from "./ui.js";
 
 const ACTIVITY_NEEDS = 1000; // px of canvas, below which the terminal needs the room more
 
-const TITLES = { inbox: "Inbox", pr: "Pull requests", issue: "Issues", kanban: "Kanban", stats: "Ringkasan" };
+const TITLES = Object.fromEntries(PAGES);
 
 export class TopBar {
   constructor(cx) {

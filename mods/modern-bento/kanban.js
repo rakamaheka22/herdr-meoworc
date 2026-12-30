@@ -7,6 +7,7 @@ import { columns } from "./kanban-model.js";
 import { ago } from "./model.js";
 import { badge, page, programIcon, showPage, statusBadge, tag } from "./ui.js";
 import { Hold } from "./watch.js";
+import { shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
 
 const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
@@ -32,7 +33,7 @@ export class KanbanPage {
   entry(entry, rows, now) {
     if (entry.card) {
       const c = entry.card, [label, color] = c.broken ? ["Cannot read", C.soft] : KIND[c.kind];
-      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [c.from, ago(c.created, now)].filter(Boolean).join(" · "), () => showPage("inbox"));
+      return this.box(entry, c.broken ? c.name : c.title, [tag(label, color)], [shownFrom(c.from ?? ""), ago(c.created, now)].filter(Boolean).join(" · "), () => showPage("inbox"));
     }
     const a = entry.agent, row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
     return this.box(entry, row.name, [programIcon(row, 15, C.charcoal), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),

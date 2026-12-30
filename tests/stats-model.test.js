@@ -61,7 +61,7 @@ test("agents and workers: helpers add to their session, the coordinator is one r
     row({ session: "a", input: 10 }), row({ session: "h1", input: 5 }), row({ session: "h2", input: 5 }), row({ session: "loop1", input: 1 }),
     row({ session: "c1", cwd: "/vault/AI Harness", input: 40 }), row({ agent: "opencode", session: "c2", cwd: "/vault/AI Harness", input: 2, cost: 1 }), row({ session: "near", cwd: "/vault/AI Harness 2", input: 3 }),
   ], { sessions: { "codex:a": { title: "Fix\nlogin  now", parent: null }, "codex:h1": { title: "x", parent: "a" }, "codex:h2": { title: "x", parent: "h1" }, "codex:loop1": { title: null, parent: "loop2" }, "codex:loop2": { title: null, parent: "loop1" } } }));
-  assert.deepEqual(s.workers.map((w) => [w.name, w.fresh, w.agents]), [["Coordinator", 42, ["opencode", "codex"]], ["Fix login now", 20, ["codex"]], ["AI Harness 2", 3, ["codex"]], ["web", 1, ["codex"]]]);
+  assert.deepEqual(s.workers.map((w) => [w.name, w.fresh, w.agents]), [["J.A.R.V.I.S", 42, ["opencode", "codex"]], ["Fix login now", 20, ["codex"]], ["AI Harness 2", 3, ["codex"]], ["web", 1, ["codex"]]]);
 });
 test("five rows, ties always in the same order", () => {
   const rows = ["f", "b", "d", "a", "c", "e"].map((session) => row({ session, cwd: `/code/${session}`, repo: `/code/${session}`, input: 5 }));
@@ -144,7 +144,7 @@ test("titles are one line of at most 200 characters", () => {
 test("the coordinator is always on the list, below when it used little", () => {
   const rows = ["a", "b", "c", "d", "e", "f"].map((session, i) => row({ session, cwd: `/code/${session}`, input: 100 - i }));
   const s = sum(data([...rows, row({ session: "k", cwd: "/vault/AI Harness", input: 1 })]));
-  assert.deepEqual(s.workers.map((w) => w.name), ["a", "b", "c", "d", "e", "Coordinator"]);
+  assert.deepEqual(s.workers.map((w) => w.name), ["a", "b", "c", "d", "e", "J.A.R.V.I.S"]);
 });
 test("Inbox items are cards and what came from Slack and Jira", () => {
   const s = sum(data([], { tasks: { plans: { [TODAY]: 1 }, done: {}, cards: { [TODAY]: 2 } } }), { arrivals: { "slack:a": TODAY, "jira:b": TODAY, "slack:c": "2026-12-29", "slack:d": "2026-11-01" } });

@@ -29,7 +29,7 @@ if [ "${1:-}" = --uninstall ]; then
   fi
   rm -f "$layout.json" "$layout.svg" "$home/layouts/.state/$name.json"
   rm -rf "$mod" "$home/data/$name"
-  echo "Removed Modern Bento and its saved Ringkasan numbers. Herdr's shared.json still holds its daily totals (numbers only)
+  echo "Removed Modern Bento and its saved Overview numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are."
   exit 0
 fi

@@ -12,6 +12,7 @@ import { readWaiting, WAITING } from "./github-model.js";
 import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { mentions, messages } from "./slack.js";
+import { LEAD, PAGES } from "./names.js";
 import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop } from "./ui.js";
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
@@ -67,9 +68,9 @@ export class Sidebar {
     const fg = on ? C.charcoal : C.card;
     return h_flex().id("coordinator").h(36).px(14).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
-      .accessibility_label("Coordinator").tooltip(row?.task ?? (agent ? "Coordinator" : "Start the coordinator"))
+      .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
-      .child(icon("coordinator", 17, fg)).child(div().flex_1().min_w(0).truncate().child("Coordinator"))
+      .child(icon("coordinator", 17, fg)).child(div().flex_1().min_w(0).truncate().child(LEAD))
       .child(statusBadge(agent?.status, { dark: !on }));
   }
 
@@ -103,6 +104,10 @@ export class Sidebar {
     this.commits.watch(rows, cx);
     this.cards.watch(cx);
     const w = window();
+    const waiting = {
+      board: count.needs, pr: this.reviews.state.lists?.waiting ?? 0,
+      inbox: inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length + mentions(this.slack).length,
+    };
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
@@ -110,12 +115,7 @@ export class Sidebar {
         .child(div().text_size(18).font_semibold().text_color(C.card).child("mahekaorc.")))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
-        .child(this.menu("board", "Board", count.needs))
-        .child(this.menu("inbox", "Inbox", inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length + mentions(this.slack).length))
-        .child(this.menu("pr", "Pull requests", this.reviews.state.lists?.waiting ?? 0))
-        .child(this.menu("issue", "Issues"))
-        .child(this.menu("kanban", "Kanban"))
-        .child(this.menu("stats", "Ringkasan")))
+        .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
         .on_mouse_down("left", stop).children(rows.filter((r) => !r.address || r.address !== coordinator()?.address).map((r) => this.row(r))))
       .child(this.footer(count));

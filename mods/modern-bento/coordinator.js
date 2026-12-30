@@ -3,6 +3,7 @@ import { coordinatorArgs } from "./coordinator-args.js";
 import { folderExists, harness, leave, newLocalTab, noteAgents, nudge, refreshHarness, save, saveCoordinator, unread } from "./harness.js";
 import { coordinatorPlan, mailStep } from "./model.js";
 import { openSetup } from "./setup.js";
+import { LEAD } from "./names.js";
 import { showPage } from "./ui.js";
 
 /** The running coordinator as an agent, or null. */
@@ -37,7 +38,7 @@ export async function openCoordinator() {
     }
     await start(h, plan.again);
   } catch (e) {
-    notify({ title: "The coordinator could not be opened", body: e.message });
+    notify({ title: `${LEAD} could not be opened`, body: e.message });
   } finally {
     opening = false;
   }
@@ -46,7 +47,7 @@ export async function openCoordinator() {
 async function start(h, again) {
   await refreshHarness(h.folder);
   const tab = {
-    name: "Coordinator", folder: h.folder,
+    name: LEAD, folder: h.folder,
     argv: coordinatorArgs({ again, programs: await noteAgents(h.folder), instructions: `${appHome()}/mods/modern-bento/coordinator.md` }),
     ...((await unread(h.folder)).length ? { task: "Run sh unread.sh and carry on from there." } : {}),
   };

@@ -1,4 +1,5 @@
 // What the Inbox's buttons do. Disk and Herdr come in as `io`, so Node can test the rules.
+import { LEAD } from "./names.js";
 import { agentFor, canStart, parseCard, withAnswer, withoutSending, withSending, withStarted } from "./cards-model.js";
 
 const CHANGED = "This card changed just now. Look again before you choose.";
@@ -46,7 +47,7 @@ export function makeActions(io) {
     let place = `Inbox/${card.name}`; // if it cannot be filed it stays there, marked, and is not listed
     try { place = `Inbox/Archive/${await io.archive(card.name)}`; } catch { /* said above */ }
     try { await io.leave(message(place)); } catch (e) {
-      throw new Error(`This is saved in the card, but the coordinator could not be told: ${e.message}`);
+      throw new Error(`This is saved in the card, but ${LEAD} could not be told: ${e.message}`);
     }
     io.nudge();
   }

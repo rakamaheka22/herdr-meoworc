@@ -15,6 +15,7 @@ import { coordinator, openCoordinator } from "./coordinator.js";
 import { openSetup } from "./setup.js";
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
 import { button, clock, filterPill, openLink, page, pill, programIcon, prose, TextBox } from "./ui.js";
+import { LEAD, shownFrom } from "./names.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
@@ -35,9 +36,9 @@ export class InboxPage {
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
     this.writing = null; // the key of the card being replied to
-    this.box = new TextBox("Write to the coordinator", (cx) => this.reply(cx));
+    this.box = new TextBox(`Write to ${LEAD}`, (cx) => this.reply(cx));
     this.asking = new Asking();
-    this.task = new TextBox("Give the coordinator a task", (cx) => this.give(cx));
+    this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task]);
   }
@@ -51,7 +52,7 @@ export class InboxPage {
     cx.spawn(async (cx) => {
       try {
         const result = await work(cardActions());
-        if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}: ${result.reason} The coordinator will be told.`;
+        if (result?.failed?.length) this.notice = `Could not open ${result.failed.join(", ")}: ${result.reason} ${LEAD} will be told.`;
         if (this.writing === item.key) this.writing = null;
       } catch (e) {
         this.errors.set(item.key, e.message);
@@ -73,7 +74,7 @@ export class InboxPage {
       const kept = await this.asking.send(cx, "task", null, words);
       this.giving = false;
       if (kept && this.task.value === words) this.task.value = "";
-      this.notice = kept ? "The coordinator will answer with a plan or a question here." : this.asking.notice;
+      this.notice = kept ? `${LEAD} will answer with a plan or a question here.` : this.asking.notice;
       cx.notify();
     });
   }
@@ -86,7 +87,7 @@ export class InboxPage {
     cx.spawn(async (cx) => {
       if (await this.asking.send(cx, kind, item.ticket ?? item.slack)) {
         this.done(item);
-        this.notice = "The coordinator will answer with a plan or a question here.";
+        this.notice = `${LEAD} will answer with a plan or a question here.`;
       } else if (this.asking.notice) this.errors.set(item.key, this.asking.notice);
       this.busy.delete(item.key);
       cx.notify();
@@ -177,7 +178,7 @@ export class InboxPage {
         .child(h_flex().h(20).px(8).mt(1).flex_none().items_center().rounded_full().bg(color).text_size(11).font_semibold().child(tag))
         .when(Boolean(agent), (el) => el.child(div().mt(3).child(programIcon(agent ?? {}, 15, C.charcoal))))
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child(title))
-        .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([item.from, ago(item.created, now)].filter(Boolean).join(" · "))))
+        .child(div().flex_none().mt(2).text_size(12).text_color(C.label).child([shownFrom(item.from ?? ""), ago(item.created, now)].filter(Boolean).join(" · "))))
       .when(item.kind === "jira", (el) => el.child(div().text_size(13).child([item.ticket?.title, item.ticket?.type, item.ticket?.priority].filter(Boolean).join(" · "))))
       .when(kindOf(item) === "draft" && !item.broken, (el) => el.child(kindOf(item) === "draft" && !item.broken ? this.draft(item) : div()))
       .when(Boolean(text), (el) => el.child(div().text_size(13).child(prose(`${item.key}-text`, text, LONG))))
@@ -233,8 +234,8 @@ export class InboxPage {
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
       .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
-        .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for the coordinator, which is not running.`))
-        .child(pill("inbox-kept", "Open coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))
+        .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for ${LEAD}, which is not running.`))
+        .child(pill("inbox-kept", `Open ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice ?? "")))
       .children(outside.says.filter((s) => shown.length || s !== from?.problem).map((s) => h_flex().flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(s))))
@@ -243,6 +244,6 @@ export class InboxPage {
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
           .child(div().text_size(18).font_medium().child(quiet[0]))
           .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
-          .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", "Talk to the coordinator", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
+          .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
   }
 }

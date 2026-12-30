@@ -10,6 +10,7 @@ import { issues, readIssues } from "./github-model.js";
 import { tickets } from "./jira.js";
 import { ago } from "./model.js";
 import { button, empty, openLink, page, prose, Sized, tag, TextBox } from "./ui.js";
+import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { assigned: "Assigned", created: "Created by me", quiet: "Quiet 30 days" };
@@ -32,7 +33,7 @@ export class IssuesPage extends Sized {
     this.source = shared(SOURCE) === "jira" ? "jira" : "github";
     this.asking = new Asking();
     this.drafts = new Map(); // what was typed for other issues
-    this.box = new TextBox("Tell the coordinator what to do with this issue", (cx) => this.send(cx));
+    this.box = new TextBox(`Tell ${LEAD} what to do with this issue`, (cx) => this.send(cx));
     this.hold = new Hold(cx, () => page() === "issue", [this.box]);
   }
 

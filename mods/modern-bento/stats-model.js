@@ -1,4 +1,5 @@
-// What the Ringkasan page shows, worked out from the rows usage.py counted. No imports, so Node can test it.
+// What the Overview shows, worked out from the rows usage.py counted. Nothing from Herdr, so Node can test it.
+import { LEAD } from "./names.js";
 
 export const AGENTS = { opencode: "OpenCode", codex: "Codex", "claude-code": "Claude Code" };
 const ORDER = Object.keys(AGENTS), ROWS = 5, M = 1e6;
@@ -138,7 +139,7 @@ function workersOf(rows, d, { harness, live }) {
   }
   const all = [...groups.values()].map((g) => {
     const own = names.get(g.key), title = Object.hasOwn(d.sessions, g.key) ? oneLine(d.sessions[g.key].title) : "";
-    return { key: g.key, name: g.key === "coordinator" ? "Coordinator" : oneLine(own?.name) || title || base(g.cwd) || "A session", address: own?.address ?? null, ...g.sum.read() };
+    return { key: g.key, name: g.key === "coordinator" ? LEAD : oneLine(own?.name) || title || base(g.cwd) || "A session", address: own?.address ?? null, ...g.sum.read() };
   }).filter((w) => w.fresh + w.cached > 0 || w.dollars > 0).sort(by((w) => w.fresh, (w) => `${w.name}\n${w.key}`));
   return all.filter((w, i) => i < ROWS || w.key === "coordinator");
 }
