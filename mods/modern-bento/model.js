@@ -279,7 +279,7 @@ export const localSpace = (spaces) => {
 export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });
 
 /** Pages this mod draws, without a terminal at full size. */
-export const ownPage = (page) => ["board", "inbox", "pr", "issue", "kanban"].includes(page);
+export const ownPage = (page) => ["board", "inbox", "pr", "issue", "kanban", "stats"].includes(page);
 
 /** Whether the person types in a text box. A box that is no longer drawn goes without a blur event. */
 export class Typing {

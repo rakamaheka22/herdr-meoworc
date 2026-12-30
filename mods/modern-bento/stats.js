@@ -1,0 +1,97 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { C } from "./palette.js";
+import { agentDot, pillBar, stripedBars } from "./charts.js";
+import { feedAge, feedEmpty } from "./feed-bar.js";
+import { harness } from "./harness.js";
+import { barHeights, dayLabel, money, moment, priceText, summary, tokens } from "./stats-model.js";
+import { cardHeader, clock, empty, filterPill, page, Sized } from "./ui.js";
+import { liveAgents, usageFeed } from "./usage.js";
+import { Hold } from "./watch.js";
+
+const RANGES = [["today", "Today"], ["7", "7 days"], ["30", "30 days"]];
+const WIDE = 820, BARS = 150; // px
+const ESTIMATE = "Worked out from public API prices. A subscription is billed differently. It can be a little low, as agents do not record every small call.";
+
+const card = (id, { dark } = {}) => v_flex().id(id).min_w(0).p(14).gap(12).rounded(22).bg(dark ? C.charcoal : C.card).text_color(dark ? C.card : C.charcoal);
+const small = (text, color = C.label) => div().min_w(0).text_size(12).text_color(color).child(text);
+
+export class StatsPage extends Sized {
+  constructor(cx) {
+    super();
+    this.range = "7";
+    this.feed = usageFeed(cx, () => page() === "stats");
+    this.hold = new Hold(cx, () => page() === "stats");
+    cx.timer.every(60_000, (cx) => { if (page() === "stats") cx.notify(); }); // resets pass, days end
+  }
+
+  costs(s, now) {
+    const { total, days } = s, n = days.length, spent = days.reduce((sum, d) => sum + d.dollars, 0);
+    const tip = (d) => [dayLabel(d.day), ...s.agents.filter((a) => d.byAgent[a.agent] > 0).map((a) => `${a.name} ${money(d.byAgent[a.agent])}`), ...(d.dollars > 0 ? [] : ["nothing"])].join(" · ");
+    const about = this.range === "today" ? `today · ${money(spent)} in the last 7 days` : `last ${n} days · ${money(total.dollars / n)} a day`;
+    const missing = total.unpriced ? `without ${total.unpriced === 1 ? "1 model" : `${total.unpriced} models`} that ${total.unpriced === 1 ? "has" : "have"} no price` : "";
+    return card("costs", { dark: true }).child(h_flex().items_center().gap(10).child(div().flex_1().min_w(0).child(cardHeader("Cost per day", "stats", { dark: true })))
+      .children(s.agents.filter((a) => days.some((d) => d.byAgent[a.agent] > 0)).map((a) => h_flex().flex_none().gap(6).items_center().child(agentDot(a.agent)).child(small(a.name, C.muted)))))
+      .child(h_flex().px(6).gap(8).items_end().child(div().id("total").text_size(38).line_height(1).font_medium().when(total.estimated, (el) => el.tooltip(ESTIMATE)).child(money(total.dollars)))
+        .child(div().pb(3).text_size(13).text_color(C.muted).child([total.estimated && "est.", about, missing].filter(Boolean).join(" · "))))
+      .child(div().px(6).child(stripedBars({ bars: barHeights(days, BARS), height: BARS, solid: n - 1, labels: days.map((d, i) => ({ below: n > 7 && (n - 1 - i) % 5 ? "" : dayLabel(d.day, n), tip: tip(d) })) })));
+  }
+
+  limits(s, now) {
+    return card("limits").child(cardHeader("Usage limits", "bolt"))
+      .children(s.limits.map((l, i) => {
+        const reset = l.over ? "reset since" : l.resets ? `resets ${moment(l.resets, now)}` : "";
+        return v_flex().id(`limit-${i}`).px(6).gap(6).accessibility_label(`${l.name}, ${l.label}: ${l.percent}% used`)
+          .child(h_flex().gap(8).items_end().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(`${l.name} · ${l.label}`)).child(div().flex_none().text_size(13).font_semibold().child(`${l.percent}%`)))
+          .child(pillBar(l.percent / 100, l.percent >= 80 ? C.charcoal : C.lavender))
+          .child(small([reset, `as of ${moment(l.at, now)}`].filter(Boolean).join(" · ")));
+      }))
+      .child(div().px(6).child(small(s.limits.length ? "What each agent saved last. It is only as new as that." : "No agent has saved a limit here. Claude Code and Codex do when you are signed in with a plan.")));
+  }
+
+  agent(a) {
+    const box = card(`agent-${a.agent}`).flex_1().child(h_flex().gap(10).items_center()
+      .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(agentDot(a.agent)))
+      .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(a.name)));
+    if (a.state !== "ok") return box.child(div().px(6).child(small(a.state === "none" ? "No usage records on this computer." : "Its records could not be read.")));
+    const [price, est] = priceText(a).split(/ (?=est\.$)/), notes = [
+      a.unpriced.length && `No price for ${a.unpriced.length === 1 ? a.unpriced[0] : `${a.unpriced.length} models`}`,
+      a.zero.length && `Recorded as $0: ${a.zero.length === 1 ? a.zero[0] : `${a.zero.length} models`}`].filter(Boolean);
+    return box.child(h_flex().px(6).gap(6).items_end().child(div().text_size(30).line_height(1).font_medium().child(price)).child(div().id(`est-${a.agent}`).pb(2).text_size(12.5).text_color(C.label).when(Boolean(est), (el) => el.tooltip(ESTIMATE)).child(est ?? "")))
+      .child(v_flex().px(6).gap(2).child(div().text_size(13).child(`${tokens(a.fresh)} new tokens`)).child(small(`${tokens(a.cached)} cached`)))
+      .when(notes.length > 0, (el) => el.child(v_flex().id(`notes-${a.agent}`).px(6).gap(2).tooltip([...a.unpriced, ...a.zero].join(", ")).children(notes.map((t) => small(t)))));
+  }
+
+  /** Worked out again only when something changed: hovering draws the page many times. */
+  numbers(now) {
+    const { lists } = this.feed.state, live = liveAgents(), at = harness()?.folder ?? null;
+    const key = JSON.stringify([this.range, Math.floor(now / 60_000), at, live]);
+    if (this.of !== lists.usage || this.key !== key) {
+      this.of = lists.usage;
+      this.key = key;
+      this.sum = summary(lists.usage.data, lists.usage.models, { range: this.range, now, harness: at, live });
+    }
+    return this.sum;
+  }
+
+  body(s, now) {
+    const wide = (this.size?.width ?? 1200) >= WIDE;
+    const side = (big, little) => (wide ? h_flex().flex_none().gap(12).items_stretch().child(big.flex_1()).child(little.w(300).flex_none()) : v_flex().flex_none().gap(12).child(big).child(little));
+    const row = (cards) => (wide ? h_flex().flex_none().gap(12).items_stretch() : v_flex().flex_none().gap(12)).children(cards);
+    return v_flex().id("stats-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
+      .child(side(this.costs(s, now), this.limits(s, now)))
+      .child(row(s.agents.map((a) => this.agent(a))));
+  }
+
+  render() {
+    const { state } = this.feed, now = Date.now(), usage = state.lists?.usage, s = usage ? this.numbers(now) : null;
+    const says = [state.problem, ...(s?.notes ?? [])].filter(Boolean);
+    return this.measure(v_flex().id("stats").size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))
+      .child(h_flex().flex_none().flex_wrap().gap(6).items_center()
+        .children(RANGES.map(([key, label]) => filterPill(`range-${key}`, label, null, key === this.range, (_e, cx) => { this.range = key; cx.notify(); })))
+        .child(feedAge(state.loading ? "Loading…" : state.asOf?.usage ? `as of ${clock(state.asOf.usage)}` : "", state.loading, (_e, cx) => this.feed.refresh(cx))))
+      .children(says.map((text, i) => h_flex().id(`says-${i}`).flex_none().px(16).py(10).rounded(22).bg(i === 0 && state.problem ? C.lime : C.card).text_size(13).child(div().min_w(0).child(text))))
+      .child(!s ? empty(...feedEmpty(state, "usage", "")) : s.agents.some((a) => a.state !== "none") ? this.body(s, now)
+        : empty("No usage records yet", "OpenCode, Codex and Claude Code keep them on this computer once you use one."));
+  }
+}

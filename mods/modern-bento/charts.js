@@ -1,4 +1,4 @@
-import { div } from "gpui-kit";
+import { Background, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 
@@ -37,4 +37,25 @@ export function dotMatrix(heights, counts, size, currentColumn) {
         const on = ROWS - i <= height;
         return div().size(size).rounded_full().bg(on ? C.lavender : C.soft).when(on && col !== currentColumn, (el) => el.opacity(0.65));
       }))));
+}
+
+/** The colour of each coding agent, on a dark card. */
+export const AGENT_COLOR = { opencode: C.lime, codex: C.lavender, "claude-code": C.card };
+export const agentDot = (agent) => div().size(9).flex_none().rounded_full().bg(AGENT_COLOR[agent] ?? C.muted);
+
+/** Stripes that fill their parent. Only a painted shape can have a pattern, not a div. */
+const stripes = (color) => globalThis.window.paint_path(PathBuilder.fill().add_polygon([[0, 0], ["100%", 0], ["100%", "100%"], [0, "100%"]], true).build(), Background.pattern_slash(color, 2, 5)).absolute().inset_0().size_full();
+
+/** One bar for each day, of parts in the agents' colours. All but the `solid` one are striped.
+ *  `bars`: from barHeights(). `labels`: [{below, tip}] for each. */
+export function stripedBars({ bars, labels, height, solid }) {
+  return h_flex().w_full().items_end().gap(bars.length > 7 ? 4 : 10).children(bars.map((parts, i) =>
+    v_flex().id(`day-${i}`).flex_1().min_w(0).gap(6).items_center().tooltip(labels[i].tip).accessibility_label(labels[i].tip)
+      .child(v_flex().h(height).w_full().justify_end()
+        .child(v_flex().w_full().overflow_hidden().rounded(bars.length > 7 ? 4 : 10).bg(C.charcoalRaised).when(!parts.length, (el) => el.h(3))
+          .children([...parts].reverse().map(({ agent, h }) => {
+            const color = AGENT_COLOR[agent] ?? C.muted;
+            return i === solid ? div().w_full().h(h).bg(color) : div().relative().w_full().h(h).child(stripes(color));
+          }))))
+      .child(div().h(14).text_size(11).text_color(i === solid ? C.card : C.muted).child(labels[i].below))));
 }

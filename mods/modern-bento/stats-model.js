@@ -216,3 +216,40 @@ export function tokens(n) {
   }
   return String(Math.round(n));
 }
+
+/** What a sum cost, in words. Nothing that has a price is not the same as nothing spent. */
+export const priceText = ({ dollars, estimated, unpriced }) => (dollars === 0 && unpriced.length ? money(null) : `${money(dollars)}${estimated ? " est." : ""}`);
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** A day under a bar of `n`, or in full. */
+export function dayLabel(day, n) {
+  const [y, m, d] = day.split("-").map(Number), name = WEEKDAYS[new Date(y, m - 1, d, 12).getDay()];
+  return n === undefined ? `${name} ${d} ${MONTHS[m - 1]}` : n > 7 ? String(d) : name;
+}
+
+/** A time of today, or the date of another day. Written out here, as Herdr has no locales. */
+export function moment(at, now) {
+  const d = new Date(at);
+  return dayKey(d) === dayKey(new Date(now)) ? `${two(d.getHours())}:${two(d.getMinutes())}` : `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+const LEAST = 2; // px, so that a small amount can be seen
+
+/** The parts of each day's bar, lowest first: [[{agent, h}]]. The highest day fills `height`. */
+export function barHeights(days, height) {
+  const most = Math.max(0, ...days.map((d) => d.dollars));
+  return days.map((d) => {
+    const parts = inOrder(Object.keys(d.byAgent).filter((a) => d.byAgent[a] > 0)).map((agent) => ({ agent, h: Math.max(LEAST, Math.round((d.byAgent[agent] / most) * height)) }));
+    const over = parts.reduce((n, p) => n + p.h, 0) - Math.max(LEAST * parts.length, Math.round((d.dollars / most) * height));
+    if (parts.length) parts.reduce((a, b) => (b.h > a.h ? b : a)).h -= over;
+    return parts;
+  });
+}
+
+/** Why there are no numbers, or null. `answer`: what usage.py printed, or the error of running it. */
+export function usageProblem(answer) {
+  if (answer.ok) return null;
+  if (answer.problem === "time" || (answer instanceof Error && /tim(ed|e) ?out/i.test(answer.message))) return "Counting took too long. It goes on at the next load.";
+  if (answer instanceof Error) return "The records could not be counted. This needs python3: run python3 --version in a terminal to see whether it is there.";
+  return `The records could not be counted (${oneLine(answer.detail || answer.problem, 80)}).`;
+}

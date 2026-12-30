@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cost, money, readPrices, sessionOf, summary, tokens } from "../mods/modern-bento/stats-model.js";
+import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, sessionOf, summary, tokens, usageProblem } from "../mods/modern-bento/stats-model.js";
 
 const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
@@ -103,4 +103,28 @@ test("10 000 rows are quick", () => {
   // The best of five: other tests run at the same time, and make single runs look slow.
   const best = Math.min(...Array.from({ length: 5 }, () => { const start = process.cpuUsage(); sum(d, { range: "30", live }); const used = process.cpuUsage(start); return (used.user + used.system) / 1000; }));
   assert.ok(best < 50, `${best} ms`);
+});
+test("bars: parts add up, small amounts can be seen, nothing gives nothing", () => {
+  const day = (byAgent) => ({ day: TODAY, byAgent, dollars: Object.values(byAgent).reduce((a, b) => a + b, 0) });
+  const bars = barHeights([day({ codex: 6, opencode: 2 }), day({ "claude-code": 4 }), day({}), day({ codex: 0.001 }), day({ codex: 7.99, opencode: 0.001, "claude-code": 0.009 })], 100);
+  assert.deepEqual(bars.slice(0, 4), [[{ agent: "opencode", h: 25 }, { agent: "codex", h: 75 }], [{ agent: "claude-code", h: 50 }], [], [{ agent: "codex", h: 2 }]]);
+  assert.deepEqual(bars[4].map((b) => b.h), [2, 96, 2]);
+  assert.deepEqual(barHeights([day({}), day({})], 100), [[], []]);
+});
+test("prices and days in words", () => {
+  const p = (dollars, estimated = false, unpriced = []) => priceText({ dollars, estimated, unpriced });
+  assert.deepEqual([p(3.2, true), p(3.2), p(0, false, ["x"]), p(1, true, ["x"]), p(0)], ["$3.20 est.", "$3.20", "no price", "$1.00 est.", "$0.00"]);
+  assert.deepEqual([dayLabel("2026-12-30", 7), dayLabel("2026-12-30", 30), dayLabel("2026-12-30")], ["Wed", "30", "Wed 30 Dec"]);
+});
+test("a moment is a time today, and a date on other days", () => {
+  assert.deepEqual([moment(new Date(2026, 11, 30, 9, 5).getTime(), NOW), moment(new Date(2026, 11, 29, 23, 59).getTime(), NOW), moment(new Date(2027, 0, 8, 9).getTime(), NOW)], ["09:05", "29 Dec", "8 Jan"]);
+});
+test("every problem has a sentence", () => {
+  assert.equal(usageProblem({ ok: true }), null);
+  assert.match(usageProblem({ ok: false, problem: "time" }), /too long/);
+  assert.match(usageProblem({ ok: false, problem: "odd", detail: "PermissionError" }), /could not be counted \(PermissionError\)/);
+  assert.match(usageProblem(new Error("No such file or directory (os error 2)")), /python3/);
+  assert.match(usageProblem(new Error("Unexpected end of JSON input")), /python3/);
+  assert.match(usageProblem(new Error("timed out")), /too long/);
+  assert.doesNotMatch(usageProblem({ ok: false, problem: "odd", detail: "a\nb" }), /\n/);
 });

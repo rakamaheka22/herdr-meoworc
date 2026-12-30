@@ -84,7 +84,7 @@ export function newWorker() {
 /** One choice of a row of filters. */
 export const filterPill = (id, label, count, on, onClick) =>
   h_flex().id(id).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
-    .text_size(13).font_medium().cursor_pointer().accessibility_label(`${label}, ${count}`).on_click(onClick).child(count ? `${label} ${count}` : label);
+    .text_size(13).font_medium().cursor_pointer().accessibility_label(count === null ? label : `${label}, ${count}`).on_click(onClick).child(count ? `${label} ${count}` : label);
 
 /** A small button on a card. Without `onClick` it rests. */
 export const button = (id, label, { strong, onClick }) =>

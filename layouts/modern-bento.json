@@ -245,6 +245,16 @@
               }
             },
             {
+              "id": "stats",
+              "type": "block",
+              "content": {
+                "mod": "modern-bento",
+                "props": {
+                  "part": "stats"
+                }
+              }
+            },
+            {
               "id": "work",
               "type": "row",
               "gap": 12,
