@@ -41,10 +41,9 @@ export class AgentsCard extends Sized {
       .child(r.status && r.address ? face(r.address, r, 48)
         : h_flex().size(48).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 20, C.card)))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(13).font_medium().truncate().child(r.name))
+        .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).text_size(13).font_medium().truncate().child(r.name)).child(statusBadge(r.status)))
         .when(Boolean(r.task), (el) => el.child(div().text_size(11.5).truncate().child(r.task ?? "")))
-        .when(Boolean(meta), (el) => el.child(div().text_size(11.5).text_color(C.label).truncate().child(meta))))
-      .child(statusBadge(r.status));
+        .when(Boolean(meta), (el) => el.child(div().text_size(11.5).text_color(C.label).truncate().child(meta))));
   }
 
   render(cx) {

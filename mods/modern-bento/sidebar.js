@@ -51,15 +51,15 @@ export class Sidebar {
     const agent = Boolean(r.status && r.address);
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
     const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? ""))).when(Boolean(meta), (el) => el.child(line(meta)));
-    return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(12).py(tall || agent ? 8 : 0).gap(3).justify_center()
+    return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
       .accessibility_label([r.name, status, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
-      .when(agent, (el) => el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
+      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(r.address, r, FACE))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().truncate().font_medium().child(r.name)).child(h_flex().child(statusBadge(r.status, { dark: !shown })))))))
+          .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
