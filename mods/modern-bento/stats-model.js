@@ -40,18 +40,20 @@ export function readPrices(shipped, ownText) {
 /** What a row cost. Null dollars: there is no price for it. */
 export function cost(row, models) {
   if (row.cost !== null) return { dollars: row.cost, estimated: false };
-  const entry = models.get(row.model) ?? models.get(row.model.replace(/-20\d{6}$/, ""));
+  let entry = models.get(row.model);
+  if (!entry && row.model.length > 9) entry = models.get(row.model.replace(/-20\d{6}$/, ""));
   const price = row.long && entry?.long ? entry.long : entry;
   const times = row.fast ? entry?.fast : 1;
   if (!price || times === undefined) return { dollars: null, estimated: true };
-  return { dollars: (FIELDS.reduce((n, f) => n + row[f] * price[f], 0) / M) * times, estimated: true };
+  const sum = row.input * price.input + row.write5 * price.write5 + row.write1h * price.write1h + row.cached * price.cached + row.output * price.output;
+  return { dollars: (sum / M) * times, estimated: true };
 }
 
 /** Text from an agent's records, as one plain line. */
 export const oneLine = (text, most = 200) => String(text ?? "").slice(0, 2000).replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, most);
 
 const base = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-const inside = (path, folder) => Boolean(folder) && (path === folder || path.startsWith(`${folder}/`));
+const inside = (path, folder) => Boolean(folder) && (path.startsWith(folder) && (path.length === folder.length || path[folder.length] === "/"));
 const by = (value, name) => (a, b) => value(b) - value(a) || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0);
 
 class Sum {
@@ -78,20 +80,27 @@ class Sum {
 const inOrder = (agents) => [...agents].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
 const get = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 
+/** The sessions with a title, by agent and folder: [[key, title]]. */
+function placesOf(sessions, rows) {
+  const places = new Map(), seen = new Set();
+  for (const r of rows) {
+    const id = r.session + r.cwd;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const key = `${r.agent}:${r.session}`, s = Object.hasOwn(sessions, key) ? sessions[key] : null;
+    if (s && !s.parent && s.title) get(places, `${r.agent}\n${r.cwd}`, () => []).push([key, oneLine(s.title)]);
+  }
+  return places;
+}
+
 /** The session a terminal shows, or null when that is not certain. `live`: {agent, cwd, title}. */
-export function sessionOf(live, sessions, rows) {
+export const sessionOf = (live, sessions, rows) => find(live, placesOf(sessions, rows));
+
+function find(live, places) {
   const title = oneLine(live.title).replace(/^OC \| /, "").replace(/^[^\p{L}\p{N}/~"'([#@]+/u, "").trim();
   const cut = title.match(/^(.*?)\s*(?:…|\.\.\.)$/u)?.[1];
   if (cut === undefined ? !title : cut.length < 4) return null;
-  const found = new Set(), looked = new Set();
-  for (const r of rows) {
-    if (r.agent !== live.agent || r.cwd !== live.cwd || looked.has(r.session)) continue;
-    looked.add(r.session);
-    const key = `${r.agent}:${r.session}`, s = Object.hasOwn(sessions, key) ? sessions[key] : null;
-    if (!s || s.parent || !s.title) continue;
-    const own = oneLine(s.title);
-    if (own === title || (cut !== undefined && own.startsWith(cut))) found.add(key);
-  }
+  const found = new Set((places.get(`${live.agent}\n${live.cwd}`) ?? []).filter(([, own]) => own === title || (cut !== undefined && own.startsWith(cut))).map(([key]) => key));
   return found.size === 1 ? [...found][0] : null;
 }
 
@@ -108,15 +117,18 @@ function rootOf(key, sessions) {
 }
 
 function workersOf(rows, d, { harness, live }) {
-  const groups = new Map(), roots = new Map(), names = new Map();
+  const groups = new Map(), roots = new Map(), names = new Map(), places = live.length ? placesOf(d.sessions, d.rows) : null;
   for (const l of live) {
-    const key = sessionOf(l, d.sessions, d.rows);
+    const key = find(l, places);
     if (key) names.set(key, names.has(key) ? null : l); // two terminals of one session: neither
   }
   for (const [row, paid] of rows) {
-    const key = `${row.agent}:${row.session}`, root = get(roots, key, () => rootOf(key, d.sessions));
+    const key = `${row.agent}:${row.session}`;
+    let root = roots.get(key);
+    if (root === undefined) roots.set(key, root = rootOf(key, d.sessions));
     const group = inside(row.cwd, harness) ? "coordinator" : root;
-    const g = get(groups, group, () => ({ key: group, cwd: row.cwd, sum: new Sum() }));
+    let g = groups.get(group);
+    if (!g) groups.set(group, g = { key: group, cwd: row.cwd, sum: new Sum() });
     if (key === root) g.cwd = row.cwd;
     g.sum.add(row, paid);
   }
