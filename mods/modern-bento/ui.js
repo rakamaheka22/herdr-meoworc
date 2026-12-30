@@ -132,6 +132,10 @@ export class TextBox {
   }
 }
 
+/** Where links may lead. Jira and Slack add theirs once they are known. */
+export const sites = new Set(["https://github.com"]);
+export const openLink = (url, cx) => { if (openable(url, [...sites])) cx.open_url(url); };
+
 /** Text an agent or a stranger wrote. */
 export const prose = (id, text, max) => TextView.markdown(id, preview(text, max)).raw_html(false).selectable(true).text_color(C.charcoal)
-  .on_link_click((url, cx) => { if (openable(url)) cx.open_url(url); });
+  .on_link_click(openLink);

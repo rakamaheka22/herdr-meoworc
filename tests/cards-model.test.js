@@ -180,3 +180,10 @@ test("a card being sent cannot be sent again", () => {
   assert.equal(withoutSending(once), text);
   assert.equal(parseCard("a.md", withAnswer(once, "Sent", 7000)).answer, "Sent");
 });
+
+test("only known sites open", () => {
+  const sites = ["https://github.com", "https://site.example", "https://old.example/jira"];
+  for (const u of ["https://site.example/browse/ABC-1", "https://github.com/team/web", "https://old.example/jira/browse/A-1"]) assert.equal(openable(u, sites), true, u);
+  for (const u of ["https://site.example.evil/", "http://site.example/", "https://site.example@evil/", "https://site.example", "https://old.example/x", "javascript:x"]) assert.equal(openable(u, sites), false, u);
+  assert.equal(openable("https://site.example/browse/ABC-1"), false);
+});

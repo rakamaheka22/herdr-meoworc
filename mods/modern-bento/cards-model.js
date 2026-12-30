@@ -152,7 +152,7 @@ const plainLinks = (text) => text.replace(
   (all, code, name, target, bare) => code ?? (target ? `${name} (\`${target}\`)` : `\`${bare}\``));
 
 /** Links the regular expression above does not know stay links. Only these may open. */
-export const openable = (url) => String(url).startsWith("https://github.com/");
+export const openable = (url, sites = ["https://github.com"]) => sites.some((s) => String(url).startsWith(`${s}/`));
 
 /** A card's Markdown, at most about `max` characters. Pictures become links: showing one could tell its server. */
 export function preview(body, max) {
