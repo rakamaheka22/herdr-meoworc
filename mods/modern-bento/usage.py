@@ -392,14 +392,15 @@ def tasks(folder):
                     one("plans", day)
         except (OSError, ValueError):
             continue
-    seen = set()
+    told = {}  # card -> the workers that said they are done; the last of them finishes the plan
     try:
-        with open(os.path.join(folder or "", ".done") if folder else os.devnull, encoding="utf-8", errors="replace") as f:
+        with open(os.path.join(folder, ".done") if folder else os.devnull, encoding="utf-8", errors="replace") as f:
             for line in f:
-                at, _, card = line.strip().partition(" ")
-                if at.isdigit() and len(at) < 12 and card and card not in seen:
-                    seen.add(card)
-                    one("done", day_of(int(at)))
+                m = re.match(r"(\d{9,11}) (\d{1,2}) (\S+) (.+)$", line.strip())
+                if m and m[3] not in told.setdefault(m[4], set()) and len(told[m[4]]) < int(m[2]):
+                    told[m[4]].add(m[3])
+                    if len(told[m[4]]) == int(m[2]):
+                        one("done", day_of(int(m[1])))
     except OSError:
         pass
     return out

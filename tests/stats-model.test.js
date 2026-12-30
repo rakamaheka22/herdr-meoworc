@@ -88,7 +88,7 @@ test("limits, tasks and notes", () => {
   const limits = [{ agent: "claude-code", minutes: 300, percent: 41.4, resets: NOW + 1, at: NOW - 60e3 }, { agent: "codex", minutes: 43200, percent: 55, resets: NOW - 1, at: NOW - 9e8 }, { agent: "codex", minutes: 90, percent: 130, resets: null, at: NOW }];
   const s = sum(data([], { limits, tasks: { plans: { [TODAY]: 2 }, done: { "2026-12-29": 1 }, cards: { [TODAY]: 4 } }, skipped: 2, partial: true, agents: { "claude-code": "ok", codex: "unreadable", opencode: "ok" } }), { live: [{ agent: "antigravity", name: "x", label: "Antigravity" }] });
   assert.deepEqual(s.limits.map((l) => [l.label, l.percent, l.over]), [["5 hours", 41, false], ["30 days", 0, true], ["90 minutes", 100, false]]);
-  assert.deepEqual(s.tasks.at(-1), { day: TODAY, plans: 2, done: 0, cards: 4 });
+  assert.deepEqual(s.tasks.at(-1), { day: TODAY, plans: 2, done: 0, items: 4 });
   assert.equal(s.tasks.at(-2).done, 1);
   assert.deepEqual(s.notes, ["Still reading older sessions. The numbers grow at the next load.", "2 sessions could not be read.", "Codex's records could not be read.", "Antigravity keeps no usage records that can be read here."]);
 });
@@ -144,4 +144,8 @@ test("the coordinator is always on the list, below when it used little", () => {
   const rows = ["a", "b", "c", "d", "e", "f"].map((session, i) => row({ session, cwd: `/code/${session}`, input: 100 - i }));
   const s = sum(data([...rows, row({ session: "k", cwd: "/vault/AI Harness", input: 1 })]));
   assert.deepEqual(s.workers.map((w) => w.name), ["a", "b", "c", "d", "e", "Coordinator"]);
+});
+test("Inbox items are cards and what came from Slack and Jira", () => {
+  const s = sum(data([], { tasks: { plans: { [TODAY]: 1 }, done: {}, cards: { [TODAY]: 2 } } }), { arrivals: { "slack:a": TODAY, "jira:b": TODAY, "slack:c": "2026-12-29", "slack:d": "2026-11-01" } });
+  assert.deepEqual(s.tasks.slice(-2), [{ day: "2026-12-29", plans: 0, done: 0, items: 1 }, { day: TODAY, plans: 1, done: 0, items: 4 }]);
 });

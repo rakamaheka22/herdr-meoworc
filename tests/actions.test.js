@@ -21,6 +21,7 @@ function world(text, over = {}) {
     },
     reserve: (n) => { w.places += n; return () => { w.places -= n; }; },
     newTab: async (tab) => { w.log.push(`tab ${tab.name}`); w.tabs.push(tab); return `t${w.tabs.length}`; },
+    refresh: async () => {},
     leave: async (message) => { w.log.push("leave"); w.sent.push(message); },
     nudge: () => { w.nudges++; },
     archive: async (name) => { w.log.push("archive"); w.archived.push(name); return name; },
@@ -47,6 +48,21 @@ test("a worker is told its task, where the notes are and how to report", async (
   const { task } = w.tabs[0];
   assert.ok(task.startsWith("Do web"));
   for (const part of ["/v/AI Harness/Projects/web.md", "/v/AI Harness/Preferences.md", "'/v/AI Harness/report.sh'"]) assert.ok(task.includes(part), part);
+});
+
+test("a worker is told how to say that its whole task is done", async () => {
+  const w = world(planText("web", "api"), { folder: "/v/it's $HOME" });
+  await w.do.start(w.card);
+  for (const { task } of w.tabs) assert.ok(task.includes(`sh '/v/it'\\''s $HOME/report.sh' done 'c.md' 2 <<'REPORT'\n`), task);
+});
+
+test("the folder's scripts are brought up to date before a worker is opened", async () => {
+  const w = world(planText("web")); w.io.refresh = async () => { w.log.push("refresh"); };
+  await w.do.start(w.card);
+  assert.ok(w.log.includes("refresh") && w.log.indexOf("refresh") < w.log.indexOf("tab web"), w.log.join());
+  const bad = world(planText("web"), { refresh: async () => { throw new Error("no vault"); } });
+  await assert.rejects(bad.do.start(bad.card), /no vault/);
+  assert.deepEqual([bad.tabs.length, bad.places, bad.files["c.md"]], [0, 0, planText("web")]);
 });
 
 test("the report command survives any vault path", async () => {

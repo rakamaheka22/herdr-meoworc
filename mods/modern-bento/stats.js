@@ -1,7 +1,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
-import { agentDot, pillBar, stripedBars } from "./charts.js";
+import { arrivals } from "./arrivals.js";
+import { agentDot, countBars, pillBar, stripedBars } from "./charts.js";
 import { feedAge, feedEmpty } from "./feed-bar.js";
 import { crewRows, openWorker } from "./crew.js";
 import { harness } from "./harness.js";
@@ -50,6 +51,21 @@ export class StatsPage extends Sized {
       .child(div().px(6).child(small(s.limits.length ? "What each agent saved last. It is only as new as that." : "No agent has saved a limit here. Claude Code and Codex do when you are signed in with a plan.")));
   }
 
+  /** Two cards: plans that came and were finished, and what reached the Inbox. */
+  work(s) {
+    const { tasks } = s, n = tasks.length, sum = (key) => (this.range === "today" ? tasks.slice(-1) : tasks).reduce((all, t) => all + t[key], 0);
+    const labels = (tip) => tasks.map((t, i) => ({ below: n > 7 && (n - 1 - i) % 5 ? "" : dayLabel(t.day, n), tip: `${dayLabel(t.day)} · ${tip(t)}` }));
+    const key = (color, text) => h_flex().flex_none().gap(6).items_center().child(div().size(9).flex_none().rounded_full().bg(color)).child(small(text));
+    const chart = (id, title, glyph, legend, series, tip, none) => card(id).flex_1().child(h_flex().gap(10).items_center().child(div().flex_1().min_w(0).child(cardHeader(title, glyph))).children(legend))
+      .child(tasks.some((t) => series.some(([, k]) => t[k] > 0)) ? div().px(6).child(countBars({ id, height: 90, labels: labels(tip), series: series.map(([color, k]) => ({ color, values: tasks.map((t) => t[k]) })) })) : div().px(6).child(small(none)));
+    return [
+      chart("tasks", "To do and done per day", "check", [key(C.lavender, `${sum("plans")} to do`), key(C.charcoal, `${sum("done")} done`)], [[C.lavender, "plans"], [C.charcoal, "done"]], (t) => `${t.plans} to do, ${t.done} done`,
+        "Counts plans that reach your Inbox, and those whose workers report that they are finished."),
+      chart("items", "Inbox per day", "inbox", [key(C.lavender, `${sum("items")} ${sum("items") === 1 ? "item" : "items"}`)], [[C.lavender, "items"]], (t) => `${t.items} ${t.items === 1 ? "item" : "items"}`,
+        "Counts cards, Slack mentions and Jira news on the day they reach your Inbox."),
+    ];
+  }
+
   agent(a) {
     const box = card(`agent-${a.agent}`).flex_1().child(h_flex().gap(10).items_center()
       .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(agentDot(a.agent)))
@@ -86,12 +102,12 @@ export class StatsPage extends Sized {
 
   /** Worked out again only when something changed: hovering draws the page many times. */
   numbers(now) {
-    const { lists } = this.feed.state, live = liveAgents(), at = harness()?.folder ?? null;
-    const key = JSON.stringify([this.range, Math.floor(now / 60_000), at, live]);
+    const { lists } = this.feed.state, live = liveAgents(), at = harness()?.folder ?? null, came = arrivals();
+    const key = JSON.stringify([this.range, Math.floor(now / 60_000), at, live, came]);
     if (this.of !== lists.usage || this.key !== key) {
       this.of = lists.usage;
       this.key = key;
-      this.sum = summary(lists.usage.data, lists.usage.models, { range: this.range, now, harness: at, live });
+      this.sum = summary(lists.usage.data, lists.usage.models, { range: this.range, now, harness: at, live, arrivals: came });
     }
     return this.sum;
   }
@@ -103,6 +119,7 @@ export class StatsPage extends Sized {
     return v_flex().id("stats-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
       .child(side(this.costs(s, now), this.limits(s, now)))
       .child(row(s.agents.map((a) => this.agent(a))))
+      .child(row(this.work(s)))
       .child(row(this.leaders(s)));
   }
 

@@ -60,3 +60,14 @@ export function outsideState(states, own) {
     says: used.flatMap((s) => [s.problem, own && s.note]).filter(Boolean),
   };
 }
+
+const two = (n) => String(n).padStart(2, "0");
+const dayOf = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+
+/** On which day each item reached the Inbox: {key: day}, for 31 days. `items`: [{key, at}].
+ *  Gives the same object when nothing is new. Keys, so that two windows count an item once. */
+export function arrived(known, items, now) {
+  const oldest = dayOf(now - 31 * DAY), fresh = items.filter((i) => !(known && Object.hasOwn(known, i.key)) && dayOf(i.at) >= oldest);
+  if (!fresh.length) return known;
+  return Object.fromEntries([...Object.entries(known ?? {}).filter(([, day]) => day >= oldest), ...fresh.map((i) => [i.key, dayOf(i.at)])]);
+}

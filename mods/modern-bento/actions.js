@@ -7,16 +7,21 @@ const ONWAY = 60_000; // ms in which a text may still be on its way
 
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
-function firstMessage(worker, folder) {
+function firstMessage(worker, folder, card) {
+  const report = `sh ${quoted(`${folder}/report.sh`)}`;
   return `${worker.task}
 
 Before you start, read these if they exist:
 - ${folder}/Projects/${worker.name}.md (this project)
 - ${folder}/Preferences.md (how the person likes to work)
 
-You work for a coordinator. When you finish, or need a decision you should not make alone, report to it with:
-sh ${quoted(`${folder}/report.sh`)} <<'REPORT'
-${worker.name}: what happened or what you need
+You work for a coordinator. When all of your task is finished, tell it with:
+${report} done ${quoted(card.name)} ${card.workers.length} <<'REPORT'
+${worker.name}: what you did and how you checked it
+REPORT
+When something stops you, or you need a decision you should not make alone, ask it with:
+${report} <<'REPORT'
+${worker.name}: what you need
 REPORT
 Then wait. Do not write in ${folder} yourself.`;
 }
@@ -105,6 +110,7 @@ export function makeActions(io) {
       for (const w of card.workers) {
         if (!(await io.isFolder(w.folder))) throw new Error(`There is no folder at ${w.folder}.`);
       }
+      await io.refresh(); // the workers are told to use the folder's scripts as they are now
       const known = await io.agents();
       const argv = card.workers.map((w) => agentFor(w.agent, known).run);
       check(); // again, and with nothing awaited before the places are taken: another plan may have started
@@ -115,7 +121,7 @@ export function makeActions(io) {
         await close(shown, (t) => (marked = withStarted(t, io.now())));
         for (const [i, w] of card.workers.entries()) {
           try {
-            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: argv[i], task: firstMessage(w, io.folder), focus: false }, release);
+            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: argv[i], task: firstMessage(w, io.folder, card), focus: false }, release);
             opened.push(`${w.name} (${terminal})`);
           } catch (e) { failed.push(w.name); reason ||= e.message; }
         }

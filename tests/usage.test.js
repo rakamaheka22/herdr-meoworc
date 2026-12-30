@@ -192,8 +192,9 @@ test("plans, cards and finished plans on their days", async () => {
   card("a.md", "plan", NOON); card("Archive/b.md", "plan", NOON - DAY); card("c.md", "question", NOON);
   p.put("AI Harness/Inbox/broken.md", "no header"); p.put("AI Harness/Inbox/Reports/r.md", "---\nkind: plan\n---");
   const s = Math.floor(NOON / 1000);
-  p.put("AI Harness/.done", `${s} b.md\n${s + 86400} b.md\nnonsense\n`);
-  assert.deepEqual((await load(p, { harness: h })).tasks, { plans: { [dayOf(NOON)]: 1, [dayOf(NOON - DAY)]: 1 }, cards: { [dayOf(NOON)]: 2, [dayOf(NOON - DAY)]: 1 }, done: { [dayOf(NOON)]: 1 } });
+  card("two workers.md", "question", NOON);
+  p.put("AI Harness/.done", `${s} 1 t5 b.md\n${s + 86400} 1 t5 b.md\nnonsense\n${s - 86400} 2 t6 two workers.md\n${s - 86400} 2 t6 two workers.md\n${s} 2 t7 two workers.md\n${s} 2 t8 half.md\n`);
+  assert.deepEqual((await load(p, { harness: h })).tasks, { plans: { [dayOf(NOON)]: 1, [dayOf(NOON - DAY)]: 1 }, cards: { [dayOf(NOON)]: 3, [dayOf(NOON - DAY)]: 1 }, done: { [dayOf(NOON)]: 2 } });
   assert.deepEqual((await load(p)).tasks, { plans: {}, cards: {}, done: {} });
 });
 test("when time runs out it keeps what it has and goes on the next time", async () => {

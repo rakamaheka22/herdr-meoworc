@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jiraDone, jiraItems, jiraNews, outsideState, slackDone, slackItems } from "../mods/modern-bento/news.js";
+import { arrived, jiraDone, jiraItems, jiraNews, outsideState, slackDone, slackItems } from "../mods/modern-bento/news.js";
 
 const DAY = 86_400_000;
 const t = (key, status = "To Do") => ({ key, status, title: `Secret ${key}`, url: `https://site.example/browse/${key}` });
@@ -79,4 +79,12 @@ test("the Inbox says how old its lists are and what failed, also under All", () 
   assert.deepEqual(outsideState([off, off], false), { count: 0, loading: false, asOf: null, says: [] });
   assert.deepEqual(outsideState([off], true).says, [off.problem]);
   assert.deepEqual(outsideState([good], true).says, [good.note]);
+});
+test("arrivals count once, on their own day, and old ones go", () => {
+  const now = new Date(2026, 11, 30, 12).getTime(), at = (d) => new Date(2026, 11, d, 9).getTime();
+  const first = arrived(null, [{ key: "slack:a", at: at(28) }, { key: "jira:b", at: at(30) }], now);
+  assert.deepEqual(first, { "slack:a": "2026-12-28", "jira:b": "2026-12-30" });
+  assert.equal(arrived(first, [{ key: "slack:a", at: at(28) }], now), first); // the same object: nothing is written
+  assert.deepEqual(arrived({ old: "2026-11-01", new: "2026-12-01" }, [{ key: "x", at: at(30) }, { key: "older", at: new Date(2026, 9, 1).getTime() }], now), { new: "2026-12-01", x: "2026-12-30" });
+  assert.equal(arrived(null, [], now), null);
 });

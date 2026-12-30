@@ -161,3 +161,18 @@ test("the coordinator reads picked entries, and no settings with tokens", () => 
   assert.ok(allow.includes("Bash(sh picked.sh *)"));
   for (const d of ["Bash(python3 *)", "Bash(security *)", "Bash(uvx *)", "Read(~/.config/opencode/**)", "Read(~/.config/slack-watch/**)", "Edit(./picked.sh)", "Edit(./.picked)"]) assert.ok(deny.includes(d), d);
 });
+
+test("a finished plan is reported and noted, a wrong one is not", () => {
+  const s = setup("idle"), noted = () => (existsSync(join(s.dir, ".done")) ? readFileSync(join(s.dir, ".done"), "utf8") : "");
+  writeFileSync(join(s.dir, "Inbox/Archive/2026-12-30 it's $1.md"), "---\nkind: plan\n---");
+  const r = s.pipe("report.sh", "web: tests pass\n", "done", "2026-12-30 it's $1.md", "2");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(s.kept(), ["Report from t5: web: tests pass\n"]);
+  assert.match(noted(), /^\d{10} 2 t5 2026-12-30 it's \$1\.md\n$/);
+  for (const bad of ["none.md", "../Preferences.md", "", ".hidden.md", "-n", "a\nb.md"]) assert.notEqual(s.pipe("report.sh", "x\n", "done", bad, "1").status, 0, bad);
+  assert.notEqual(s.pipe("report.sh", "x\n", "done", "2026-12-30 it's $1.md", "many").status, 0);
+  assert.notEqual(s.pipe("report.sh", " \n", "done", "2026-12-30 it's $1.md", "1").status, 0);
+  assert.equal(noted().split("\n").length, 2); assert.equal(s.kept().length, 1);
+  assert.equal(s.run("report.sh", "done").status, 0); // a plain report that says just that
+  assert.equal(noted().split("\n").length, 2);
+});

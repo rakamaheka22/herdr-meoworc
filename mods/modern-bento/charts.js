@@ -59,3 +59,13 @@ export function stripedBars({ bars, labels, height, solid }) {
           }))))
       .child(div().h(14).text_size(11).text_color(i === solid ? C.card : C.muted).child(labels[i].below))));
 }
+
+/** Counts for each day as bars side by side, on a white card. `series`: [{color, values}]. */
+export function countBars({ id, series, labels, height }) {
+  const most = Math.max(1, ...series.flatMap((s) => s.values)), many = labels.length > 7;
+  return h_flex().w_full().items_end().gap(many ? 3 : 8).children(labels.map(({ below, tip }, i) =>
+    v_flex().id(`${id}-${i}`).flex_1().min_w(0).gap(6).items_center().tooltip(tip).accessibility_label(tip)
+      .child(h_flex().h(height).w_full().items_end().justify_center().gap(many ? 1 : 3).children(series.map(({ color, values }) =>
+        div().flex_1().max_w(26).rounded(many ? 2 : 6).h(values[i] ? Math.max(4, Math.round((values[i] / most) * height)) : 3).bg(values[i] ? color : C.soft))))
+      .child(div().h(14).whitespace_nowrap().text_size(11).text_color(C.label).child(below))));
+}

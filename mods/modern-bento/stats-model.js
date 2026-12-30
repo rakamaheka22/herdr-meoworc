@@ -158,6 +158,12 @@ function skillsOf(d, days) {
   return [...groups.values()].sort(by((g) => g.count, (g) => g.name)).slice(0, ROWS).map((g) => ({ ...g, agents: inOrder(g.agents) }));
 }
 
+function tasksOf({ plans, done, cards }, arrivals, list) {
+  const outside = new Map();
+  for (const day of Object.values(arrivals)) outside.set(day, (outside.get(day) ?? 0) + 1);
+  return list.map((day) => ({ day, plans: plans[day] ?? 0, done: done[day] ?? 0, items: (cards[day] ?? 0) + (outside.get(day) ?? 0) }));
+}
+
 const span = (minutes) => (minutes % 1440 === 0 ? `${minutes / 1440} ${minutes === 1440 ? "day" : "days"}` : minutes % 60 === 0 ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${minutes} minutes`);
 
 const some = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -173,7 +179,7 @@ function notesOf(d, live) {
 }
 
 /** Everything on the page. `range`: "today", "7" or "30". `live`: the agents that run now. */
-export function summary(d, models, { range, now, harness = null, live = [] }) {
+export function summary(d, models, { range, now, harness = null, live = [], arrivals = {} }) {
   const list = lastDays(now, range === "30" ? 30 : 7), week = new Set(lastDays(now, 7)), shown = new Set(range === "today" ? list.slice(-1) : list);
   const all = d.rows.map((r) => [r, cost(r, models)]), rows = all.filter(([r]) => shown.has(r.day));
   const agents = new Map(ORDER.map((a) => [a, new Sum()])), total = new Sum(), days = new Map(list.map((day) => [day, { day, byAgent: {}, dollars: 0 }])), recorded = new Map();
@@ -194,7 +200,7 @@ export function summary(d, models, { range, now, harness = null, live = [] }) {
     range, days: [...days.values()], total: { ...t, unpriced: t.unpriced.length },
     agents: [...agents].map(([agent, s]) => ({ ...s.read(), agent, name: agentName(agent), state: d.agents[agent] ?? "ok", zero: agent === "opencode" ? [...recorded].filter(([, n]) => n === 0).map(([m]) => m).sort() : [] })),
     workers: workersOf(rows, d, { harness, live }), repos: reposOf(d, week), skills: skillsOf(d, shown),
-    tasks: list.map((day) => ({ day, plans: d.tasks.plans[day] ?? 0, done: d.tasks.done[day] ?? 0, cards: d.tasks.cards[day] ?? 0 })),
+    tasks: tasksOf(d.tasks, arrivals, list),
     limits: d.limits.map((l) => {
       const over = l.resets !== null && l.resets <= now;
       return { ...l, name: agentName(l.agent), label: span(l.minutes), over, percent: over ? 0 : Math.min(100, Math.round(l.percent)) };
