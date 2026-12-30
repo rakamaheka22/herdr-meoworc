@@ -11,14 +11,14 @@ for whichever one you open.
   no close buttons; right-click a worker for Rename, Close and the rest.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
-- **Inbox:** plans to start, questions to answer and finished work, written by the coordinator. Also Jira tickets that are
-  new for you, Slack messages that wait for your answer, and drafts to send with one press.
-- **Pull requests and Issues:** what waits for you on GitHub and in Jira, the most urgent first, with a button that asks
-  the coordinator for a review, a fix or the work itself.
-- **Kanban:** all work under Queued, Working, Needs you or Done. Choose a worker to see its branch, changes and
-  latest lines, and to write to it.
-- **Ringkasan** (summary): what the coding agents used and cost each day, how full their limits are, plans to do and done,
+- **Overview:** what the coding agents used and cost each day, how full their limits are, plans to do and done,
   what reached the Inbox, and the most active workers, repos and skills.
+- **Inbox:** plans to start, questions to answer and finished work from J.A.R.V.I.S. Also Jira tickets that are
+  new for you, Slack messages that wait for your answer, and drafts to send with one press.
+- **Pull requests and Issues:** what waits for you on GitHub and in Jira, the most urgent first. A pull request shows its
+  description and commits; **Review** opens its changed files on GitHub.
+- **Tasks:** all work under Queued, Working, Needs you or Done. Choose a worker to see its repository, branch, session and
+  last conversation, and to write to it or to J.A.R.V.I.S about it.
 - **Work:** the worker's terminal and splits, with Files and Changes beside them.
 
 ## Install
@@ -34,11 +34,11 @@ with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for 
 `ctrl-alt-shift-escape` always returns to Herdr's own layout.
 
 Run `install.sh` again to update. It replaces the installed copy, so make changes here
-rather than there. After an update, close the coordinator's terminal and open it again: it reads its rules when it starts. To remove it, switch to another layout and run `sh install.sh --uninstall`.
+rather than there. After an update, close the terminal of J.A.R.V.I.S and open it again: it reads its rules when it starts. To remove it, switch to another layout and run `sh install.sh --uninstall`.
 
-## The coordinator
+## J.A.R.V.I.S
 
-The coordinator is a Claude Code session you give goals to. It writes a plan into the Inbox;
+J.A.R.V.I.S, the coordinator, is a Claude Code session you give goals to. It writes a plan into the Inbox;
 you press Start, and one worker opens for each project in the plan. Workers use OpenCode
 unless you ask for another agent, such as Claude Code, Codex or Antigravity: any agent that Herdr knows and
 that is installed works, and one plan can mix them. Workers report back to it, and it
@@ -50,6 +50,7 @@ Open **Inbox** and choose your Obsidian vault, or any folder. This creates one f
 | Path | Holds |
 | --- | --- |
 | `Inbox/` | open cards; answered ones move to `Inbox/Archive` and are never deleted |
+| `Inbox/Summaries/` | summaries of tickets and threads you asked for |
 | `Projects/` | how to run and test each project, and its pitfalls |
 | `Decisions/` | what you decided, and why |
 | `Daily/` | a summary of the day, when you ask to wrap up |
@@ -70,6 +71,16 @@ What to expect:
 - Notes are plain Markdown in your vault. If the vault syncs somewhere, so do they. The coordinator is
   told never to write passwords or keys in them.
 
+In the Inbox, Pull requests and Issues you choose from a list and read on the right; in a narrow window they take turns. Texts are shown as
+Markdown. HTML in them is turned into Markdown, and pictures become links, because loading one would tell its server that you looked. Only links to GitHub,
+your Jira site and Slack can be pressed.
+
+- **Below an item** is what was said before: the Slack thread, the newest 20 Jira comments, or what that worker reported in the last 7 days. It
+  loads when you open the item.
+- **Summarize** asks J.A.R.V.I.S for a short summary of a ticket or thread with up to three decisions to press. It costs one request each time you
+  press it, never by itself, and is kept in `Inbox/Summaries`. When the item changed since, it offers to do it again.
+- What you write under a ticket or thread goes to J.A.R.V.I.S, not to Jira or Slack.
+
 Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
 
 ## GitHub
@@ -83,7 +94,6 @@ The two GitHub pages need the [`gh`](https://cli.github.com) command, signed in 
 - **Nothing should be posted, pushed or merged before you answer a card, but that is an instruction and not a lock.**
   Workers use your own access to GitHub. If you want a lock, protect your branches on GitHub.
 - The coordinator finds a project's folder by the line `Repository: owner/name` in its note. It asks you the first time.
-- Links in cards, issues and messages are shown as addresses to copy.
 
 ## Jira and Slack
 
@@ -120,7 +130,15 @@ Only `user` is required. The token needs `search:read` and the `history` and `re
   could read the same settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
-## Ringkasan: tokens and cost
+## Tasks: the last conversation
+
+The panel shows the newest 20 messages between you and a worker, newest first, without tool calls and thinking. They are read from what Claude Code, Codex and
+OpenCode keep on this computer, for the open panel only, and are not saved or sent. The session is found by its folder and its
+terminal's title. When that does not fit exactly one session, or for other agents and other machines, the panel says so and shows none.
+
+A worker that waits for your permission is answered in its own terminal; you can still write to J.A.R.V.I.S about it.
+
+## Overview: tokens and cost
 
 The numbers come from what OpenCode, Codex and Claude Code record on this computer. Nothing is fetched or sent.
 
@@ -142,7 +160,7 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - **Usage limits** are what Claude Code and Codex saved last, with the time. They can be older than what the agent shows itself.
 - **To do and done** counts plans that reached the Inbox, and plans whose workers all reported that they are finished. Plans
   from before this version have no "done". Slack mentions count on the day they were written, Jira news on the day it was first seen.
-- **A worker's own cost**, in the Kanban panel, shows only when its terminal's title matches exactly one session.
+- **A worker's own cost**, in the Tasks panel, shows only when its terminal's title matches exactly one session.
 - Other agents, such as Antigravity, keep no records that can be read here. The page says so while one runs.
 - Totals of the last 90 days are kept in `~/.config/herdr-app/data/modern-bento/usage`: session ids, folders, models, skill names, days and
   counts, never titles, messages or logins. You can delete that folder at any time, and uninstalling
