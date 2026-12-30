@@ -109,7 +109,7 @@ test("the coordinator's files arrive, and uninstall leaves the notes in the vaul
   const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/modern-bento");
   mkdirSync(vault);
   assert.equal(run(home).status, 0);
-  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
+  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
   assert.equal(spawnSync("sh", [join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
   const choice = JSON.stringify({ layout: "main", "modern-bento.harness": { folder: join(vault, "AI Harness") } });

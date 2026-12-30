@@ -91,6 +91,9 @@ your Jira site and Slack can be pressed. Links are purple on light purple; their
   published before you press it.
 - What you write under a ticket or thread goes to C.A.T, not to Jira or Slack.
 
+**Progress.** Workers opened from a plan are asked to say how many of their steps are done, and their row in the sidebar and their card in Tasks
+show it, such as 3/7 · 43%. A task given to a sub-agent counts as a step. It is the worker's own count, not a measurement. Agents you open yourself show none, as they are not asked.
+
 Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
 
 ## GitHub

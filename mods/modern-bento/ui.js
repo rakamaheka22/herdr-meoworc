@@ -1,3 +1,4 @@
+import { progressWords } from "./progress-model.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
@@ -103,6 +104,12 @@ export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
 /** The rows of a list with a line between them. */
 export const lined = (rows, color = C.line) => rows.map((el, i) => (i === rows.length - 1 ? el : v_flex().flex_none().pb(2).border_b_1().border_color(color).child(el)));
+
+/** How far a worker is: a short bar and the words, for the lower right corner of its card, beside the time. */
+export const progressMark = (p, dark = false) => h_flex().flex_none().gap(6).items_center()
+  .child(div().w(38).h(5).flex_none().rounded_full().overflow_hidden().bg(dark ? `${C.muted}55` : C.canvas)
+    .when(p.percent > 0, (el) => el.child(div().h(5).w(`${p.percent}%`).rounded_full().bg(dark ? C.lime : C.charcoal))))
+  .child(div().flex_none().text_size(11).font_semibold().text_color(dark ? C.card : C.charcoal).child(progressWords(p)));
 
 /** How a link looks: a light badge. */
 export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkBack).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));

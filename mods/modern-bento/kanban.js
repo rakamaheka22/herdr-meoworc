@@ -5,7 +5,8 @@ import { crewRows, everyone, openWorker } from "./crew.js";
 import { Cards, openFile } from "./harness.js";
 import { columns } from "./kanban-model.js";
 import { ago } from "./model.js";
-import { badge, openInbox, page, statusBadge, tag } from "./ui.js";
+import { Progress } from "./progress.js";
+import { badge, openInbox, page, progressMark, statusBadge, tag } from "./ui.js";
 import { Hold } from "./watch.js";
 import { face } from "./avatar.js";
 import { coordinator } from "./coordinator.js";
@@ -19,17 +20,21 @@ const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], comme
 export class KanbanPage {
   constructor(cx) {
     this.cards = new Cards(cx);
+    this.progress = new Progress(cx);
     this.notices = []; // each stays until it is clicked: it may hold the only copy of a text
     this.panel = new WorkerPanel(cx, (text, cx) => { this.notices.push(text); cx.notify(); });
     this.hold = new Hold(cx, () => page() === "kanban", [this.panel.box]);
     cx.timer.every(1000, (cx) => { this.panel.follow(crewRows(), cx); });
   }
 
-  box(entry, title, aside, foot, onClick, on) {
+  /** `mark`: what stands in the lower right corner. */
+  box(entry, title, aside, foot, onClick, on, mark = null, task = "") {
     return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
       .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title).on_click(onClick)
       .child(h_flex().gap(8).items_start().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
-      .when(Boolean(foot), (el) => el.child(div().truncate().text_size(12).text_color(C.label).child(foot)));
+      .when(Boolean(task), (el) => el.child(div().truncate().text_size(12).text_color(C.label).child(task)))
+      .when(Boolean(foot || mark), (el) => el.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).text_color(C.label).child(foot))
+        .children(mark ? [mark] : [])));
   }
 
   entry(entry, rows, now) {
@@ -39,10 +44,10 @@ export class KanbanPage {
     }
     const a = entry.agent;
     let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
-    const lead = a.address === coordinator()?.address;
+    const lead = a.address === coordinator()?.address, far = this.progress.of(a);
     if (lead) row = { ...row, name: LEAD };
-    return this.box(entry, row.name, [face(a.address, row, 48), div().flex_1(), statusBadge(a.status)], [row.task, ago(a.since, now)].filter(Boolean).join(" · "),
-      (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row));
+    return this.box(entry, row.name, [face(a.address, row, 48), div().flex_1(), statusBadge(a.status)], (far ? [ago(a.since, now)] : [row.task, ago(a.since, now)]).filter(Boolean).join(" · "),
+      (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row), far && progressMark(far), far ? row.task : "");
   }
 
   render(cx) {

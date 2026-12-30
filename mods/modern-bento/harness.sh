@@ -26,7 +26,7 @@ init)
   : >> "$dir/$marker"
   mkdir -p "$dir/Inbox/Archive" "$dir/Inbox/Reports" "$dir/Inbox/Summaries" "$dir/Investigations" "$dir/Projects" "$dir/Decisions" "$dir/Daily"
   here=$(cd "$(dirname "$0")" && pwd)
-  for f in tell.sh report.sh unread.sh picked.sh; do cp "$here/$f" "$dir/$f"; done
+  for f in tell.sh report.sh progress.sh unread.sh picked.sh; do cp "$here/$f" "$dir/$f"; done
   [ -e "$dir/Preferences.md" ] || cat > "$dir/Preferences.md" <<'TEXT'
 # How I like to work
 

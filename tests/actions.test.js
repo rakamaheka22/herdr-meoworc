@@ -56,6 +56,13 @@ test("a worker is told how to say that its whole task is done", async () => {
   for (const { task } of w.tabs) assert.ok(task.includes(`sh '/v/it'\\''s $HOME/report.sh' done 'c.md' 2 <<'REPORT'\n`), task);
 });
 
+test("a worker is told how to say how far it is", async () => {
+  const w = world(planText("web"), { folder: "/v/it's $HOME" });
+  await w.do.start(w.card);
+  assert.ok(w.tabs[0].task.includes("sh '/v/it'\\''s $HOME/progress.sh' <steps done> <steps in all>"), w.tabs[0].task);
+  assert.match(w.tabs[0].task, /each task you give to a sub-agent is a step/i);
+});
+
 test("the folder's scripts are brought up to date before a worker is opened", async () => {
   const w = world(planText("web")); w.io.refresh = async () => { w.log.push("refresh"); };
   await w.do.start(w.card);

@@ -11,10 +11,11 @@ import { github } from "./github.js";
 import { readWaiting, WAITING } from "./github-model.js";
 import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
+import { Progress } from "./progress.js";
 import { mentions, messages } from "./slack.js";
 import { LEAD, PAGES } from "./names.js";
 import { face } from "./avatar.js";
-import { icon, newWorker, page, pill, programIcon, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
+import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 
 const FACE = 48;
 
@@ -22,6 +23,7 @@ const FACE = 48;
 export class Sidebar {
   constructor(cx) {
     this.commits = new Commits(cx);
+    this.progress = new Progress(cx);
     this.cards = new Cards(cx);
     this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
     this.tickets = new Feed(cx, ticketNews);
@@ -45,17 +47,19 @@ export class Sidebar {
     const ink = shown ? C.charcoal : C.card;
     const quiet = shown ? C.label : C.muted;
     const commit = this.commits.of(r);
-    const meta = facts(r, commit);
+    const far = this.progress.of(r);
+    const meta = facts(r, far ? null : commit); // no room for both; the commit is in the tooltip too
     const tall = Boolean(r.task || meta);
     const status = STATUS[r.status]?.[0];
     const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
-    const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? ""))).when(Boolean(meta), (el) => el.child(line(meta)));
+    const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
+      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown)] : [])));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
-      .accessibility_label([r.name, status, r.task].filter(Boolean).join(", "))
-      .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
+      .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
+      .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
       .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE))
         .child(text(v_flex().flex_1().min_w(0).gap(3)

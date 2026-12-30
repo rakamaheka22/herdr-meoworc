@@ -21,6 +21,10 @@ until (set -C; printf 'Report from %s: %s\n' "${HC_TERMINAL_ID:-a worker}" "$tex
   [ "$n" -lt 1000 ] || { echo "The report could not be kept in $dir/Inbox/Reports." >&2; exit 1; }
 done
 [ -z "$card" ] || printf '%s %s %s %s\n' "$at" "$workers" "$(printf %s "${HC_TERMINAL_ID:-worker}" | tr -d '[:space:]')" "$card" >> "$dir/.done"
+if [ -n "$card" ]; then # its row shows 100%
+  all=$(sed -n "s/^[0-9]* ${HC_TERMINAL_ID:-none} [0-9]* //p" "$dir/.progress" 2> /dev/null | tail -n 1)
+  sh "$dir/progress.sh" "${all:-1}" "${all:-1}" 2> /dev/null
+fi
 if sh "$dir/tell.sh" "$(cat "$dir/.coordinator" 2> /dev/null)" "Run sh unread.sh: a message is waiting." > /dev/null 2>&1; then
   echo "The coordinator has it."
 else

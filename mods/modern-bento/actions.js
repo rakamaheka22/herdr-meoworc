@@ -16,6 +16,10 @@ Before you start, read these if they exist:
 - ${folder}/Projects/${worker.name}.md (this project)
 - ${folder}/Preferences.md (how the person likes to work)
 
+Split your task into steps, and show the person how far you are. Each task you give to a sub-agent is a step
+too. Run this at the start with 0, after each step, and again when the number of steps changes. More work later is counted anew:
+sh ${quoted(`${folder}/progress.sh`)} <steps done> <steps in all>
+
 You work for a coordinator. When all of your task is finished, tell it with:
 ${report} done ${quoted(card.name)} ${card.workers.length} <<'REPORT'
 ${worker.name}: what you did and how you checked it
