@@ -1,6 +1,6 @@
 # Modern Bento, step 6: J.A.R.V.I.S, names and details
 
-Status: waiting for approval, 2026-12-30. Builds on steps 1 to 5.
+Status: approved 2026-12-30. Builds on steps 1 to 5.
 
 ## Why
 
