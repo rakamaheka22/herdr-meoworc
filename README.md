@@ -11,8 +11,9 @@ for whichever one you open.
   no close buttons; right-click a worker for Rename, Close and the rest.
 - **Board:** agents by status, a list of every worker (most urgent first), how many are working, how many finished today, activity
   through the day, and the focused agent's live terminal.
-- **Inbox:** plans to start, questions to answer and finished work, written by the coordinator.
-- **Pull requests and Issues:** what waits for you on GitHub, the most urgent first, with a button that asks
+- **Inbox:** plans to start, questions to answer and finished work, written by the coordinator. Also Jira tickets that are
+  new for you, Slack messages that wait for your answer, and drafts to send with one press.
+- **Pull requests and Issues:** what waits for you on GitHub and in Jira, the most urgent first, with a button that asks
   the coordinator for a review, a fix or the work itself.
 - **Kanban:** all work under Queued, Working, Needs you or Done. Choose a worker to see its branch, changes and
   latest lines, and to write to it.
@@ -31,7 +32,7 @@ with `"main"`, or press `cmd-shift-l` (`ctrl-shift-l` on Linux and Windows) for 
 `ctrl-alt-shift-escape` always returns to Herdr's own layout.
 
 Run `install.sh` again to update. It replaces the installed copy, so make changes here
-rather than there. To remove it, switch to another layout and run `sh install.sh --uninstall`.
+rather than there. After an update, close the coordinator's terminal and open it again: it reads its rules when it starts. To remove it, switch to another layout and run `sh install.sh --uninstall`.
 
 ## The coordinator
 
@@ -80,7 +81,42 @@ The two GitHub pages need the [`gh`](https://cli.github.com) command, signed in 
 - **Nothing should be posted, pushed or merged before you answer a card, but that is an instruction and not a lock.**
   Workers use your own access to GitHub. If you want a lock, protect your branches on GitHub.
 - The coordinator finds a project's folder by the line `Repository: owner/name` in its note. It asks you the first time.
-- Links in cards and issues are shown as addresses to copy.
+- Links in cards, issues and messages are shown as addresses to copy.
+
+## Jira and Slack
+
+Both are optional, and both use what you already have. They need `python3`. Herdr reads your settings each time and never changes
+or copies them; the tokens are not printed, stored or put in a command line.
+
+**Jira** uses the [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) server from your OpenCode settings,
+`~/.config/opencode/opencode.json`:
+
+```json
+{ "mcp": { "atlassian": { "type": "local", "command": ["uvx", "mcp-atlassian"],
+  "environment": { "JIRA_URL": "https://your-site.atlassian.net", "JIRA_USERNAME": "you@example.com", "JIRA_API_TOKEN": "…" } } } }
+```
+
+**Slack** uses a folder `~/.config/slack-watch` with a user token in `.env` (`SLACK_USER_TOKEN=xoxp-…`) and a `config.json`:
+
+```json
+{ "user": { "id": "U0123ABCD" }, "channelSource": "config", "channels": [{ "id": "C0123ABCD", "name": "web" }],
+  "watch": { "keywords": ["bug"], "mentionGroups": ["frontend"] },
+  "routing": [{ "keywords": ["checkout"], "repo": "~/code/shop" }], "defaultRepo": "~/code/web",
+  "persona": "~/notes/how-i-write.md", "delivery": { "onlyChannelId": "D0123ABCD" } }
+```
+
+Only `user` is required. The token needs `search:read` and the `history` and `read` permissions of the channels you want;
+`usergroups:read` for groups, `users:read` for names, and `chat:write` to send. If this is a work Slack, check that its rules allow this.
+
+- The lists load every 5 minutes. **Slack** holds messages of the last 7 days that mention you, until you write there, react, or press Done.
+  **Watched** holds messages in your channels that match a keyword or group and had no reply for an hour. It is a simple word rule.
+- Texts stay in memory. Herdr's `shared.json` gets ids, statuses and times only. When you press a button, that one ticket or thread
+  is saved in Herdr's `data/modern-bento/picked` for the agents, and removed after 7 days. Plans and drafts in your vault may repeat parts of it.
+- **Nothing is posted until you press Send**, and then only the text on the card, once. If the connection drops halfway, the card
+  says that it is not certain. In Slack, only the channel in `onlyChannelId` can be sent to; for any other you copy the text.
+- Agents are told not to post by themselves. **That is an instruction and not a lock:** a worker runs as you, may have Atlassian tools of its own, and
+  could read the same settings.
+- For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
 ## Good to know
 
@@ -101,7 +137,7 @@ The two GitHub pages need the [`gh`](https://cli.github.com) command, signed in 
 holds the logic; the other files draw. After installing, check the mod with
 `herdr-app check ~/.config/herdr-app/mods/modern-bento`.
 
-Next: Slack and Jira, then cost and statistics. The designs
+Next: cost and statistics. The designs
 are in `docs/superpowers/specs`.
 
 ## Licences
