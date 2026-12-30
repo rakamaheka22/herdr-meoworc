@@ -132,10 +132,11 @@ function workersOf(rows, d, { harness, live }) {
     if (key === root) g.cwd = row.cwd;
     g.sum.add(row, paid);
   }
-  return [...groups.values()].map((g) => {
+  const all = [...groups.values()].map((g) => {
     const own = names.get(g.key), title = Object.hasOwn(d.sessions, g.key) ? oneLine(d.sessions[g.key].title) : "";
     return { key: g.key, name: g.key === "coordinator" ? "Coordinator" : oneLine(own?.name) || title || base(g.cwd) || "A session", address: own?.address ?? null, ...g.sum.read() };
-  }).filter((w) => w.fresh + w.cached > 0 || w.dollars > 0).sort(by((w) => w.fresh, (w) => `${w.name}\n${w.key}`)).slice(0, ROWS);
+  }).filter((w) => w.fresh + w.cached > 0 || w.dollars > 0).sort(by((w) => w.fresh, (w) => `${w.name}\n${w.key}`));
+  return all.filter((w, i) => i < ROWS || w.key === "coordinator");
 }
 
 function reposOf(d, days) {
@@ -253,3 +254,7 @@ export function usageProblem(answer) {
   if (answer instanceof Error) return "The records could not be counted. This needs python3: run python3 --version in a terminal to see whether it is there.";
   return `The records could not be counted (${oneLine(answer.detail || answer.problem, 80)}).`;
 }
+
+export const workerWords = (w) => `${tokens(w.fresh)} new · ${tokens(w.cached)} cached · ${priceText(w)}`;
+export const repoWords = (r) => `${some(r.replies, "reply", "replies")} · ${r.agents.length === 1 ? agentName(r.agents[0]) : `${r.agents.length} agents`}`;
+export const skillWords = (s) => s.agents.map(agentName).join(", ");

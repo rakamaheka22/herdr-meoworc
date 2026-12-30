@@ -3,8 +3,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { agentDot, pillBar, stripedBars } from "./charts.js";
 import { feedAge, feedEmpty } from "./feed-bar.js";
+import { crewRows, openWorker } from "./crew.js";
 import { harness } from "./harness.js";
-import { barHeights, dayLabel, money, moment, priceText, summary, tokens } from "./stats-model.js";
+import { barHeights, dayLabel, money, moment, priceText, repoWords, skillWords, summary, tokens, workerWords } from "./stats-model.js";
 import { cardHeader, clock, empty, filterPill, page, Sized } from "./ui.js";
 import { liveAgents, usageFeed } from "./usage.js";
 import { Hold } from "./watch.js";
@@ -62,6 +63,27 @@ export class StatsPage extends Sized {
       .when(notes.length > 0, (el) => el.child(v_flex().id(`notes-${a.agent}`).px(6).gap(2).tooltip([...a.unpriced, ...a.zero].join(", ")).children(notes.map((t) => small(t)))));
   }
 
+  /** Five rows, the first with a full bar. `rows`: {name, value, big, words, onClick}. */
+  board(id, title, glyph, rows, none) {
+    const most = Math.max(1, ...rows.map((r) => r.value));
+    return card(id).flex_1().child(cardHeader(title, glyph)).child(v_flex().gap(4).children(rows.map((r, i) =>
+      v_flex().id(`${id}-${i}`).px(6).py(5).gap(5).rounded(12).tooltip(r.tip ?? r.name).accessibility_label(`${i + 1}. ${r.name}: ${r.big}, ${r.words}`)
+        .when(Boolean(r.onClick), (el) => el.cursor_pointer().hover((s) => s.bg(C.soft)).on_click(r.onClick ?? (() => {})))
+        .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(r.name)).child(div().flex_none().text_size(13).font_semibold().child(r.big)))
+        .child(div().h(4).w_full().rounded_full().bg(C.soft).child(div().h(4).min_w(4).w(`${Math.round((r.value / most) * 100)}%`).rounded_full().bg(i === 0 ? C.charcoal : C.lavender)))
+        .child(div().truncate().text_size(11.5).text_color(C.label).child(r.words)))))
+      .when(!rows.length, (el) => el.child(div().px(6).child(small(none))));
+  }
+
+  leaders(s) {
+    const open = (address) => { const row = crewRows().find((r) => r.address === address); if (row) openWorker(row); };
+    return [
+      this.board("workers-top", "Agents and workers", "agents", s.workers.map((w) => ({ name: w.name, value: w.fresh, big: tokens(w.fresh), words: `${skillWords(w)} · ${tokens(w.cached)} cached · ${priceText(w)}`, tip: `${w.name}\n${workerWords(w)}`, onClick: w.address && (() => open(w.address)) })), "Sessions show up here by the new tokens they used."),
+      this.board("repos-top", "Repos this week", "branch", s.repos.map((r) => ({ name: r.name, value: r.replies, big: String(r.replies), words: repoWords(r), tip: r.path })), "Folders show up here by the replies agents gave in them."),
+      this.board("skills-top", "Skills", "bolt", s.skills.map((k) => ({ name: k.name, value: k.count, big: String(k.count), words: skillWords(k) })), "Skills show up here once an agent loads one."),
+    ];
+  }
+
   /** Worked out again only when something changed: hovering draws the page many times. */
   numbers(now) {
     const { lists } = this.feed.state, live = liveAgents(), at = harness()?.folder ?? null;
@@ -80,7 +102,8 @@ export class StatsPage extends Sized {
     const row = (cards) => (wide ? h_flex().flex_none().gap(12).items_stretch() : v_flex().flex_none().gap(12)).children(cards);
     return v_flex().id("stats-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
       .child(side(this.costs(s, now), this.limits(s, now)))
-      .child(row(s.agents.map((a) => this.agent(a))));
+      .child(row(s.agents.map((a) => this.agent(a))))
+      .child(row(this.leaders(s)));
   }
 
   render() {

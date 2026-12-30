@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, sessionOf, summary, tokens, usageProblem } from "../mods/modern-bento/stats-model.js";
+import { barHeights, cost, dayLabel, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, tokens, usageProblem, workerWords } from "../mods/modern-bento/stats-model.js";
 
 const shipped = JSON.parse(readFileSync(new URL("../mods/modern-bento/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
@@ -127,4 +127,21 @@ test("every problem has a sentence", () => {
   assert.match(usageProblem(new Error("Unexpected end of JSON input")), /python3/);
   assert.match(usageProblem(new Error("timed out")), /too long/);
   assert.doesNotMatch(usageProblem({ ok: false, problem: "odd", detail: "a\nb" }), /\n/);
+});
+test("the words of the leaderboards", () => {
+  const w = { fresh: 1_200_000, cached: 60_000_000, dollars: 3.1, estimated: true, unpriced: [], agents: ["codex"] };
+  assert.equal(workerWords(w), "1.2M new · 60M cached · $3.10 est.");
+  assert.equal(workerWords({ ...w, dollars: 0, estimated: false, unpriced: ["x"] }), "1.2M new · 60M cached · no price");
+  assert.deepEqual([repoWords({ replies: 212, agents: ["opencode", "codex", "claude-code"] }), repoWords({ replies: 1, agents: ["codex"] })], ["212 replies · 3 agents", "1 reply · Codex"]);
+  assert.equal(skillWords({ count: 14, agents: ["opencode", "codex"] }), "OpenCode, Codex");
+});
+test("titles are one line of at most 200 characters", () => {
+  const long = data([row({ session: "a", input: 1 })], { sessions: { "codex:a": { title: `a\n\u202e**b**\t${"x".repeat(5000)}`, parent: null } } });
+  const [{ name }] = sum(long).workers;
+  assert.equal(name.length, 200); assert.ok(name.startsWith("a **b** xxx"));
+});
+test("the coordinator is always on the list, below when it used little", () => {
+  const rows = ["a", "b", "c", "d", "e", "f"].map((session, i) => row({ session, cwd: `/code/${session}`, input: 100 - i }));
+  const s = sum(data([...rows, row({ session: "k", cwd: "/vault/AI Harness", input: 1 })]));
+  assert.deepEqual(s.workers.map((w) => w.name), ["a", "b", "c", "d", "e", "Coordinator"]);
 });
