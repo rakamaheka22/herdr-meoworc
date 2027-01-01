@@ -61,7 +61,7 @@ export class Sidebar {
 
   row(r, summary, folded) {
     if (r.kind === "machine") {
-      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.muted).truncate().child(r.name);
+      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.chromeMuted).truncate().child(r.name);
     }
     const menu = (tab, target) => (_e, cx) => {
       cx.stop_propagation();
@@ -78,20 +78,20 @@ export class Sidebar {
         .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
         .on_mouse_down("right", menu("space", { id: r.id }))
         .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
-          .hover((s) => s.bg(C.charcoalRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
           .on_click((_e, cx) => this.toggleSpace(r.id, cx))
-          .child(div().text_size(15).font_semibold().text_color(C.card).child(shut ? "+" : "-")))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.muted).child(r.name))
+          .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-")))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
         .when(shut, (el) => el
-          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.charcoalRaised)
-            .text_size(10.5).font_semibold().text_color(C.muted).child(String(sum.workers)))
-          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(C.lime).accessibility_label("Needs you")))
-          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.card).accessibility_label("Open tab inside"))));
+          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
+            .text_size(10.5).font_semibold().text_color(C.chromeMuted).child(String(sum.workers)))
+          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(C.main).accessibility_label("Needs you")))
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
-    const ink = shown ? C.charcoal : C.card;
-    const quiet = shown ? C.label : C.muted;
+    const ink = shown ? C.chrome : C.onChrome;
+    const quiet = shown ? C.chromeLabel : C.chromeMuted;
     const commit = this.commits.of(r);
     const far = this.progress.of(r);
     const meta = facts(r, far ? null : commit); // no room for both; the commit is in the tooltip too
@@ -103,7 +103,7 @@ export class Sidebar {
       .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown)] : [])));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
-      .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
+      .when(shown, (el) => el.bg(C.onChrome)).when(!shown, (el) => el.hover((s) => s.bg(C.chromeRaised)))
       .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
@@ -120,7 +120,7 @@ export class Sidebar {
   list(rows, summary, folded) {
     return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1
       ? this.row(r, summary, folded)
-      : lined([this.row(r, summary, folded), div()], C.charcoalRaised)[0]));
+      : lined([this.row(r, summary, folded), div()], C.chromeRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -128,9 +128,9 @@ export class Sidebar {
     const agent = coordinator();
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
-    const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
-      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
+    const fg = on ? C.chrome : C.onChrome;
+    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.onChrome : C.chrome).text_color(fg)
+      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.onChrome : C.chromeRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
       .child(image("mods/meoworc/icons/avatars/cat.jpg").size(FACE).flex_none().rounded_full())
@@ -141,7 +141,7 @@ export class Sidebar {
   menu(name, label, waiting) {
     const on = page() === name;
     return pill(`page-${name}`, label, {
-      bg: on ? C.card : C.charcoal, fg: on ? C.charcoal : C.card, hover: on ? C.card : C.charcoalRaised,
+      bg: on ? C.onChrome : C.chrome, fg: on ? C.chrome : C.onChrome, hover: on ? C.onChrome : C.chromeRaised,
       icon: name, badge: waiting, height: 36, onClick: () => showPage(name),
     });
   }
@@ -150,7 +150,7 @@ export class Sidebar {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
-    return v_flex().flex_none().mx(4).mb(4).p(8).gap(12).rounded(22).bg(C.lime).text_color(C.charcoal)
+    return v_flex().flex_none().mx(4).mb(4).p(8).gap(12).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
       .child(h_flex().pl(8).pt(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
@@ -158,10 +158,10 @@ export class Sidebar {
           .child(div().text_size(12).opacity(0.75).child(detail)))
         .child(h_flex().id("settings").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
           .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
-          .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
-      .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
-      .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }))
-      .child(pill("new-space", "New space", { bg: C.card, fg: C.charcoal, hover: C.soft, icon: "plus", onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
+          .on_click(() => run("app.settings")).child(icon("gear", 16, C.mainInk))))
+      .child(pill("setup", "Setup", { bg: C.onChrome, fg: C.chrome, hover: C.chromeSoft, onClick: openSetup }))
+      .child(pill("new-worker", "New worker", { bg: C.chrome, fg: C.onChrome, hover: C.chromeRaised, icon: "plus", onClick: newWorker }))
+      .child(pill("new-space", "New space", { bg: C.onChrome, fg: C.chrome, hover: C.chromeSoft, icon: "plus", onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
   }
 
   render(cx) {
@@ -181,7 +181,7 @@ export class Sidebar {
     return v_flex().size_full().min_h(0)
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
-        .child(div().text_size(18).font_semibold().text_color(C.card).child("meoworc.")))
+        .child(div().text_size(18).font_semibold().text_color(C.onChrome).child("meoworc.")))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))

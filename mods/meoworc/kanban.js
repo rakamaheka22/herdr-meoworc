@@ -14,7 +14,11 @@ import { LEAD, shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
 
 const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
-const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], comment: ["To send", C.lime], reply: ["To send", C.lime], done: ["Done", C.soft] };
+const KIND = {
+  get plan() { return ["Plan", C.second]; }, get question() { return ["Question", C.main]; },
+  get comment() { return ["To send", C.main]; }, get reply() { return ["To send", C.main]; },
+  get done() { return ["Done", C.soft]; },
+};
 
 /** Where all work stands. A column says what is true, so nothing here can be dragged. */
 export class KanbanPage {
@@ -56,7 +60,7 @@ export class KanbanPage {
     const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
     const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
-      .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
+      .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notices.splice(i, 1); cx.notify(); }).child(div().min_w(0).child(text))))
       .child(this.cards.state === "loading" ? waiting() : h_flex().flex_1().min_h(0).gap(12).items_stretch()
         .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()

@@ -74,7 +74,7 @@ export class Asking {
   banner() {
     const row = (bg) => h_flex().flex_none().px(16).py(10).gap(14).items_center().rounded(22).bg(bg);
     if (this.notice) return row(C.card).id("ask-notice").cursor_pointer().on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(div().text_size(13).child(this.notice));
-    return row(C.lime).child(div().flex_1().min_w(0).text_size(13).child(`Your request is saved, but ${LEAD} is not running.`))
+    return row(C.main).child(div().flex_1().min_w(0).text_size(13).child(`Your request is saved, but ${LEAD} is not running.`))
       .child(button("ask-open", `Open ${LEAD}`, { strong: true, onClick: () => openCoordinator() }));
   }
 }

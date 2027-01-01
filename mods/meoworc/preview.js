@@ -329,7 +329,7 @@ export class Preview {
         .child(this.tool("open", "arrow", "Open in your browser", url ? (_e, cx) => cx.open_url(this.at ?? url) : null))
         .child(this.tool("close", "close", "Close the preview", () => togglePreview())))
       .child(this.box.draw().flex_none())
-      .when(Boolean(this.problem), (el) => el.child(div().id("preview-problem").flex_none().px(14).py(8).rounded(16).bg(C.lime).text_size(12.5).cursor_pointer()
+      .when(Boolean(this.problem), (el) => el.child(div().id("preview-problem").flex_none().px(14).py(8).rounded(16).bg(C.main).text_color(C.mainInk).text_size(12.5).cursor_pointer()
         .on_click((_e, cx) => { this.problem = null; cx.notify(); }).child(this.problem ?? "")))
       .child(v_flex().id("preview-frame").flex_1().min_h(0).items_center().justify_center().rounded(14).overflow_hidden().bg(C.soft).track_focus(this.focus)
         .on_size_change((to, cx) => { this.frame = to; cx.notify(); }).on_key_down((e, cx) => this.keyDown(e, cx)).on_key_up((e, cx) => this.keyUp(e, cx))

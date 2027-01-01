@@ -3,9 +3,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 
 export const KIND = {
-  working: { label: "Working", bg: C.lavender },
-  needs: { label: "Needs you", bg: C.lime },
-  idle: { label: "Idle", bg: C.charcoal },
+  get working() { return { label: "Working", bg: C.second }; },
+  get needs() { return { label: "Needs you", bg: C.main }; },
+  get idle() { return { label: "Idle", bg: C.charcoal }; },
 };
 
 export function pillBar(fraction, color) {
@@ -23,12 +23,12 @@ export function dotMatrix(heights, counts, size, currentColumn) {
       .tooltip(`${hour(col * 2)}–${hour((col * 2 + 2) % 24)}: ${counts[col]} ${counts[col] === 1 ? "change" : "changes"}`)
       .children(Array.from({ length: ROWS }, (_, i) => {
         const on = ROWS - i <= height;
-        return div().size(size).rounded_full().bg(on ? C.lavender : C.soft).when(on && col !== currentColumn, (el) => el.opacity(0.65));
+        return div().size(size).rounded_full().bg(on ? C.second : C.soft).when(on && col !== currentColumn, (el) => el.opacity(0.65));
       }))));
 }
 
 /** The colour of each coding agent, on a dark card. */
-export const AGENT_COLOR = { opencode: C.lime, codex: C.lavender, "claude-code": C.card };
+export const AGENT_COLOR = { get opencode() { return C.main; }, get codex() { return C.second; }, get "claude-code"() { return C.card; } };
 export const agentDot = (agent) => div().size(9).flex_none().rounded_full().bg(AGENT_COLOR[agent] ?? C.muted);
 
 /** Stripes that fill their parent. Only a painted shape can have a pattern, not a div. */

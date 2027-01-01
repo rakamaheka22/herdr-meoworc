@@ -19,13 +19,14 @@ export function programIcon(program, size, color) {
 // The bars around controls drag the window; controls keep their own presses.
 export const stop = (_e, cx) => cx.stop_propagation();
 
-export function badge(n, { bg = C.lime, fg = C.charcoal } = {}) {
+export function badge(n, { bg = C.main, fg = C.mainInk } = {}) {
   return h_flex().h(20).min_w(20).px(6).flex_none().items_center().justify_center().rounded_full()
     .bg(bg).text_color(fg).text_size(11).font_semibold().child(String(n));
 }
 
 export const STATUS = {
-  working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime], idle: ["Idle", C.muted],
+  get working() { return ["Working", C.second]; }, get blocked() { return ["Needs you", C.main]; },
+  get done() { return ["Finished", C.main]; }, get idle() { return ["Idle", C.muted]; },
 };
 
 /** An agent's status in words. Idle stays quiet, on either background. */
@@ -34,7 +35,8 @@ export function statusBadge(status, { dark } = {}) {
   if (!label) return div();
   const quiet = status === "idle";
   return h_flex().h(18).px(7).flex_none().items_center().rounded_full().text_size(10.5).font_semibold()
-    .bg(quiet ? (dark ? C.charcoalRaised : C.soft) : color).text_color(quiet ? (dark ? "#C9CBD0" : C.label) : C.charcoal).child(label);
+    .bg(quiet ? (dark ? C.chromeRaised : C.soft) : color)
+    .text_color(quiet ? (dark ? C.chromeIdle : C.label) : color === C.main ? C.mainInk : C.secondInk).child(label);
 }
 
 export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick }) {
@@ -47,12 +49,12 @@ export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, heig
 }
 
 export const iconCircle = (name, { dark } = {}) =>
-  h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(dark ? C.charcoalRaised : C.soft)
-    .child(icon(name, 16, dark ? C.card : C.charcoal));
+  h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(dark ? C.chromeRaised : C.soft)
+    .child(icon(name, 16, dark ? C.onChrome : C.ink));
 
 export const cardHeader = (title, glyph, { dark } = {}) =>
   h_flex().h(32).flex_none().gap(10).items_center().child(iconCircle(glyph, { dark }))
-    .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(dark ? C.card : C.charcoal).child(title));
+    .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(dark ? C.onChrome : C.ink).child(title));
 
 export function findNode(node, id) {
   if (!node) return null;
@@ -99,7 +101,8 @@ export const button = (id, label, { strong, onClick, whole = false }) =>
     .child(whole ? div().min_w(0).child(label) : div().min_w(0).truncate().child(label));
 
 export const tag = (label, color) =>
-  h_flex().h(20).px(8).flex_none().items_center().rounded_full().bg(color).text_size(11).font_semibold().child(label);
+  h_flex().h(20).px(8).flex_none().items_center().rounded_full().bg(color)
+    .text_color(color === C.main ? C.mainInk : color === C.second ? C.secondInk : C.charcoal).text_size(11).font_semibold().child(label);
 
 export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
@@ -109,8 +112,8 @@ export const lined = (rows, color = C.line) => rows.map((el, i) => (i === rows.l
 /** How far a worker is: a short bar and the words, for the lower right corner of its card, beside the time. */
 export const progressMark = (p, dark = false) => h_flex().flex_none().gap(6).items_center()
   .child(div().w(38).h(5).flex_none().rounded_full().overflow_hidden().bg(dark ? `${C.muted}55` : C.canvas)
-    .when(p.percent > 0, (el) => el.child(div().h(5).w(`${p.percent}%`).rounded_full().bg(dark ? C.lime : C.charcoal))))
-  .child(div().flex_none().text_size(11).font_semibold().text_color(dark ? C.card : C.charcoal).child(progressWords(p)));
+    .when(p.percent > 0, (el) => el.child(div().h(5).w(`${p.percent}%`).rounded_full().bg(dark ? C.main : C.charcoal))))
+  .child(div().flex_none().text_size(11).font_semibold().text_color(dark ? C.onChrome : C.charcoal).child(progressWords(p)));
 
 /** How a link looks: a light badge. */
 export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkBack).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));
@@ -120,7 +123,7 @@ export const empty = (title, text) => v_flex().flex_1().items_center().justify_c
   .child(div().text_size(18).font_medium().child(title)).child(div().max_w(420).text_center().text_size(13).text_color(C.label).child(text));
 
 /** What stands where something is on its way. */
-export const spinner = (size = 64) => svg("mods/meoworc/icons/spinner.svg").size(size).flex_none().text_color(C.lavender).spin(900);
+export const spinner = (size = 64) => svg("mods/meoworc/icons/spinner.svg").size(size).flex_none().text_color(C.second).spin(900);
 /** The same inside a detail, below what is already known. */
 export const waitingPart = () => h_flex().flex_none().py(24).justify_center().accessibility_label("Loading").child(spinner());
 export const waiting = (text = "Loading…") => v_flex().flex_1().min_h(0).items_center().justify_center().gap(14).rounded(22).bg(C.card)
@@ -230,7 +233,7 @@ export function startSteps({ mode = "after", box = null, error = "", busy = fals
     .when(Boolean(error), (el) => el.child(div().id("start-error").text_size(12.5).font_medium().child(error)))
     .when(after, (el) => el.child(h_flex().flex_none().justify_end().gap(8)
       .child(pill("start-later", "Later", { bg: C.soft, fg: C.charcoal, onClick: onLater }))
-      .when(!install, (e2) => e2.child(pill("start-send", busy ? "Sending…" : "Send and open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: onSend })))))
+      .when(!install, (e2) => e2.child(pill("start-send", busy ? "Sending…" : "Send and open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.primaryHover, onClick: onSend })))))
     .when(!after && !install, (el) => el.child(h_flex().flex_none().justify_center()
-      .child(pill("start-open", "Open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: onOpen }))));
+      .child(pill("start-open", "Open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.primaryHover, icon: "coordinator", onClick: onOpen }))));
 }

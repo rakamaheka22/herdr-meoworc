@@ -18,7 +18,11 @@ import { inboxKnown, inboxTodo, kindLabel, knownNumber, reviewCount, reviewList,
 import { openInbox, openPull, page, pill, showPage, stop, tag, waiting, lined } from "./ui.js";
 import { openSetup } from "./setup.js";
 
-const KIND_COLOR = { Plan: C.lavender, Question: C.lime, "To send": C.lime, Jira: C.lavender, Slack: C.lavender, Waiting: C.lime, Done: C.soft, "Cannot read": C.soft };
+const KIND_COLOR = {
+  get Plan() { return C.second; }, get Question() { return C.main; }, get "To send"() { return C.main; },
+  get Jira() { return C.second; }, get Slack() { return C.second; }, get Waiting() { return C.main; },
+  get Done() { return C.soft; }, get "Cannot read"() { return C.soft; },
+};
 const LINKS = { ticketUrl, threadUrl: (thread) => linkOf({ thread }) };
 const TABS = { inbox: "Inbox", pulls: "Pull requests" };
 
@@ -48,7 +52,7 @@ export class TodoCard {
   tabs(labels, cx) {
     const tab = (key, label) => {
       const on = chosen === key;
-      return h_flex().id(`todo-tab-${key}`).flex_none().h(26).px(7).items_center().rounded_full().bg(on ? C.lime : C.card)
+      return h_flex().id(`todo-tab-${key}`).flex_none().h(26).px(7).items_center().rounded_full().bg(on ? C.main : C.card).text_color(on ? C.mainInk : C.charcoal)
         .text_size(12).font_medium().cursor_pointer().hover((s) => s.opacity(0.85))
         .role("tab").aria_selected(on).accessibility_label(label)
         .track_focus(this.focuses[key]).tab_index(0)
@@ -88,7 +92,7 @@ export class TodoCard {
       return v_flex().id("todo-no-folder").flex_1().min_h(0).items_center().justify_center().gap(6).text_center()
         .child(div().text_size(14).font_semibold().child(missing ? "The notes folder is not where it was" : "Choose where notes go"))
         .child(div().text_size(12).text_color(C.label).child(missing ? `Put it back at ${shortFolder(this.cards.folder, home())}, or choose again.` : "Plans and questions from your agents need a folder in your notes vault."))
-        .child(h_flex().flex_none().child(pill("todo-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, height: 32, onClick: openSetup })));
+        .child(h_flex().flex_none().child(pill("todo-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.primaryHover, height: 32, onClick: openSetup })));
     }
     if (this.cards.state === "loading") return waiting();
     const problems = [svc.jira !== false && this.tickets.state.problem, svc.slack !== false && this.slack.state.problem].filter(Boolean);

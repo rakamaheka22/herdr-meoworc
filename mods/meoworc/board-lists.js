@@ -26,7 +26,7 @@ function listCard({ id, narrow, title, glyph, about, feed, list, none, row }) {
       .child(h_flex().id(`${id}-refresh`).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer().hover((s) => s.bg(C.soft))
         .tooltip(state.loading ? "Loading…" : asOf ? `As of ${clock(asOf)}. Load again` : "Load again").accessibility_label("Load again").on_click((_e, cx) => feed.refresh(cx))
         .child(icon("refresh", 14, state.loading ? C.muted : C.charcoal))))
-    .when(Boolean(state.problem), (el) => el.child(div().id(`${id}-problem`).flex_none().mt(8).px(12).py(7).rounded(12).bg(C.lime).text_size(12).child(state.problem ?? "")))
+    .when(Boolean(state.problem), (el) => el.child(div().id(`${id}-problem`).flex_none().mt(8).px(12).py(7).rounded(12).bg(C.main).text_color(C.mainInk).text_size(12).child(state.problem ?? "")))
     .child(items.length ? v_flex().id(`${id}-list`).flex_1().min_h(0).mt(8).gap(2).overflow_y_scrollbar().mode("hover").children(lined(items.map(row)))
       : feedWaits(state, list) ? waiting()
       : v_flex().flex_1().min_h(0).items_center().justify_center().gap(4).child(div().text_size(14).font_medium().child(head)).child(small(text).text_center()));
@@ -38,7 +38,7 @@ const linkRow = (item, label) => {
   return canOpen(item.url) ? el.cursor_pointer().hover((s) => s.bg(C.soft)).tooltip(`${label}\n${item.url}`).on_click((_e, cx) => openLink(item.url, cx)) : el;
 };
 
-const PHASE = { todo: C.canvas, doing: C.lavender, done: C.lime };
+const PHASE = { get todo() { return C.canvas; }, get doing() { return C.second; }, get done() { return C.main; } };
 
 export class SprintCard extends Sized {
   constructor(cx) { super(); this.feed = new Feed(cx, sprint, () => page() === "board", () => jiraOn()); }
@@ -57,7 +57,10 @@ export class SprintCard extends Sized {
   }
 }
 
-const REVIEW = { approved: ["Approved", C.lime], changes: ["Changes requested", C.lavender], waiting: ["Not approved", C.canvas] };
+const REVIEW = {
+  get approved() { return ["Approved", C.main]; }, get changes() { return ["Changes requested", C.second]; },
+  get waiting() { return ["Not approved", C.canvas]; },
+};
 
 export class MyPullsCard extends Sized {
   constructor(cx) { super(); this.feed = new Feed(cx, github(() => MINE, readMine), () => page() === "board"); }

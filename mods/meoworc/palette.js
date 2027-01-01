@@ -1,17 +1,92 @@
-// The look. Herdr's theme colours stay dark for terminals and menus; the light cards use these.
+// The look in roles, not colours read once at load: page ink and surfaces (light or dark pages),
+// the fixed dark chrome of the sidebar and dark cards, and the person's two own colours.
+// Herdr's theme colours stay dark for terminals and menus; the layout's dark_pages option flips pages.
+
+export const ORIGINAL = { main: "#D4EE5B", second: "#B9B3F8" };
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
+/** Only #RRGGBB is taken; anything else falls back to the original for that colour. */
+export const ownColour = (value, which) => (typeof value === "string" && HEX.test(value.trim()) ? value.trim().toUpperCase() : ORIGINAL[which]);
+
+/** The two own colours from shared state (meoworc.colours), cleaned: invalid or missing means the original. */
+export function ownColours(saved) {
+  return { main: ownColour(saved?.main, "main"), second: ownColour(saved?.second, "second") };
+}
+
+let look = { dark: false, colours: { main: null, second: null } };
+
+/** Set when a top-level render starts (see look.js) and by the Colours dialog, so every read below is live. */
+export function setLook(next) {
+  look = { dark: next?.dark === true, colours: next?.colours && typeof next.colours === "object" ? next.colours : { main: null, second: null } };
+}
+
+/** Whether pages are dark now (set by setLook). */
+export const isDark = () => look.dark === true;
+
+/** The RGB of #RRGGBB, as linear-light values 0..1. */
+const linear = (hex) => [1, 3, 5].map((i) => {
+  const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const luminance = (hex) => { const [r, g, b] = linear(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+
+/** WCAG contrast ratio of two #RRGGBB colours (1..21). */
+export function contrast(a, b) {
+  const la = luminance(a), lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Ink on a colour: #1E1E1E when it has 4.5:1 (the original lookup on lime and lavender), else #FFFFFF when it
+ *  does, else #000000, which always has at least 4.58:1 against any colour. */
+export function inkOnColour(hex) {
+  if (contrast("#1E1E1E", hex) >= 4.5) return "#1E1E1E";
+  if (contrast("#FFFFFF", hex) >= 4.5) return "#FFFFFF";
+  return "#000000";
+}
+
+const LIGHT = {
+  ink: "#1E1E1E", surface: "#FFFFFF", soft: "#F1F2F4", line: "#DADCE0", label: "#63666B",
+  canvas: "#E8E9EB", link: "#6B4FD8", linkBack: "#ECE9FD", primary: "#1E1E1E", primaryFg: "#FFFFFF", primaryHover: "#333336",
+};
+// Text pairs tested in tests/palette.test.js for at least 4.5:1 (canvas is the layout's page background behind cards).
+const DARK = {
+  ink: "#F4F4F5", surface: "#262627", soft: "#333336", line: "#3A3A3D", label: "#B4B7BD",
+  canvas: "#333336", link: "#C9C4FF", linkBack: "#2E2B45", primary: "#F4F4F5", primaryFg: "#1E1E1E", primaryHover: "#E4E4E7",
+};
+// The layout option dark_pages patches these node backgrounds to the same values.
+export const DARK_PAGE = { canvas: "#141416", surface: DARK.surface };
+
+const page = () => (look.dark ? DARK : LIGHT);
+const get = (role) => page()[role];
+
 export const C = {
-  charcoal: "#1E1E1E",
-  charcoalRaised: "#333336",
-  canvas: "#E8E9EB",
-  column: "#D9DBDF", // behind the cards of a column, a little darker than the canvas
-  card: "#FFFFFF",
-  soft: "#F1F2F4", // icon circles and bar tracks on white
-  line: "#DADCE0", // between the rows of a list, on white
-  link: "#6B4FD8", // lavender, dark enough for text on white
-  linkBack: "#ECE9FD", // behind a link
-  lime: "#D4EE5B",
-  lavender: "#B9B3F8",
-  muted: "#8A8D93", // on charcoal
-  label: "#63666B", // small text on white, where muted is too faint
+  // Roles that follow dark pages and the person's own colours (read live, never captured at load).
+  get ink() { return get("ink"); },
+  get surface() { return get("surface"); },
+  get soft() { return get("soft"); },
+  get line() { return get("line"); },
+  get label() { return get("label"); },
+  get canvas() { return get("canvas"); },
+  get link() { return get("link"); },
+  get linkBack() { return get("linkBack"); },
+  get primary() { return get("primary"); },
+  get primaryFg() { return get("primaryFg"); },
+  get primaryHover() { return get("primaryHover"); },
+  get main() { return ownColours(look.colours).main; }, // the Main colour, replacing lime
+  get second() { return ownColours(look.colours).second; }, // the Second colour, replacing lavender
+  get mainInk() { return inkOnColour(C.main); },
+  get secondInk() { return inkOnColour(C.second); },
+  // The fixed dark chrome: the sidebar, dark cards, terminal headers. Never changes with dark or own colours.
+  chrome: "#1E1E1E", chromeRaised: "#333336", onChrome: "#FFFFFF", chromeMuted: "#8A8D93", chromeIdle: "#C9CBD0",
+  chromeLabel: "#63666B", chromeSoft: "#F1F2F4", chromeHover: "#444448",
+  // Names kept so existing parts follow the roles: charcoal is page ink (also a dark primary button on light),
+  // card is the page surface, lime and lavender are the two own colours.
+  get charcoal() { return C.ink; },
+  get card() { return C.surface; },
+  get lime() { return C.main; },
+  get lavender() { return C.second; },
+  charcoalRaised: "#333336", // fixed dark raised surface (bars on dark cards, chrome); hover of a dark button is primaryHover
+  column: "#D9DBDF", // behind the cards of a column on light pages
+  muted: "#8A8D93", // on the fixed dark chrome
 };
 export const S = { radius: 22, gap: 12, sidebar: 240 };
