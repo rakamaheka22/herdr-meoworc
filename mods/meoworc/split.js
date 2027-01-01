@@ -20,7 +20,8 @@ export function turn(box, choice, change) {
 /** One short card. `tags`: [[label, color]]. */
 export const row = ({ id, title, facts, tags = [], age, on, onClick }) =>
   v_flex().id(id).flex_none().p(10).gap(5).rounded(14).cursor_pointer().bg(on ? C.lime : C.card).hover((s) => s.bg(on ? C.lime : C.soft))
-    .accessibility_label([...tags.map(([label]) => label), title, facts].filter(Boolean).join(", ")).on_click(onClick)
+    .accessibility_label([...tags.map(([label]) => label), title, facts].filter(Boolean).join(", "))
+    .when(typeof onClick === "function", (el) => el.on_click(onClick))
     .when(tags.length > 0 || Boolean(age), (el) => el.child(h_flex().gap(6).items_center().children(tags.map(([label, color]) => tag(label, on && color === C.lime ? C.card : color)))
       .child(div().flex_1()).child(small(age ?? "", on ? C.charcoal : C.label).flex_none())))
     .child(div().text_size(13.5).font_semibold().child(title))
