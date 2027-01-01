@@ -356,3 +356,15 @@ test("a time stamp has the day and time, and the year when it is another", () =>
   assert.equal(stamp(new Date(2025, 0, 2, 3, 4).getTime(), now), "2 Jan 2025, 03:04");
   assert.equal(stamp(0, now), "");
 });
+
+test("only Claude Code continues an earlier conversation, and only the one it ran", () => {
+  const h = { coordinator: "t1", talked: true, seen: true };
+  assert.equal(coordinatorPlan(h, null).again, true); // a 1.0.0 state has no agent: it was Claude
+  assert.equal(coordinatorPlan({ ...h, agent: "claude" }, null).again, true);
+  assert.equal(coordinatorPlan({ ...h, agent: "codex" }, null, "codex").again, false); // the new agent never continues
+  assert.equal(coordinatorPlan(h, null, "codex").again, false);
+  assert.equal(coordinatorPlan({ ...h, agent: "codex" }, null).again, false);
+  // Claude -> Codex (talked) -> Claude: the talk was cleared, so Claude starts fresh too
+  assert.equal(coordinatorPlan({ ...h, agent: "codex", talked: false, seen: false }, null, "claude").again, false);
+  assert.equal(coordinatorPlan({ ...h, agent: "claude", met: true }, null, "claude").again, true);
+});

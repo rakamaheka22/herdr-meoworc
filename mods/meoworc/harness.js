@@ -1,5 +1,5 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
-import { parseCard, sendText } from "./cards-model.js";
+import { DEFAULT_AGENT, parseCard, sendText } from "./cards-model.js";
 import { makeActions } from "./actions.js";
 import { approvalOf, prepared, reportPath } from "./investigation-model.js";
 import { postComment, postPage } from "./jira.js";
@@ -10,12 +10,28 @@ import { postReply } from "./slack.js";
 const KEY = "meoworc.harness";
 const script = () => `${appHome()}/mods/meoworc/harness.sh`;
 
-/** { folder, coordinator, seen, talked } once set up, else null. Live: blocks that read it follow changes. */
+/** { folder, coordinator, seen, talked, agent, met } once set up, else null. Live: blocks that read it follow changes.
+ *  `agent`: which agent C.A.T last ran; missing means claude (as in 1.0.0).
+ *  `met`: C.A.T was talked to at least once; a 1.0.0 state with `talked` counts as met. Never cleared. */
 export const harness = () => {
   const h = shared(KEY);
-  return typeof h?.folder === "string" ? { folder: h.folder, coordinator: h.coordinator ?? null, seen: h.seen === true, talked: h.talked === true } : null;
+  if (typeof h?.folder !== "string") return null;
+  return {
+    folder: h.folder, coordinator: h.coordinator ?? null, seen: h.seen === true, talked: h.talked === true,
+    agent: typeof h.agent === "string" && h.agent ? h.agent : "claude", met: h.met === true || h.talked === true,
+  };
 };
 export const save = (change) => setShared(KEY, { ...shared(KEY), ...change });
+
+/** The person's choices of the setup: { lead?, worker?, jira?, slack?, closed? }. */
+export const setup = () => {
+  const s = shared("meoworc.setup");
+  return s && typeof s === "object" && !Array.isArray(s) ? s : {};
+};
+/** The agent a worker gets when its plan names none: the chosen default, else 1.0.0's OpenCode. */
+export const workerDefault = () => chosenWorker(setup());
+
+export const chosenWorker = (saved) => (typeof saved?.worker === "string" && saved.worker ? saved.worker : DEFAULT_AGENT);
 
 /** Whether the folder is still where it was. */
 export const folderExists = async (folder) => (await readTextFile(`${folder}/.modern-bento`)) !== null;
@@ -63,7 +79,7 @@ export async function nudge() {
 /** Lists the installed agents where the coordinator can read them. Gives the commands of all known ones. */
 export async function noteAgents(folder) {
   const known = await knownAgents().catch(() => []), path = `${folder}/.agents`;
-  const text = `Agents a plan can use, by name:\n${known.filter((a) => a.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
+  const text = `Default for workers: ${workerDefault()}\nAgents a plan can use, by name:\n${known.filter((a) => a.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
   const before = await readTextFile(path);
   if (before !== text) await writeTextFile(path, text, before);
   return known.map((a) => a.run[0]);
@@ -126,7 +142,7 @@ export class Cards {
       const names = (r?.stdout ?? "").split("\n").filter((n) => n.endsWith(".md") && !n.startsWith(".")).slice(0, 200);
       list = (await Promise.all(names.map(async (name) => {
         const text = await readTextFile(`${inbox(folder)}/${name}`).catch(() => "");
-        return text === null ? null : { ...parseCard(name, text), text };
+        return text === null ? null : { ...parseCard(name, text, workerDefault()), text };
       }))).filter(Boolean);
     }
     if (folder !== this.folder) return;
@@ -168,7 +184,7 @@ async function makePage(card) {
 export function cardActions() {
   const { folder } = harness();
   return makeActions({
-    folder, now: Date.now,
+    folder, now: Date.now, worker: () => workerDefault(),
     running: () => running(Date.now()).length,
     read: (name) => readTextFile(`${inbox(folder)}/${name}`),
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),

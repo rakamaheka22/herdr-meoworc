@@ -1,7 +1,9 @@
-import { agents, appHome, checking, notify, panes, run } from "herdr";
-import { coordinatorArgs } from "./coordinator-args.js";
-import { folderExists, harness, leave, newLocalTab, noteAgents, nudge, refreshHarness, save, saveCoordinator, unread } from "./harness.js";
+import { agents, appHome, checking, knownAgents, notify, panes, run } from "herdr";
+import { leadTab } from "./coordinator-args.js";
+import { agentFor } from "./cards-model.js";
+import { folderExists, harness, leave, newLocalTab, noteAgents, nudge, refreshHarness, save, saveCoordinator, setup, unread } from "./harness.js";
 import { coordinatorPlan, mailStep } from "./model.js";
+import { chosenAgent } from "./setup-model.js";
 import { openSetup } from "./setup.js";
 import { LEAD } from "./names.js";
 import { showPage } from "./ui.js";
@@ -30,13 +32,16 @@ export async function openCoordinator() {
     if (!h) return openSetup();
     if (!(await folderExists(h.folder))) return showPage("inbox"); // it says what is wrong
     const pane = panes().find((p) => p.terminal && p.terminal === h.coordinator);
+    const known = await knownAgents().catch(() => []);
+    const lead = chosenAgent("lead", setup(), known);
+    if (!lead) throw new Error("Install an agent first, such as Claude Code, then open C.A.T from the top bar.");
     // One that has not reported a status may be at a question, such as whether to trust the folder.
-    const plan = coordinatorPlan(h, pane ? { shell: pane.program?.shell === true } : null);
+    const plan = coordinatorPlan(h, pane ? { shell: pane.program?.shell === true } : null, lead.key);
     if (plan.show || coordinator()) {
       showPage("work");
       return run("pane.focus", { terminal: h.coordinator });
     }
-    await start(h, plan.again);
+    await start(h, plan.again, lead, known);
   } catch (e) {
     notify({ title: `${LEAD} could not be opened`, body: e.message });
   } finally {
@@ -44,13 +49,15 @@ export async function openCoordinator() {
   }
 }
 
-async function start(h, again) {
+async function start(h, again, lead, known) {
   await refreshHarness(h.folder);
-  const tab = {
-    name: LEAD, folder: h.folder,
-    argv: coordinatorArgs({ again, programs: await noteAgents(h.folder), instructions: `${appHome()}/mods/meoworc/coordinator.md` }),
-    ...((await unread(h.folder)).length ? { task: "Run sh unread.sh and carry on from there." } : {}),
-  };
+  const programs = await noteAgents(h.folder);
+  const agent = agentFor(lead.key, known); // says so, naming the ones installed, when it is gone
+  // Another agent than the last one starts fresh: the old conversation is not its own.
+  const met = h.met || h.talked;
+  if (h.agent !== lead.key) save({ agent: lead.key, talked: false, seen: false, met });
+  const { argv, task } = leadTab({ agent: { key: agent.key, run: agent.run }, again, instructions: `${appHome()}/mods/meoworc/coordinator.md`, programs, waiting: (await unread(h.folder)).length > 0 });
+  const tab = { name: LEAD, folder: h.folder, argv, ...(task ? { task } : {}) };
   showPage("work");
   await saveCoordinator(await newLocalTab(tab));
 }
@@ -66,7 +73,7 @@ export function followCoordinator(cx) {
     try {
       const status = coordinator()?.status ?? null;
       const talked = h.talked || status === "working" || status === "done";
-      if (status && (!h.seen || talked !== h.talked)) save({ seen: true, talked });
+      if (status && (!h.seen || talked !== h.talked)) save({ seen: true, talked, ...(talked ? { met: true } : {}) });
       const step = mailStep(mail, { now: Date.now(), files: await unread(h.folder), status });
       mail = step.state;
       if (step.nudge) await nudge();

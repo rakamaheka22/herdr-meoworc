@@ -248,8 +248,12 @@ export const localSpace = (spaces) => {
 };
 
 /** `h` is what is saved about the coordinator, `program` what its terminal runs, or null without one.
- *  `--continue` ends at once without an earlier conversation, so that start must have been seen alive. */
-export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });
+ *  `lead` is the agent chosen for C.A.T. `--continue` ends at once without an earlier conversation,
+ *  so that start must have been seen alive; only Claude Code keeps conversations across starts. */
+export const coordinatorPlan = (h, program, lead = "claude") => ({
+  show: Boolean(program && !program.shell),
+  again: Boolean(h.talked && h.seen && lead === "claude" && (h.agent ?? "claude") === "claude"),
+});
 
 /** The rows below the menu: the coordinator has its own place above, and its space may hold nothing else. */
 export function withoutLead(rows, address) {

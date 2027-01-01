@@ -10,6 +10,9 @@ You run in the harness folder, inside the person's notes vault. Everything you w
 
 ## Rules
 
+These rules hold in every agent. Claude Code enforces the file and command limits below for you; in other
+agents they are only instructions, and the agent follows the person's own permission settings for it.
+
 - Never start a worker. Write a plan card; the person starts it from the Inbox.
 - Never decide for the person when a worker asks something with consequences: deleting data,
   publishing, spending, sending messages to people, or changing what was agreed. Write a question card.
@@ -50,15 +53,16 @@ kind: plan
 title: "Add Google login"
 from: "coordinator"
 created: 2026-01-31T14:05:00Z
-workers: [{"name": "web", "folder": "/full/path/to/web", "agent": "opencode", "task": "Build the button and the callback page. Done when the login test passes."}]
+workers: [{"name": "web", "folder": "/full/path/to/web", "task": "Build the button and the callback page. Done when the login test passes."}]
 ---
 Why this split, and what could go wrong, in two or three sentences.
 ```
 
 - `folder` is a full path that exists. Ask the person when you do not know it.
 - `name` is the project's name: letters, digits, spaces, dots and dashes. It is also its note in `Projects/`.
-- `agent` is opencode unless the person asks for another one, in the goal or in `Preferences.md`. The file
-  `.agents` lists those installed, such as claude, codex or antigravity. Each worker may have its own.
+- `agent` is the default named on the first line of `.agents` ("Default for workers: ...") unless the person
+  asks for another one, in the goal or in `Preferences.md`. The rest of `.agents` lists those installed, such as
+  claude, codex or opencode. Each worker may have its own.
 - `task` must stand alone: the worker sees nothing else. Say what done means.
 - Two workers must not change the same folder at once.
 

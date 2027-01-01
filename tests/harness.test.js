@@ -94,3 +94,30 @@ test("old picked entries go, other files stay", () => {
   assert.equal(statSync(dir).mode & 0o777, 0o700);
   assert.notEqual(run("tidy", join(dir, "sub")).status, 0); // only a folder of that name
 });
+
+import { coordinatorArgs, leadTab } from "../mods/meoworc/coordinator-args.js";
+
+test("Claude's arguments stay as they were, and the deny rules cover the new key folder", () => {
+  const argv = coordinatorArgs({ again: true, programs: ["codex"], instructions: "/a b/coordinator.md" });
+  assert.deepEqual(argv.slice(0, 7), ["claude", "--continue", "--permission-mode", "acceptEdits", "--append-system-prompt-file", "/a b/coordinator.md", "--settings"]);
+  const settings = JSON.parse(argv[7]);
+  for (const rule of ["Read(~/.config/opencode/**)", "Read(~/.config/slack-watch/**)", "Read(~/.config/meoworc/**)", "Bash(codex)", "Bash(codex *)"]) assert.ok(settings.permissions.deny.includes(rule), rule);
+  assert.ok(settings.permissions.allow.includes("Bash(sh unread.sh)"));
+});
+
+test("C.A.T's tab: Claude continues as before, another agent gets its own command and a first message", () => {
+  const claude = { key: "claude", run: ["claude"] };
+  const same = { again: true, instructions: "/cfg/coordinator.md", programs: ["codex"] };
+  assert.deepEqual(leadTab({ agent: claude, ...same, waiting: true }), { argv: coordinatorArgs(same), task: "Run sh unread.sh and carry on from there." });
+  assert.equal("task" in leadTab({ agent: claude, ...same, waiting: false }), false);
+  const codex = { key: "codex", run: ["codex", "--no-daemon"] };
+  assert.deepEqual(leadTab({ agent: codex, ...same, waiting: true }), {
+    argv: ["codex", "--no-daemon"],
+    task: "Read /cfg/coordinator.md and follow it as your rules for this whole conversation. Then run sh unread.sh and carry on from there.",
+  });
+  // The place the app lives may have spaces and quotes in it.
+  const odd = leadTab({ agent: codex, instructions: "/Users/mia/herdr app's/mods/meoworc/coordinator.md", waiting: false });
+  assert.match(odd.task, /^Read '\/Users\/mia\/herdr app'\\''s\/mods\/meoworc\/coordinator\.md' and follow it as your rules/);
+  const argv = leadTab({ agent: claude, again: false, instructions: "/Users/mia/herdr app's/coordinator.md", programs: [], waiting: false }).argv;
+  assert.equal(argv[argv.indexOf("--append-system-prompt-file") + 1], "/Users/mia/herdr app's/coordinator.md");
+});

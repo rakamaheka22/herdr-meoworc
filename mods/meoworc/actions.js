@@ -1,6 +1,6 @@
 // What the Inbox's buttons do. Disk and Herdr come in as `io`, so Node can test the rules.
 import { LEAD } from "./names.js";
-import { agentFor, canStart, parseCard, withAnswer, withoutSending, withSending, withStarted } from "./cards-model.js";
+import { agentFor, canStart, DEFAULT_AGENT, parseCard, withAnswer, withoutSending, withSending, withStarted } from "./cards-model.js";
 
 const CHANGED = "This card changed just now. Look again before you choose.";
 
@@ -109,7 +109,7 @@ export function makeActions(io) {
 
     /** Opens a plan's workers. Marking the card comes first, so a second click finds it taken. */
     async start(shown) {
-      const read = parseCard(shown.name, shown.text), card = io.prepare?.(read) ?? read;
+      const read = parseCard(shown.name, shown.text, io.worker?.() ?? DEFAULT_AGENT), card = io.prepare?.(read) ?? read;
       const check = () => { const may = canStart(card, io.running()); if (!may.ok) throw new Error(may.reason); };
       check();
       for (const w of card.workers) {
