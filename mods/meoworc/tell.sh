@@ -8,6 +8,9 @@ if [ $# -ge 2 ]; then text=$2; elif [ -t 0 ]; then text=; else text=$(cat); fi
 # An agent that finished, and that nobody looked at yet, is "done". --if does not know that status.
 finished() { hc get "$1" --json 2> /dev/null | grep -Eq '"status": *\{"app": *"[^"]*", *"state": *"done"'; }
 
+# Git Bash rewrites arguments that start with / for programs outside it; a message such as /compact must arrive as it is.
+hc() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' command hc "$@"; }
+
 # Only exit code 10 (another status) means that nothing was typed and another way may be tried.
 hc send --if idle "$1" -- "$text" > /dev/null 2>&1; code=$?
 [ $code -ne 10 ] || { hc send --if working "$1" -- "$text" > /dev/null 2>&1; code=$?; }

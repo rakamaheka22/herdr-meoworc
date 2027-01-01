@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { sh } from "./helpers.mjs";
+import { sh, slashed } from "./helpers.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const MARKER = "mods/meoworc/.installed-by-meoworc";
@@ -25,7 +25,7 @@ const runEnv = (home, args = [], source = repo, sandbox = sandboxFor(), env = {}
 const run = (home, args = [], source = repo) => runEnv(home, args, source);
 const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
   .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
-const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line);
+const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line.replaceAll("\\", "/"));
 
 test("installs the mod and layout and nothing else", () => {
   const home = herdrHome(), before = tree(home);
@@ -246,7 +246,7 @@ test("uninstall with another HERDR_APP_HOME leaves the keys and says where; inst
   const r = runEnv(home, ["--uninstall"], repo, sandbox);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(dir).sort(), ["jira.json", "slack.json"]); // another app home: the keys stay
-  assert.ok(r.stdout.includes(dir), r.stdout); // says where they are
+  assert.ok(r.stdout.includes(slashed(dir)), r.stdout); // says where they are
   assert.match(r.stdout, /keys/i);
 });
 

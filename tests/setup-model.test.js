@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { sh } from "./helpers.mjs";
+import { sh, slashed } from "./helpers.mjs";
 import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
@@ -398,7 +398,7 @@ test("Finish writes the folder's .agents inside the folder, never at /.agents, w
   const r = await finishSteps({ folder: { vault, name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: false }, slack: { on: false } }, io);
   assert.deepEqual(r, { problem: null, at: null });
   const folder = join(vault, "Meoworc");
-  assert.equal(io.noted, folder); // the folder from makeFolder, not ""
+  assert.equal(io.noted, slashed(folder)); // the folder from makeFolder, not ""
   assert.equal(readFileSync(join(folder, ".agents"), "utf8"), "Default for workers: opencode\nAgents a plan can use, by name:\n- claude (Claude Code)\n");
   // an empty or relative folder is refused: never "/.agents"
   for (const bad of ["", undefined, "/", "relative/notes", "notes"]) assert.throws(() => agentsFile(bad), /not known/, String(bad));

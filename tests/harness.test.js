@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { sh } from "./helpers.mjs";
+import { privateRights, sh, slashed } from "./helpers.mjs";
 
 const script = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
 const run = (...args) => sh([script, ...args]);
@@ -14,7 +14,7 @@ const NAME = "AI Harness";
 test("init makes the folder, prints its path, and leaves the vault's own notes", () => {
   const v = vault(), r = run("init", v, NAME), home = join(v, NAME);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), home);
+  assert.equal(r.stdout.trim(), slashed(home));
   for (const d of ["Inbox/Archive", "Inbox/Reports", "Inbox/Summaries", "Projects", "Decisions", "Daily"]) assert.ok(existsSync(join(home, d)), d);
   assert.ok(existsSync(join(home, "Preferences.md")));
   assert.deepEqual(readdirSync(v).sort(), [NAME, "mine.md"]);
@@ -91,7 +91,7 @@ test("old picked entries go, other files stay", () => {
   assert.equal(run("tidy", dir).status, 0);
   assert.deepEqual(readdirSync(dir).sort(), ["new.md", "old.txt", "sub"]);
   assert.ok(existsSync(join(dir, "sub", "old.md")));
-  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.ok(privateRights(dir, 0o700), "the picked folder is private");
   assert.notEqual(run("tidy", join(dir, "sub")).status, 0); // only a folder of that name
 });
 
@@ -128,12 +128,12 @@ test("init makes ~/Meoworc in a home folder with spaces and a quote, twice, and 
   mkdirSync(home);
   const first = run("init", home, "Meoworc");
   assert.equal(first.status, 0, first.stderr);
-  assert.equal(first.stdout.trim(), join(home, "Meoworc"));
+  assert.equal(first.stdout.trim(), slashed(join(home, "Meoworc")));
   const prefs = join(home, "Meoworc", "Preferences.md");
   writeFileSync(prefs, "mine");
   const second = run("init", home, "Meoworc");
   assert.equal(second.status, 0, second.stderr);
-  assert.equal(second.stdout.trim(), join(home, "Meoworc"));
+  assert.equal(second.stdout.trim(), slashed(join(home, "Meoworc")));
   assert.equal(readFileSync(prefs, "utf8"), "mine");
   const taken = join(base, "taken");
   mkdirSync(join(taken, "Meoworc"), { recursive: true });

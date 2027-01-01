@@ -2,7 +2,16 @@
 # report.sh [text]: a worker's report to the coordinator; without text it reads it from standard input.
 # report.sh done <card> <workers>: the same, and notes that this worker finished its part of the plan on that card.
 # The report is saved first. The coordinator is then only told to look, so nothing is lost or doubled.
+# Git Bash's pwd says /c/...; a folder we print or store is C:/... there. Elsewhere nothing changes.
+full_path() {
+  case $1 in /[A-Za-z] | /[A-Za-z]/*) ;; *) printf '%s\n' "$1"; return ;; esac
+  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) printf '%s\n' "$1"; return ;; esac
+  letter=$(printf %s "${1#/}" | cut -c1 | tr 'a-z' 'A-Z')
+  rest=${1#/?}
+  if [ -n "$rest" ]; then printf '%s:%s\n' "$letter" "$rest"; else printf '%s:/\n' "$letter"; fi
+}
 dir=$(cd "$(dirname "$0")" && pwd) || exit 1
+dir=$(full_path "$dir")
 card= workers=
 if [ "${1:-}" = done ] && [ $# -ge 2 ]; then
   card=$2 workers=${3:-1}

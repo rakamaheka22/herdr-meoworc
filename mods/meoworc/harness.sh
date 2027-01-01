@@ -13,11 +13,34 @@ plain_name() {
   case $1 in '' | .* | -* | */*) return 1 ;; esac
 }
 
+# Git Bash's pwd says /c/...; a folder we print or store is C:/... there. Elsewhere nothing changes.
+full_path() {
+  case $1 in /[A-Za-z] | /[A-Za-z]/*) ;; *) printf '%s\n' "$1"; return ;; esac
+  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) printf '%s\n' "$1"; return ;; esac
+  letter=$(printf %s "${1#/}" | cut -c1 | tr 'a-z' 'A-Z')
+  rest=${1#/?}
+  if [ -n "$rest" ]; then printf '%s:%s\n' "$letter" "$rest"; else printf '%s:/\n' "$letter"; fi
+}
+
+# Git Bash's chmod does not stop another user; on Windows only the person, SYSTEM and Administrators may read it.
+private_folder() {
+  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) chmod 700 "$1"; return ;; esac
+  # Windows' own programs: Git's whoami knows no /user and would be found first on PATH.
+  sys=$(cygpath -u "${SystemRoot:-C:/Windows}" 2> /dev/null || printf '%s' /c/Windows)
+  sid=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$sys/System32/whoami.exe" /user /fo csv /nh 2> /dev/null | sed -n 's/.*\(S-[0-9][0-9-]*\).*/\1/p')
+  [ -n "$sid" ] || return 1
+  at=$(cygpath -w "$1" 2> /dev/null || printf '%s' "$1")
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$sys/System32/icacls.exe" "$at" /inheritance:r > /dev/null || return 1
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$sys/System32/icacls.exe" "$at" /grant:r "*$sid:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" > /dev/null || return 1
+}
+
 case ${1:-} in
 init)
   vault=${2:-} name=${3:-}
   [ -d "$vault" ] || fail 1 "There is no folder at $vault."
   plain_name "$name" || fail 1 "Choose a folder name without / that does not start with a dot or dash."
+  vault=$(full_path "$vault")
+  vault=${vault%/}
   dir=$vault/$name
   if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -f "$dir/$marker" ]; }; then
     fail 2 "$name already exists in this vault and was not made by Meoworc."
@@ -36,7 +59,7 @@ Agents read this before they start. Only you change it. For example:
 - Before calling something done:
 - Never:
 TEXT
-  [ -z "${4:-}" ] || printf '%s\n' "$4" > "$dir/.picked"
+  [ -z "${4:-}" ] || printf '%s\n' "$(full_path "${4%/}")" > "$dir/.picked"
   printf '%s\n' "$dir"
   ;;
 archive)
@@ -50,10 +73,16 @@ archive)
   basename "$to"
   ;;
 tidy)
-  dir=${2:-}
-  case $dir in /*/picked) ;; *) fail 1 "That is not the folder for picked entries." ;; esac
+  dir=$(full_path "${2:-}")
+  case $dir in
+    /*/picked | [A-Za-z]:/*/picked) ;;
+    *) fail 1 "That is not the folder for picked entries." ;;
+  esac
+  case $dir in
+    *//* | */../* | */.. | */./* | */.) fail 1 "That is not the folder for picked entries." ;;
+  esac
   mkdir -p "$dir"
-  chmod 700 "$dir"
+  private_folder "$dir" || fail 1 "That is not the folder for picked entries."
   find "$dir" -maxdepth 1 -type f -name '*.md' -mtime +7 -exec rm -f {} +
   ;;
 coordinator)
