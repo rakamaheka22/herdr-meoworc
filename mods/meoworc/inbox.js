@@ -96,12 +96,15 @@ export class InboxPage extends Sized {
     return true;
   }
 
-  /** A filter whose service was turned off becomes All, outside render. */
+  /** A filter whose service was turned off becomes All, outside render. Goes through turn(), as a
+   *  press on a filter pill does, so words typed for the open card stay with that card. */
   syncFilter(cx) {
     const svc = services();
     const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items ?? []) });
     const next = filterWhenOff(this.filter, view.filters);
-    if (next !== this.filter) { this.filter = next; cx.notify(); }
+    if (next === this.filter) return;
+    this.turn(() => { this.filter = next; if (!this.holds(next)) this.choice.item = null; this.choice.listing = true; });
+    cx.notify();
   }
 
   /** Loads what was said before about the open item, once somebody sees it. */

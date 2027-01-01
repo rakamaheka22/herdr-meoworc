@@ -44,10 +44,14 @@ export class IssuesPage extends Sized {
 
   get at() { return this.sources[this.source]; }
 
-  /** Jira off: GitHub shows without the switch; the saved choice stays for when Jira is back on (outside render). */
+  /** Jira off: GitHub shows without the switch; the saved choice stays for when Jira is back on (outside render).
+   *  Goes through turn(), so words typed for an item stay with that item and never move to the other source. */
   syncSource(cx) {
     const want = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", shownFor({ ...services() }).sources);
-    if (want !== this.source) { this.source = want; cx.notify(); }
+    if (want === this.source) return;
+    this.turn(() => { this.source = want; });
+    this.at.feed.look(cx);
+    cx.notify();
   }
 
   turn(change) { turn(this.box, () => this.at.choice, change); }
