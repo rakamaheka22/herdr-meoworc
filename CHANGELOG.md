@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Dark pages: a sun / moon button right of the Meoworc logo turns the pages dark (a layout option `dark_pages`, light first). Terminals, the sidebar and Herdr's own menus stay as they are. Only `layouts.meoworc.dark_pages` in `settings.json` is written, everything else in the file stays as written, and a file that is not JSON is never touched; an error shows one sentence.
 - Sidebar: each space folds shut with its `-` button or by pressing its heading and opens with `+`. A folded heading shows its worker count, a needs-you mark and a mark when one of its workers is open on Work; the folded state is kept across restarts by space id, and ids of spaces that are gone are cleaned. **New space** at the bottom of the sidebar picks a folder and starts a space there on this computer.
 - When Jira is off, the Board shows a card in the sprint card's place with two tabs: what waits for you in the Inbox (the five newest items, newest first) and the pull requests that ask for your review (the first five), each with See more; a row opens the item on its own page. It shares the lists of the sidebar and the pages, and the sprint card comes back when Jira is on again.
 - Setup: with No chosen for Jira or Slack, each step can open a new public issue on GitHub with what you use instead, the version of Meoworc and your system. Nothing is saved or sent until you submit it there.

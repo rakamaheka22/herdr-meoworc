@@ -64,3 +64,22 @@ test("the left Board cards share the height by weight, and the Inbox card takes 
   assert.deepEqual([byPart.sprint.content.props, byPart.todo.content.props], [{ part: "sprint" }, { part: "todo" }]);
   assert.deepEqual([byPart.sprint.background, byPart.todo.background, byPart.sprint.radius, byPart.todo.radius], ["#FFFFFF", "#FFFFFF", 22, 22]);
 });
+
+test("the layout carries the dark_pages switch: light first, dark canvas and cards through the option's set", () => {
+  const src = readFileSync(new URL("../layouts/meoworc.json", import.meta.url), "utf8"), lay = JSON.parse(src);
+  const opt = lay.options?.dark_pages;
+  assert.equal(opt?.kind, "switch");
+  assert.equal(opt?.default, false, "light first");
+  assert.equal(opt?.label, "Dark pages");
+  const on = opt.set.on;
+  assert.deepEqual(on.canvas, { background: "#141416" });
+  for (const id of ["card-agents", "card-sprint", "card-todo", "card-pulls", "card-activity", "preview"]) assert.deepEqual(on[id], { background: "#262627" }, id);
+  // Terminals, dark cards and root colours are not touched: terminals, sidebar and Herdr menus stay as they are.
+  for (const id of ["card-terminal", "work-card", "panel", "root"]) assert.equal(on[id], undefined, id);
+  assert.equal(lay.theme, "graphite");
+  assert.equal(lay.colors.background, "#1E1E1E");
+  // Light backgrounds stay in the file for the default (off).
+  const node = (id) => { let found; const walkL = (n) => { if (!n || typeof n !== "object") return; if (n.id === id) found = n; for (const c of [...(n.children ?? []), ...Object.values(n)]) if (typeof c === "object") walkL(c); }; walkL(lay); return found; };
+  assert.equal(node("canvas").background, "#E8E9EB");
+  assert.equal(node("card-agents").background, "#FFFFFF");
+});

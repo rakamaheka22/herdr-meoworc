@@ -399,5 +399,23 @@
       ]
     }
   ],
-  "resizable": false
+  "resizable": false,
+ "options": {
+  "dark_pages": {
+   "kind": "switch",
+   "label": "Dark pages",
+   "default": false,
+   "set": {
+    "on": {
+     "canvas": { "background": "#141416" },
+     "card-agents": { "background": "#262627" },
+     "card-sprint": { "background": "#262627" },
+     "card-todo": { "background": "#262627" },
+     "card-pulls": { "background": "#262627" },
+     "card-activity": { "background": "#262627" },
+     "preview": { "background": "#262627" }
+    }
+   }
+  }
+ }
 }
