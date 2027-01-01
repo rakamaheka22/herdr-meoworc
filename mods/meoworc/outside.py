@@ -70,7 +70,12 @@ def _acl_trustees(path):
             os.rmdir(folder)
         except OSError:
             pass
-    text = raw.decode("utf-16", errors="replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", errors="replace")
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", errors="replace")
+    elif b"\x00" in raw[:40]:  # icacls writes UTF-16 LE without a byte order mark
+        text = raw.decode("utf-16-le", errors="replace")
+    else:
+        text = raw.decode("utf-8", errors="replace")
     sddl = next((line.strip() for line in text.splitlines() if line.strip().startswith("D:")), "")
     if not sddl:
         return None
@@ -99,11 +104,14 @@ def _windows_private(path, folder):
     trustees = _acl_trustees(path)
     if not trustees:
         return False
-    allowed = {sid, "S-1-5-18", "SY", "S-1-5-32-544", "BA"}
+    # In SDDL the built-in Administrator (-500) is written LA, not its SID.
+    me = sid.upper()
+    aliases = [me] + (["LA"] if me.endswith("-500") else [])
+    allowed = {*aliases, "S-1-5-18", "SY", "S-1-5-32-544", "BA"}
     if any(t not in allowed for t in trustees):
         return False
     has = lambda *names: any(n in trustees for n in names)
-    return sid.upper() in trustees and has("S-1-5-18", "SY") and has("S-1-5-32-544", "BA")
+    return has(*aliases) and has("S-1-5-18", "SY") and has("S-1-5-32-544", "BA")
 
 
 def folder_private(path):

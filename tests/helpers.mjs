@@ -91,7 +91,8 @@ function windowsTrustees(path) {
     const r = icacls([path, "/save", saved]);
     if (r.status !== 0) return null;
     const raw = readFileSync(saved);
-    const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le", 2) : raw.toString("utf8");
+    // icacls writes UTF-16 LE without a byte order mark.
+    const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le", 2) : raw.includes(0) ? raw.toString("utf16le") : raw.toString("utf8");
     const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("D:"));
     if (!line) return null;
     return [...line.matchAll(/\(([^()]*)\)/g)].map((m) => { const p = m[1].split(";"); return p.length >= 6 && p[0].toUpperCase() === "A" ? p[5].toUpperCase() : "bad"; });
@@ -106,10 +107,11 @@ export function privateRights(path, posixMode) {
   }
   const sid = currentSid(), trustees = windowsTrustees(path);
   if (!sid || !trustees || !trustees.length) return false;
-  const me = sid.toUpperCase(), allowed = new Set([me, "SY", "S-1-5-18", "BA", "S-1-5-32-544"]);
+  const me = sid.toUpperCase(), mine = me.endsWith("-500") ? [me, "LA"] : [me]; // the built-in Administrator is LA in SDDL
+  const allowed = new Set([...mine, "SY", "S-1-5-18", "BA", "S-1-5-32-544"]);
   if (!trustees.every((t) => allowed.has(t))) return false;
   const has = (...names) => names.some((n) => trustees.includes(n));
-  return has(me) && has("SY", "S-1-5-18") && has("BA", "S-1-5-32-544");
+  return has(...mine) && has("SY", "S-1-5-18") && has("BA", "S-1-5-32-544");
 }
 
 /** A link that points at itself: a path whose rights cannot be read or set. */
