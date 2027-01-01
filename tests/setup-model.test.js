@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsText, chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsText, autoOpen, chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -397,4 +397,18 @@ test("Finish writes the folder's .agents inside the folder, never at /.agents, w
   // an empty or relative folder is refused: never "/.agents"
   for (const bad of ["", undefined, "relative/notes", "notes"]) assert.throws(() => agentsFile(bad), /not known/, String(bad));
   assert.equal(agentsFile("/v/My Notes"), "/v/My Notes/.agents");
+});
+
+
+test("the setup opens by itself once: opening it by itself is remembered as closed right then", () => {
+  assert.deepEqual(autoOpen(null, {}), { open: true, choices: { closed: true } });
+  const saved = { lead: "codex", worker: "opencode", jira: true, slack: false };
+  assert.deepEqual(autoOpen(null, saved), { open: true, choices: { ...saved, closed: true } });
+  assert.equal(autoOpen(null, closedChoices(saved)), null); // the next start does not open it again
+  assert.equal(autoOpen({ folder: "/v/notes" }, {}), null); // a folder exists: it never opens by itself
+  // a person who closed the first dialog and sets up later still sees the closing screen after Finish
+  const first = autoOpen(null, {});
+  assert.equal(isFirst(null, first.choices), false);
+  assert.equal(endsWith(false, "claude"), "start"); // Setup was opened later with no folder: hadFolder was false
+  assert.equal(endsWith(true, "claude"), "close"); // changing an existing setup just saves and closes
 });

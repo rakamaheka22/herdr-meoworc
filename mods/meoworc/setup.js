@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { chosenAgent, closedChoices, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { chosenAgent, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -104,20 +104,20 @@ export class Setup {
     for (const state of states) state.set_value("");
   }
 
-  /** Cancel: refused while Finish runs; waits for a Test; drops drafts; remembers it was closed. */
+  /** Cancel: refused while Finish runs; drops drafts. It saves nothing: the top bar already saved
+   *  "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
   async cancel() {
     const next = setupStep(this.state, "cancel");
     if (!next) return; // a Finish is running
     this.state = next;
     this.clearInputs();
-    setShared("meoworc.setup", closedChoices(setup())); // as the choices are now, never an old copy
     if (this.state.activity === "test" && this.task) await this.task.catch(() => {});
     await dropDrafts();
     closeOverlay(props().overlay);
   }
 
-  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one.
-   *  Drafts go, but it never counts as the person closing the setup, so a new user still sees it. */
+  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one,
+   *  and needs none. Drafts go; "closed" was saved when the top bar opened the setup by itself. */
   async close() {
     if (this.state.closed && !this.state.activity) return;
     this.state = setupStep(this.state, "close");

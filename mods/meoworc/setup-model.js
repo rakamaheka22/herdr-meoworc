@@ -277,3 +277,12 @@ export function agentsFile(folder) {
 export function agentsText(defaultAgent, known = []) {
   return `Default for workers: ${defaultAgent}\nAgents a plan can use, by name:\n${(known ?? []).filter((a) => a?.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
 }
+
+
+/** What the top bar does on a start: the setup opens by itself if there is no notes folder and it was
+ *  not opened by itself before; that opening is saved as closed right then, so it opens by itself once.
+ *  Once saved, Setup in the sidebar (or the Inbox) still opens it. */
+export function autoOpen(harness, saved) {
+  if (!isFirst(harness, saved)) return null;
+  return { open: true, choices: closedChoices(saved) };
+}
