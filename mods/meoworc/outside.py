@@ -1,5 +1,11 @@
 """What jira.py and slack.py share: problems, a time limit, and hiding what is secret."""
-import json, os, signal, subprocess, threading
+import json, os, re, shutil, signal, subprocess, sys, tempfile, threading
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
 
 LIMIT = float(os.environ.get("MEOWORC_LIMIT") or 40)  # seconds, for everything
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -19,9 +25,102 @@ class Problem(Exception):
 late = Problem("time")  # raised when the time is up; who posts something sets `sure` to False first
 
 
+_WIN_SID = None
+
+
+def _current_sid():
+    global _WIN_SID
+    if _WIN_SID is None:
+        try:
+            out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+            m = re.search(r"S-\d+(?:-\d+)+", out)
+            _WIN_SID = m.group(0) if m else ""
+        except OSError:
+            _WIN_SID = ""
+    return _WIN_SID
+
+
+def _icacls(*args):
+    try:
+        return subprocess.run(["icacls", *args], capture_output=True, text=True)
+    except OSError:
+        return None
+
+
+def _acl_trustees(path):
+    """The trustees of a path's ACL, read back with icacls /save, or None when it cannot be read."""
+    folder = tempfile.mkdtemp(suffix=".acl")
+    saved = os.path.join(folder, "acl.txt")
+    try:
+        r = _icacls(path, "/save", saved)
+        if r is None or r.returncode != 0:
+            return None
+        with open(saved, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    finally:
+        _remove(saved)
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+    text = raw.decode("utf-16", errors="replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", errors="replace")
+    sddl = next((line.strip() for line in text.splitlines() if line.strip().startswith("D:")), "")
+    if not sddl:
+        return None
+    trustees = []
+    for ace in re.findall(r"\(([^()]*)\)", sddl):
+        parts = ace.split(";")
+        if len(parts) < 6 or parts[0].upper() != "A":
+            return None
+        trustees.append(parts[5].upper())
+    return trustees
+
+
+def _windows_private(path, folder):
+    """Only the current user, SYSTEM and Administrators (by SID: names differ by language) may read this.
+    Read back; False when it is not so."""
+    sid = _current_sid()
+    if not sid:
+        return False
+    grant = "(OI)(CI)F" if folder else "F"
+    r = _icacls(path, "/inheritance:r")
+    if r is None or r.returncode != 0:
+        return False
+    r = _icacls(path, "/grant:r", f"*{sid}:{grant}", f"*S-1-5-18:{grant}", f"*S-1-5-32-544:{grant}")
+    if r is None or r.returncode != 0:
+        return False
+    trustees = _acl_trustees(path)
+    if not trustees:
+        return False
+    allowed = {sid, "S-1-5-18", "SY", "S-1-5-32-544", "BA"}
+    if any(t not in allowed for t in trustees):
+        return False
+    has = lambda *names: any(n in trustees for n in names)
+    return sid.upper() in trustees and has("S-1-5-18", "SY") and has("S-1-5-32-544", "BA")
+
+
+def folder_private(path):
+    """The key folder: 0700 on POSIX; on Windows, only the person, SYSTEM and Administrators, handed down to new files."""
+    if os.name == "nt":
+        if not _windows_private(path, True):
+            raise Problem("private")
+        return
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        raise Problem("private")
+
+
 def private(path):
     """Hands a key file back only when only the person can read it. Corrects a wrong mode once;
     when that fails, the file is removed and the person is told."""
+    if os.name == "nt":
+        if not _windows_private(path, False):
+            _remove(path)
+            raise Problem("private")
+        return path
     try:
         mode = os.stat(path).st_mode & 0o777
     except OSError:

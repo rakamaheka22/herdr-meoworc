@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, w
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { homeEnv, pythonSpawn, removeFile } from "./helpers.mjs";
+import { homeEnv, linkLoop, privateRights, pythonSpawn, removeFile } from "./helpers.mjs";
 import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/meoworc/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
@@ -271,11 +271,11 @@ test("test reads the draft over the saved file, keeps the saved token, and makes
   const t = await slackOwn(["test"], { home: r.home, draft: { token: NEW_TOKEN }, draftMode: 0o644, answers: WHO });
   assert.equal(t.answer.ok, true);
   assert.equal(t.calls.at(-1).token, `Bearer ${NEW_TOKEN}`);
-  assert.equal(statSync(join(r.dir, "slack.draft.json")).mode & 0o777, 0o600);
+  assert.ok(privateRights(join(r.dir, "slack.draft.json"), 0o600), "the draft is private");
   // A draft that cannot be made private is removed and named.
   const link = join(r.dir, "slack.draft.json");
   removeFile(link);
-  symlinkSync("/dev/null", link);
+  linkLoop(link);
   const bad = await slackOwn(["test"], { home: r.home, answers: WHO });
   assert.equal(bad.answer.problem, "private");
   assert.match(slackProblem(bad.answer), /kept private/);

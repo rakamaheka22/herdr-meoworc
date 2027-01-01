@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { WIN, homeEnv, python, removeFile, withPath } from "./helpers.mjs";
+import { WIN, homeEnv, linkLoop, privateRights, python, removeFile, withPath } from "./helpers.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/keys.py", import.meta.url));
 const TOKEN = "tok-very-secret-1", SLACK_TOKEN = "xoxp-made-up-for-tests";
@@ -91,10 +92,13 @@ test("draft makes a private folder and an empty draft, replacing an old one", ()
   const r = keys(["draft", "jira"], { home });
   assert.equal(r.ok, true);
   assert.equal(r.path, join(folder(home), "jira.draft.json"));
-  assert.deepEqual([mode(folder(home)), mode(r.path), readFileSync(r.path, "utf8")], [0o700, 0o600, ""]);
+  assert.ok(privateRights(folder(home), 0o700), "the folder is private");
+  assert.ok(privateRights(r.path, 0o600), "the draft is private");
+  assert.equal(readFileSync(r.path, "utf8"), "");
   put(home, "jira.draft.json", "old words", 0o644);
   const again = keys(["draft", "jira"], { home });
-  assert.deepEqual([mode(again.path), readFileSync(again.path, "utf8")], [0o600, ""]);
+  assert.ok(privateRights(again.path, 0o600), "the new draft is private");
+  assert.equal(readFileSync(again.path, "utf8"), "");
   assert.equal(keys(["draft", "slack"], { home }).path, join(folder(home), "slack.draft.json"));
 });
 
@@ -103,14 +107,29 @@ test("keep writes the saved file privately, merges the draft and deletes it", ()
   keys(["draft", "jira"], { home });
   put(home, "jira.draft.json", { url: "https://team.atlassian.net", username: "mia@site.example", token: `${TOKEN}\n` });
   assert.equal(keys(["keep", "jira"], { home }).ok, true);
-  assert.deepEqual([mode(folder(home)), mode(join(folder(home), "jira.json"))], [0o700, 0o600]);
+  assert.ok(privateRights(folder(home), 0o700), "the keys folder is private");
+  assert.ok(privateRights(join(folder(home), "jira.json"), 0o600), "the saved file is private");
   assert.deepEqual(json(home, "jira.json"), { url: "https://team.atlassian.net", username: "mia@site.example", token: TOKEN });
   assert.ok(!existsSync(join(folder(home), "jira.draft.json")));
   keys(["draft", "slack"], { home });
   put(home, "slack.draft.json", { token: SLACK_TOKEN, watch: { keywords: ["ui"] } }, 0o644);
   assert.equal(keys(["keep", "slack"], { home }).ok, true);
-  assert.equal(mode(join(folder(home), "slack.json")), 0o600);
+  assert.ok(privateRights(join(folder(home), "slack.json"), 0o600), "the saved file is private");
   assert.deepEqual(json(home, "slack.json"), { token: SLACK_TOKEN, watch: { keywords: ["ui"] } });
+});
+
+test("the keys folder and a new file in it stay private even in a folder that gives Users read", () => {
+  const home = root();
+  // Windows: the folder gives Users read, like a shared or company profile does. Elsewhere: anyone may list it.
+  if (WIN) assert.equal(spawnSync("icacls", [home, "/grant", "*S-1-5-32-545:(OI)(CI)R"], { encoding: "utf8" }).status, 0);
+  else chmodSync(home, 0o755);
+  const first = keys(["draft", "jira"], { home });
+  assert.ok(privateRights(folder(home), 0o700), "the keys folder is private");
+  assert.ok(privateRights(first.path, 0o600), "the first draft is private");
+  keys(["draft", "jira"], { home });
+  removeFile(first.path);
+  writeFileSync(first.path, "written again"); // as Herdr's writeTextFile does: a new file in our folder
+  assert.ok(privateRights(WIN ? first.path : folder(home), WIN ? 0o600 : 0o700), "a new file in the folder cannot be read by another user");
 });
 
 test("keep without a new token keeps the saved token", () => {
@@ -152,7 +171,7 @@ test("slack keep merges over the saved settings, and a token file that cannot be
   keys(["draft", "jira"], { home });
   const link = join(folder(home), "jira.draft.json");
   removeFile(link);
-  symlinkSync("/dev/null", link);
+  linkLoop(link);
   const r = keys(["keep", "jira"], { home });
   assert.deepEqual([r.ok, r.problem], [false, "private"]);
   assert.ok(!existsSync(link));

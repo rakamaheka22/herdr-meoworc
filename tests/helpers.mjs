@@ -1,5 +1,6 @@
 // Helpers so the tests run on macOS, Linux and Windows alike.
-import { existsSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { delimiter, join } from "node:path";
 
@@ -71,3 +72,57 @@ export function removeFile(path) {
 
 /** Environment for a helper program with this home. Windows' Python reads USERPROFILE, not HOME. */
 export const homeEnv = (home, extra = {}) => ({ PATH: process.env.PATH ?? "", HOME: home, ...(WIN ? { USERPROFILE: home } : {}), ...extra });
+
+/** The current user's Windows SID (whoami prints it the same in every language). */
+export function currentSid() {
+  const r = spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
+  const m = /S-\d+(?:-\d+)+/.exec(r.stdout ?? "");
+  return m ? m[0] : null;
+}
+
+/** The trustees of a path's ACL on Windows, read back with icacls /save. */
+function windowsTrustees(path) {
+  const saved = join(tmpdir(), `acl-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
+  try {
+    const r = spawnSync("icacls", [path, "/save", saved], { encoding: "utf8" });
+    if (r.status !== 0) return null;
+    const raw = readFileSync(saved);
+    const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le", 2) : raw.toString("utf8");
+    const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("D:"));
+    if (!line) return null;
+    return [...line.matchAll(/\(([^()]*)\)/g)].map((m) => { const p = m[1].split(";"); return p.length >= 6 && p[0].toUpperCase() === "A" ? p[5].toUpperCase() : "bad"; });
+  } catch { return null; }
+  finally { removeFile(saved); }
+}
+
+/** The same promise on every system: only the person can read it (and SYSTEM and Administrators on Windows). */
+export function privateRights(path, posixMode) {
+  if (!WIN) {
+    try { return (statSync(path).mode & 0o777) === posixMode; } catch { return false; }
+  }
+  const sid = currentSid(), trustees = windowsTrustees(path);
+  if (!sid || !trustees || !trustees.length) return false;
+  const me = sid.toUpperCase(), allowed = new Set([me, "SY", "S-1-5-18", "BA", "S-1-5-32-544"]);
+  if (!trustees.every((t) => allowed.has(t))) return false;
+  const has = (...names) => names.some((n) => trustees.includes(n));
+  return has(me) && has("SY", "S-1-5-18") && has("BA", "S-1-5-32-544");
+}
+
+/** A link that points at itself: a path whose rights cannot be read or set. */
+export const linkLoop = (path) => symlinkSync(path, path, "file");
+
+/** A folder that may not be written in, for a program that must not change it. Returns how to undo. */
+export function readOnlyFolder(dir) {
+  if (!WIN) { chmodSync(dir, 0o500); return () => chmodSync(dir, 0o700); }
+  const sid = currentSid();
+  spawnSync("icacls", [dir, "/deny", `*${sid}:(W)`], { encoding: "utf8" });
+  return () => spawnSync("icacls", [dir, "/remove:d", `*${sid}`], { encoding: "utf8" });
+}
+
+/** A file that may not be read. Returns how to undo. */
+export function unreadableFile(path) {
+  if (!WIN) { chmodSync(path, 0); return () => chmodSync(path, 0o600); }
+  const sid = currentSid();
+  spawnSync("icacls", [path, "/deny", `*${sid}:(R)`], { encoding: "utf8" });
+  return () => spawnSync("icacls", [path, "/remove:d", `*${sid}`], { encoding: "utf8" });
+}

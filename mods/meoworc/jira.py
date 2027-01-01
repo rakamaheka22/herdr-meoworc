@@ -11,7 +11,7 @@
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
 A key of the person's own, kept in ~/.config/meoworc/jira.json, comes before the OpenCode settings.
 """
-import base64, json, os, re, signal, socket, subprocess, sys, urllib.error, urllib.request
+import base64, json, os, re, shutil, signal, socket, subprocess, sys, urllib.error, urllib.request
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
 from outside import CONFIG, LIMIT, Problem, children, end_child, hide, late, merge, private, run, secrets
 
@@ -24,7 +24,7 @@ def filled(value):
     """OpenCode fills {env:NAME} and {file:path} in its settings."""
     value = re.sub(r"\{env:(\w+)\}", lambda m: os.environ.get(m[1], ""), str(value))
     def read(m):
-        with open(os.path.expanduser(m[1])) as f:
+        with open(os.path.expanduser(m[1]), encoding="utf-8") as f:
             return f.read().strip()
     return re.sub(r"\{file:([^}]+)\}", read, value)
 
@@ -153,6 +153,10 @@ def confluence(env):
 class Server:
     def __init__(self, tool, writes, wiki=False):
         self.command, env, self.own = entry()
+        if os.name == "nt" and self.command:
+            found = shutil.which(self.command[0])  # npm's and uv's shims are .cmd/.exe files there
+            if found:
+                self.command = [found, *self.command[1:]]
         if self.own:
             late.detail = "own"  # a timeout here is likely uvx still downloading
         self.wiki = confluence(env) if wiki else None

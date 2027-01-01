@@ -11,7 +11,7 @@ Prints JSON. A token is never printed, kept in an argument or left readable by o
 """
 import json, os, re, shutil, sys, tempfile
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, Problem, merge, private, run
+from outside import CONFIG, Problem, folder_private, merge, private, run
 
 FOLDER = os.path.join(CONFIG, "meoworc")
 SERVICES = ("jira", "slack")
@@ -28,10 +28,9 @@ def draft_path(service):
 def make_folder():
     try:
         os.makedirs(FOLDER, exist_ok=True)
-        if os.stat(FOLDER).st_mode & 0o777 != 0o700:
-            os.chmod(FOLDER, 0o700)
     except OSError:
         raise Problem("private")
+    folder_private(FOLDER)
 
 
 URL = re.compile(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", re.I)
@@ -127,7 +126,7 @@ def make_draft(service):
             os.remove(path)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.close(fd)
-        os.chmod(path, 0o600)
+        private(path)
     except OSError:
         raise Problem("private")
     return {"path": path}
@@ -165,7 +164,7 @@ def keep(service):
         fd, tmp = tempfile.mkstemp(dir=FOLDER, prefix=".tmp-")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(merged, f)
-        os.chmod(tmp, 0o600)
+        private(tmp)
         os.replace(tmp, saved)
         tmp = None
     except OSError:
