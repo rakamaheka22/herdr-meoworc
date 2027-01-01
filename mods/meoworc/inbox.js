@@ -3,11 +3,11 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, home, knownAgents, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { byAge, inboxItems, sendText, withWords } from "./cards-model.js";
+import { byAge, sendText, withWords } from "./cards-model.js";
+import { inboxWaiting } from "./board-todo-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { detailOf } from "./detail-model.js";
 import { feedAge } from "./feed-bar.js";
-import { Feed } from "./feed.js";
 import { cardActions, Cards, harness, openCard, summaryText } from "./harness.js";
 import { history, historyName } from "./history.js";
 import { Investigate } from "./investigate.js";
@@ -23,6 +23,7 @@ import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slac
 import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
 import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, startSteps, tag, TextBox, waiting, waitingPart } from "./ui.js";
+import { SharedView, sharedFeed } from "./shared-feed.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
@@ -44,8 +45,9 @@ export class InboxPage extends Sized {
   constructor(cx) {
     super();
     this.cards = new Cards(cx);
-    this.tickets = new Feed(cx, ticketNews, () => true, () => services().jira !== false);
-    this.slack = new Feed(cx, messages, () => true, () => services().slack !== false);
+    // The lists are shared with the sidebar and the Board's card, so each is loaded once.
+    this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => services().jira !== false });
+    this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => services().slack !== false });
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -439,7 +441,7 @@ export class InboxPage extends Sized {
   render(cx) {
     for (const b of [this.box, this.task, this.rca.space]) b.typing.begin();
     this.cards.watch(cx);
-    this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets), ...mentions(this.slack)].sort(byAge);
+    this.items = inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).sort(byAge);
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing
     this.sent();
     const now = Date.now();

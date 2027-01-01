@@ -18,9 +18,9 @@ test("pages holds every page, starting on the board", () => {
   assert.deepEqual([pages.type, pages.active, pages.children.map((c) => c.id)], ["stack", "board", ["board", "inbox", "pr", "issue", "kanban", "stats", "work"]]);
 });
 
-test("the Board has the sprint below the agents, and the pull requests above the terminal", () => {
+test("the Board has the sprint and the Inbox card below the agents, and the pull requests above the terminal", () => {
   const board = nodes(layout()).find((n) => n.id === "board"), [left, right] = board.children;
-  assert.deepEqual(left.children.map((c) => c.content.props.part), ["agents", "sprint"]);
+  assert.deepEqual(left.children.map((c) => c.content.props.part), ["agents", "sprint", "todo"]);
   assert.deepEqual([right.children[0].children.map((c) => c.id), right.children[1].id], [["card-pulls", "card-activity"], "card-terminal"]);
 });
 
@@ -33,7 +33,7 @@ test("every part the layout asks for is one the mod has", () => {
   const parts = [...read("mods/meoworc/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
   const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
   const used = contents.filter((c) => c?.mod === "meoworc").map((c) => c.props.part);
-  assert.equal(used.length, 14);
+  assert.equal(used.length, 15);
   for (const part of used) assert.ok(parts.includes(part), part);
 });
 
@@ -55,8 +55,12 @@ test("the font ships with its licence, and the preview exists", () => {
 });
 
 
-test("the two Board cards share the height by weight, so the agents card takes the free height", () => {
+test("the left Board cards share the height by weight, and the Inbox card takes the sprint's place when Jira is off", () => {
   const left = nodes(layout()).find((n) => n.id === "board-left");
   const byPart = Object.fromEntries(left.children.map((c) => [c.content.props.part, c]));
-  assert.deepEqual([byPart.agents.size, byPart.sprint.size], [{ weight: 1 }, { weight: 1 }]);
+  assert.deepEqual([byPart.agents.size, byPart.sprint.size, byPart.todo.size], [{ weight: 1 }, { weight: 1 }, { weight: 1 }]);
+  assert.equal(byPart.sprint.hidden, undefined);
+  assert.equal(byPart.todo.hidden, true); // shown by services.js when Jira is known to be off
+  assert.deepEqual([byPart.sprint.content.props, byPart.todo.content.props], [{ part: "sprint" }, { part: "todo" }]);
+  assert.deepEqual([byPart.sprint.background, byPart.todo.background, byPart.sprint.radius, byPart.todo.radius], ["#FFFFFF", "#FFFFFF", 22, 22]);
 });

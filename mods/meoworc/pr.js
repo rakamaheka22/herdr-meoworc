@@ -1,10 +1,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { checking, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { feedBar, feedBlank } from "./feed-bar.js";
-import { Feed } from "./feed.js";
 import { github, onePull } from "./github.js";
 import { filesUrl, PULLS, readPulls } from "./github-model.js";
 import { Loaded } from "./loaded.js";
@@ -12,7 +11,8 @@ import { ago } from "./model.js";
 import { pullAction } from "./requests.js";
 import { detail, factLines, link, row, section, splitView, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
-import { button, lined, openLink, page, prose, Sized, tag, waitingPart } from "./ui.js";
+import { button, lined, openLink, page, PR_AT, prose, Sized, tag, waitingPart } from "./ui.js";
+import { SharedView, sharedFeed } from "./shared-feed.js";
 import { Hold } from "./watch.js";
 
 const FILTERS = { review: "To review", mine: "Mine", drafts: "Drafts" };
@@ -27,10 +27,13 @@ const badgeOf = (item) => (item.draft ? ["Draft", C.soft] : TAG[item.state]);
 export class PullsPage extends Sized {
   constructor(cx) {
     super();
-    this.feed = new Feed(cx, github(() => PULLS, readPulls));
+    // Shared with the Board's card, which shows the same list while Jira is off.
+    this.feed = new SharedView(cx, sharedFeed("pulls", github(() => PULLS, readPulls)));
     this.details = new Loaded(onePull);
     this.asking = new Asking();
     this.filter = "review";
+    this.wantedAt = null;
+    this.wanted = null; // a pull request another page asked to open
     this.choices = Object.fromEntries(Object.keys(FILTERS).map((f) => [f, new Choice()]));
     this.hold = new Hold(cx, () => page() === "pr");
     cx.timer.every(300, (cx) => this.look(cx));
@@ -73,7 +76,28 @@ export class PullsPage extends Sized {
     });
   }
 
+  /** Another page asked for one pull request: show it, in the filter it is listed in. */
+  sent() {
+    const want = shared(PR_AT);
+    if (want && want.at !== this.wantedAt) {
+      this.wantedAt = want.at;
+      this.wanted = Date.now() - want.at < 15_000 ? want.key : null;
+    }
+    if (!this.wanted) return;
+    for (const filter of Object.keys(FILTERS)) {
+      const item = (this.feed.state.lists?.[filter]?.items ?? []).find((i) => i.key === this.wanted);
+      if (!item) continue;
+      this.filter = filter;
+      this.choices[filter].choose(item);
+      this.wanted = null;
+      return;
+    }
+    // Not in any list after all (closed, or past the first page): stop looking once every list has loaded.
+    if (!this.feed.state.loading && Object.keys(FILTERS).every((f) => this.feed.state.lists?.[f])) this.wanted = null;
+  }
+
   render(_cx) {
+    this.sent();
     const { state } = this.feed, items = state.lists?.[this.filter]?.items ?? [], now = Date.now(), choice = this.choices[this.filter];
     choice.items(items);
     return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))

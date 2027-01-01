@@ -21,7 +21,7 @@ export class PaneHeader {
     const quiet = dark ? C.charcoal : C.muted;
     const [label, color] = STATUS[p.status] ?? [];
     return h_flex().size_full().px(8).gap(8).items_center().text_size(12.5).text_color(quiet)
-      .child(p.terminal ? face(p.terminal, p.program, 26) : programIcon(p.program, 15, ink))
+      .child(p.terminal ? face(p.terminal, p.program, 26, { name: paneName(p), agent: p.program?.name }) : programIcon(p.program, 15, ink))
       .child(div().min_w(0).truncate().font_medium().text_color(ink).child(row?.name ?? paneName(p) ?? ""))
       .child(div().flex_1().min_w(0).truncate().child([row?.task, shortFolder(p.cwd, home())].filter(Boolean).join(" · ")))
       .when(Boolean(p.branch), (el) => el.child(h_flex().flex_none().gap(4).items_center().child(icon("branch", 13, quiet)).child(p.branch ?? "")))

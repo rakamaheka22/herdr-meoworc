@@ -1,0 +1,349 @@
+// Draws the sidebar with small stand-ins for gpui-kit, gpui-base and herdr: a folded space's
+// heading (minus/plus, count, needs-you mark, open-inside mark), its right-click menu, the
+// folded state kept across a restart with gone ids cleaned, and the New space button.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "bento sidebar "));
+mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+// Herdr's fs/promises has `exists` (used by platform.js on this branch): give the copied mods a stand-in.
+writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
+import { access, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+const norm = (p) => String(p).replaceAll("\\\\", "/");
+const root = () => norm(globalThis.__herdrAppHome ?? "/app");
+const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
+const deny = (p) => { const e = new Error(p + " is outside every granted write root"); e.code = "EACCES"; throw e; };
+export const readFile = (...a) => realReadFile(...a);
+export const readdir = (...a) => realReaddir(...a);
+export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
+export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
+export const unlink = async (p) => { if (!allowed(p)) deny(p); return realUnlink(p); };
+`);
+for (const f of readdirSync(join(temp, "mods/meoworc"))) {
+  if (!f.endsWith(".js") || f === "fs-standin.js") continue;
+  const file = join(temp, "mods/meoworc", f), code = readFileSync(file, "utf8");
+  if (code.includes('from "fs/promises"')) writeFileSync(file, code.replaceAll('from "fs/promises"', 'from "./fs-standin.js"'));
+}
+const pkg = (name, src) => {
+  mkdirSync(join(temp, "node_modules", name), { recursive: true });
+  writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
+  writeFileSync(join(temp, "node_modules", name, "index.js"), src);
+};
+pkg("gpui-kit", `
+export function __el(tag) {
+  const node = { tag, elId: null, kids: [], text: "", attrs: {}, handlers: {}, labels: [], inputState: null };
+  const api = new Proxy(node, {
+    get(t, p) {
+      if (p === "then" || p === "catch" || p === "finally") return undefined; // not a thenable when a test awaits a tree
+      if (p in t) return t[p];
+      if (p === "child") return (c) => { if (c == null) return api; if (typeof c === "string") t.text += c; else if (Array.isArray(c)) c.forEach((x) => x != null && t.kids.push(x)); else t.kids.push(c); return api; };
+      if (p === "children") return (list) => { for (const c of list ?? []) { if (c == null) continue; if (typeof c === "string") t.text += c; else t.kids.push(c); } return api; };
+      if (p === "when") return (cond, fn) => (cond ? (fn(api) ?? api) : api);
+      if (p === "id") return (v) => { t.elId = v; return api; };
+      if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
+      if (p === "on_mouse_down") return (btn, fn) => { t.handlers[btn === "right" ? "right" : "mouseDown"] = fn; return api; };
+      if (p === "on_key_down") return (fn) => { t.handlers.keyDown = fn; return api; };
+      if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
+      if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
+      if (p === "role") return (v) => { t.attrs.role = v; return api; };
+      if (p === "aria_selected") return (v) => { t.attrs.aria_selected = v; return api; };
+      if (p === "track_focus") return (v) => { t.attrs.track_focus = v; return api; };
+      if (p === "tab_index") return (v) => { t.attrs.tab_index = v; return api; };
+      if (p === "hover") return () => api;
+      return (...args) => { t.attrs[p] = args[0]; return api; };
+    },
+  });
+  return api;
+}
+export const div = () => __el("div");
+export const svg = (path) => { const el = __el("svg"); if (path) el.attrs.path = path; return el; };
+export const image = (path) => { const el = __el("img"); if (path) el.attrs.path = path; return el; };
+export class Background { }
+export class PathBuilder { }
+export class View { }
+`);
+pkg("gpui-base", `
+import { __el } from "gpui-kit";
+export const h_flex = () => __el("h_flex");
+export const v_flex = () => __el("v_flex");
+export class InputState {
+  constructor(opts = {}) { this._value = opts.value ?? ""; this.placeholder = opts.placeholder ?? ""; this.listeners = {}; }
+  static new(opts) { return new InputState(opts); }
+  value() { return this._value; }
+  set_value(v) { this._value = v; }
+  set_masked() {}
+  on(event, cb) { (this.listeners[event] ??= []).push(cb); }
+  focus() {}
+}
+export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
+export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
+export const TextView = { markdown: () => __el("textview") };
+`);
+pkg("herdr", `
+let s = {};
+export const __set = (next) => { s = next; };
+export const __get = () => s;
+export const appHome = () => "/app";
+export const home = () => "/home/mia";
+export const checking = () => s.checking === true;
+export const exec = (...a) => (s.exec ? s.exec(...a) : Promise.resolve({ code: 0, stdout: "", stderr: "" }));
+export const shared = (k) => (s.shared && Object.prototype.hasOwnProperty.call(s.shared, k) ? s.shared[k] : null);
+export const setShared = (k, v) => { (s.shared ??= {})[k] = v; (s.sharedWrites ??= []).push([k, v]); return null; };
+export const run = (cmd, args) => { (s.runs ??= []).push([cmd, args]); return null; };
+export const keys = (k) => { (s.keys ??= []).push(k); return null; };
+export const props = () => ({ overlay: "o1" });
+export const openOverlay = (spec) => { (s.overlays ??= []).push(spec); return null; };
+export const closeOverlay = () => null;
+export const notify = () => null;
+export const settings = () => s.settings ?? {};
+export const window = () => s.window ?? { platform: "macos", visible: true };
+export const layout = () => ({ id: "root", children: [{ id: "pages", active: s.page ?? "board" }] });
+export const panes = () => s.panes ?? [];
+export const spaces = () => s.spaces ?? [];
+export const agents = () => s.agents ?? [];
+export const machines = () => s.machines ?? [{ name: null }];
+export const terminals = () => s.terminals ?? [];
+export const focused = () => null;
+export const knownAgents = () => Promise.resolve([]);
+export const pickFolder = (opts) => { (s.picks ??= []).push(opts); return Promise.resolve((s.pickAnswers ?? []).shift() ?? null); };
+export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
+export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
+export const watchFolder = () => new Promise(() => {});
+export const setAgentOrder = () => null;
+export const hc = () => Promise.resolve({ code: 1, stdout: "" });
+`);
+
+const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
+const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+
+function context() {
+  const timers = [], pending = [];
+  const cx = {
+    spawn(fn) { const p = Promise.resolve().then(() => fn(cx)); p.catch(() => {}); pending.push(p); return p; },
+    notify() {},
+    stop_propagation() {},
+    focus_handle() { const h = { focused: false, focus() { h.focused = true; }, blur() { h.focused = false; }, is_focused: () => h.focused }; return h; },
+    timer: {
+      after(ms, fn) { timers.push({ ms, fn, once: true }); },
+      every(ms, fn) { timers.push({ ms, fn, once: false }); },
+    },
+  };
+  const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  const settle = async () => { await tick(); for (let i = 0; i < 20 && pending.length; i++) { const now = pending.splice(0); await Promise.allSettled(now); await tick(1); } };
+  return { cx, tick, settle };
+}
+
+const walk = (n, fn) => { if (!n || typeof n === "string") return; fn(n); for (const k of n.kids ?? []) walk(k, fn); };
+function byId(tree, id) { let found = null; walk(tree, (n) => { if (n.elId === id) found = n; }); return found; }
+function ids(tree) { const out = []; walk(tree, (n) => { if (n.elId) out.push(n.elId); }); return out; }
+function text(tree) { let out = ""; walk(tree, (n) => { out += n.text; }); return out; }
+
+const tab = (id, name, extra = {}) => ({ id, name, named: true, active: false, status: null, settled: false, ...extra });
+const pane = (tabId, name) => ({ tab: tabId, pane: `p-${tabId}`, terminal: `term-${tabId}`, status: null, title: "", name, program: { name: "shell", icon: "icons/terminal.svg", tint: true } });
+
+/** Two spaces, web (two tabs, one blocked) and api (one tab). */
+const twoSpaces = () => [
+  { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+  { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] },
+];
+const threePanes = () => [pane("t1", "Fix login"), pane("t2", "Tests"), pane("t3", "Docs")];
+
+function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [] } = {}) {
+  const state = {
+    spaces, panes: threePanes(), agents: [], terminals: [], machines: [{ name: null }],
+    page: "work", pickAnswers, runs: [], overlays: [], shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
+    exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+  };
+  herdr.__set(state);
+  const ctx = context();
+  const sidebar = new Sidebar(ctx.cx);
+  return { state, ctx, sidebar };
+}
+const draw = (sidebar, ctx) => sidebar.render(ctx.cx);
+const press = async (node, ctx) => { assert.equal(typeof node?.handlers.click, "function", "pressable"); node.handlers.click({}, ctx.cx); await ctx.settle(); };
+
+test("every space is open at first, and a space folds with its - button and opens with +", async () => {
+  const w = world();
+  let tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("space-")), ["space-s1", "space-fold-s1", "space-s2", "space-fold-s2"]);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t1", "tab-t2", "tab-t3"], "all open the first time");
+  assert.equal(byId(tree, "space-fold-s1").labels[0], "Fold space web");
+  assert.equal(text(byId(tree, "space-fold-s1")), "-");
+  assert.ok(byId(tree, "space-fold-s1").attrs.size >= 24, "the fold button has a press area of at least 24 px");
+  assert.equal(byId(tree, "space-s1").labels[0], "Space web. Fold it.");
+
+  // Fold web with its - button.
+  await press(byId(tree, "space-fold-s1"), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "kept by space id");
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web's workers are hidden");
+  assert.equal(byId(tree, "space-fold-s1").labels[0], "Open space web");
+  assert.equal(text(byId(tree, "space-fold-s1")), "+");
+  assert.equal(byId(tree, "space-count-s1")?.text ?? text(byId(tree, "space-count-s1")), "2");
+  assert.ok(byId(tree, "space-needs-s1"), "a blocked worker inside is marked");
+  assert.equal(byId(tree, "space-needs-s1").labels[0], "Needs you");
+  assert.match(byId(tree, "space-s1").labels[0], /Space web, folded, 2 workers, needs you/);
+
+  // Open again with +.
+  await press(byId(tree, "space-fold-s1"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), []);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t1", "tab-t2", "tab-t3"]);
+
+  // The heading itself folds too, and its right-click menu is still there.
+  await press(byId(tree, "space-fold-s2"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s2"]);
+  await press(byId(tree, "space-s2"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), [], "the heading toggles its space as well");
+  byId(tree, "space-s2").handlers.right({}, w.ctx.cx);
+  assert.deepEqual(w.state.overlays.at(-1), { mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: "s2" } } });
+});
+
+test("a folded space stays folded after a restart, gone ids are cleaned, and an open worker inside does not unfold it", async () => {
+  const away = () => [
+    { id: "s1", name: "web", active: false, machine: null, tabs: [tab("t1", "Fix login", { status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+    { id: "s2", name: "api", active: true, machine: null, tabs: [tab("t3", "Docs", { active: true })] },
+  ];
+  const w = world({ shared: { "meoworc.folded": ["s1", "gone"] }, spaces: [] });
+  // Herdr's first render while starting may have no spaces yet: the saved ids stay.
+  let tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1", "gone"], "nothing is cleaned before the spaces are known");
+  assert.equal(ids(tree).filter((id) => id.startsWith("tab-")).length, 0);
+  // Simulate a restart: a fresh Sidebar reading the same shared state with the spaces loaded.
+  w.state.spaces = away();
+  const side = new Sidebar(w.ctx.cx);
+  tree = draw(side, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web is still folded");
+  assert.deepEqual(shared("meoworc.folded"), ["s1", "gone"], "an id missing for a moment keeps its fold");
+  // Once it has been gone for a while, it is cleaned.
+  side.missingSince = { gone: Date.now() - 5000 };
+  tree = draw(side, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "the id that is gone is cleaned after a while");
+  assert.equal(byId(tree, "space-open-s1"), null, "nothing of web's is open yet");
+
+  // Someone opens a worker inside the folded space from elsewhere on Work: it stays folded, the heading marks it.
+  w.state.spaces = [
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+    { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] },
+  ];
+  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "still folded, not unfolded");
+  assert.equal(byId(tree, "space-open-s1")?.labels[0], "Open tab inside");
+  assert.match(byId(tree, "space-s1").labels[0], /open inside/);
+
+  // A space that disappears takes its folded id with it after the grace, not at once.
+  w.state.spaces = [twoSpaces()[1]];
+  const side2 = new Sidebar(w.ctx.cx);
+  tree = draw(side2, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "a moment's absence keeps the fold");
+  side2.missingSince = { s1: Date.now() - 5000 };
+  tree = draw(side2, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"]);
+  assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned after a while");
+});
+
+test("the footer has New space below New worker with the same plus icon, it picks a folder on this computer, and Cancel does nothing", async () => {
+  const w = world({ pickAnswers: ["/code/checkout"] });
+  const tree = draw(w.sidebar, w.ctx);
+  const all = ids(tree);
+  assert.ok(all.includes("new-worker") && all.includes("new-space"));
+  assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is below New worker, readable at 240 px");
+  assert.equal(byId(tree, "new-space").labels[0], "New space");
+  assert.equal(text(byId(tree, "new-space")), "New space");
+  const hasPlus = (id) => { let found = false; const walkPlus = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.endsWith("/plus.svg")) found = true; for (const k of n.kids ?? []) walkPlus(k); }; walkPlus(byId(tree, id)); return found; };
+  assert.equal(hasPlus("new-worker"), true, "New worker has the plus icon");
+  assert.equal(hasPlus("new-space"), true, "New space has the same plus icon as New worker");
+
+  await press(byId(tree, "new-space"), w.ctx);
+  assert.deepEqual(w.state.picks, [{ prompt: "Use this folder" }]);
+  assert.deepEqual(w.state.runs, [["space.new", { folder: "/code/checkout", machine: "" }]], "the space starts in the picked folder on this computer");
+
+  // Cancel: no new space.
+  w.state.runs = [];
+  await press(byId(draw(w.sidebar, w.ctx), "new-space"), w.ctx);
+  assert.deepEqual(w.state.runs, [], "Cancel makes nothing");
+});
+
+test("the footer card: Setup is an icon button in the heading row beside Settings, and New worker / New space share one row", async () => {
+  const w = world();
+  const tree = draw(w.sidebar, w.ctx);
+  // Setup: an icon button in the heading row, same size as settings, own icon, label and tooltip.
+  const setup = byId(tree, "setup"), settings = byId(tree, "settings");
+  assert.equal(setup.labels[0], "Setup");
+  assert.equal(setup.attrs.tooltip, "Setup");
+  assert.equal(setup.attrs.size, settings.attrs.size);
+  assert.equal(setup.attrs.size, 28);
+  assert.equal(setup.attrs.rounded_full, settings.attrs.rounded_full);
+  const iconPath = (node) => { let path = null; const walkI = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.includes("/icons/")) path = n.attrs.path; for (const k of n.kids ?? []) walkI(k); }; walkI(node); return path; };
+  assert.match(iconPath(setup), /setup\.svg$/);
+  assert.doesNotMatch(iconPath(setup), /gear\.svg$/);
+  assert.equal(byId(tree, "setup-wide"), null);
+  // No wide Setup pill text in the footer any more (the word "Setup" appears only as the button's label/tooltip).
+  assert.equal(ids(tree).filter((id) => id === "setup").length, 1);
+  // New worker left, New space right, in one row, same height/colour/icon, equal flex.
+  const worker = byId(tree, "new-worker"), space = byId(tree, "new-space");
+  assert.equal(worker.attrs.bg, space.attrs.bg);
+  assert.equal(worker.attrs.text_color, space.attrs.text_color);
+  assert.equal(worker.attrs.h, space.attrs.h);
+  assert.equal(worker.attrs.icon, space.attrs.icon);
+  assert.ok(worker.attrs.h >= 34 && worker.attrs.text_size >= 12.5, "readable at 240 px, text not under 12.5 px");
+  const parents = (node, target) => { let found = null; const walkP = (n, p) => { if (!n || typeof n === "string") return; if (n.elId === target) found = p; for (const k of n.kids ?? []) walkP(k, n); }; walkP(node, null); return found; };
+  const pw = parents(tree, "new-worker"), ps = parents(tree, "new-space");
+  assert.ok(pw && "flex_1" in pw.attrs && ps && "flex_1" in ps.attrs, "both take equal width");
+  assert.equal((pw.kids ?? []).filter((k) => k.elId === "new-worker").length, 1);
+  assert.equal(ids(tree).filter((id) => id === "new-worker" || id === "new-space").length, 2);
+  // Setup button does what the old one did.
+  await press(byId(tree, "setup"), w.ctx);
+  assert.equal(w.state.overlays.at(-1)?.props?.part, "setup");
+});
+
+test("the footer heading does not run under its two icons, also with a long heading", async () => {
+  const w = world();
+  w.state.agents = Array.from({ length: 12 }, (_, i) => ({ address: `a${i}`, tab: "t1", pane: "p-t1", status: "blocked", since: Date.now(), program: { name: "claude", icon: "icons/agents.svg", tint: true } }));
+  const tree = draw(w.sidebar, w.ctx);
+  const all = text(tree);
+  assert.match(all, /12 agents need you/);
+  // The heading text is in a min_w(0) flex_1 box, truncated, and the two icon buttons come after it in the row.
+  const order = ids(tree).filter((id) => id === "settings" || id === "setup");
+  assert.deepEqual(order, ["settings", "setup"]);
+  let textBox = null;
+  const walkT = (n) => { if (!n || typeof n === "string") return; if (n.text === "12 agents need you") textBox = n; for (const k of n.kids ?? []) walkT(k); };
+  walkT(tree);
+  assert.ok(textBox && "truncate" in textBox.attrs, "the heading text truncates instead of running under the icons");
+  const parent = (node, target) => { let found = null; const walkP = (n, p) => { if (!n || typeof n === "string") return; if (n.elId === target) found = p; for (const k of n.kids ?? []) walkP(k, n); }; walkP(node, null); return found; };
+  assert.ok(textBox, "heading is drawn");
+});
+
+test("worker faces are drawn initials on a calm background, C.A.T keeps its picture, and screen readers get the full name", async () => {
+  const w = world();
+  w.state.spaces = [
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "herdr-meoworc", { active: true, status: "working" })] },
+  ];
+  w.state.panes = [pane("t1", "herdr-meoworc")];
+  const tree = draw(w.sidebar, w.ctx);
+  const row = byId(tree, "tab-t1");
+  assert.ok(row, "worker row drawn");
+  const all = text(row);
+  assert.match(all, /H M|HM|H/, "initials drawn");
+  const imgs = []; const walkImg = (n) => { if (!n || typeof n === "string") return; if (n.tag === "img") imgs.push(n.attrs?.path ?? ""); for (const k of n.kids ?? []) walkImg(k); };
+  walkImg(row);
+  assert.equal(imgs.length, 0, "no photo in the worker row");
+  const letters = []; const walkLet = (n) => { if (!n || typeof n === "string") return; if (n.labels?.some((l) => l === "herdr-meoworc")) letters.push(n); for (const k of n.kids ?? []) walkLet(k); };
+  walkLet(row);
+  assert.ok(letters.length, "screen readers get the full name");
+  // C.A.T keeps the cat picture: the only photo left in the sidebar.
+  const paths = []; const walkP = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path) paths.push(n.attrs.path); for (const k of n.kids ?? []) walkP(k); };
+  walkP(tree);
+  assert.ok(paths.some((p) => p.endsWith("/cat.jpg")), "C.A.T still has its picture");
+  assert.ok(!paths.some((p) => p.includes("/avatars/worker-")), "no worker photo is drawn");
+});

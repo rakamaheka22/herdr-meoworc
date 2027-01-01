@@ -4,6 +4,7 @@ import { checking, props, setShared, shared } from "herdr";
 import { harness, refreshHarness } from "./harness.js";
 import { moveSettings } from "./moved.js";
 import { MyPullsCard, SprintCard } from "./board-lists.js";
+import { TodoCard } from "./board-todo.js";
 import { ActivityCard, AgentsCard, TerminalHead } from "./cards.js";
 import { PaneHeader } from "./pane.js";
 import { InboxPage } from "./inbox.js";
@@ -19,7 +20,7 @@ import { TopBar } from "./topbar.js";
 // Each block of the layout shows one part of this mod.
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
-  agents: AgentsCard, sprint: SprintCard, pulls: MyPullsCard, activity: ActivityCard,
+  agents: AgentsCard, sprint: SprintCard, todo: TodoCard, pulls: MyPullsCard, activity: ActivityCard,
   inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, stats: StatsPage, setup: Setup, preview: Preview,
 };
 

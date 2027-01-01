@@ -106,7 +106,7 @@ export class TopBar {
     return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
       .on_size_change(({ width }) => this.resized(width))
       .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
-      .when(Boolean(terminal), (el) => el.child(face(terminal, program, 48)))
+      .when(Boolean(terminal), (el) => el.child(face(terminal, program, 48, { name: title, agent: program?.name })))
       .child(v_flex().flex_1().min_w(0)
         .child(div().text_size(work ? 20 : 26).font_semibold().text_color(C.charcoal).truncate().child(title))
         .when(Boolean(task || branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)

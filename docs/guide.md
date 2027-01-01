@@ -10,7 +10,7 @@ opens for each project in the plan. Workers use OpenCode by default unless you a
 as Claude Code, Codex or Antigravity: any agent that Herdr knows and that is installed works, and one plan
 can mix them. Workers report back to it, and it puts what only you can decide into the Inbox.
 
-The setup opens by itself the first time, and again from **Setup** in the sidebar. It asks where the notes
+The setup opens by itself the first time, and again from the **Setup** icon button in the footer card of the sidebar. It asks where the notes
 go: `~/Meoworc` unless you pick a vault or another folder. (Earlier versions used a vault and `AI Harness`;
 a folder that is already set up is shown as the current one and is never moved or renamed.) The folder holds:
 
@@ -135,12 +135,15 @@ Slack, check that its rules allow this.
   could read the same keys or settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
-**When one is off.** Jira off hides the Sprint card on the Board, the Jira filter in the Inbox, the Jira side of Issues
+**When one is off.** Jira off hides the Sprint card on the Board (the Inbox and reviews card takes its place) and the Jira filter in the Inbox, the Jira side of Issues
 and the Confluence page under Investigate; Slack off hides the Slack and Watched filters in the Inbox. With both off,
 To send hides too unless an unanswered comment or reply card is in the Inbox. Their loads stop, and a list loaded before does not count in
 badges or notices. Cards already in the Inbox stay, say that the service is off, and cannot be sent. Turning one on
 shows everything again without a restart. No keeps the saved key, so Yes works again later; **Remove** in Setup deletes
 it. Uninstalling removes these files too with the default `HERDR_APP_HOME`, and says where they are otherwise.
+
+With No chosen, each step can open a new public issue on GitHub with what you use instead, followed by the version
+of Meoworc and your system; nothing is sent until you submit it there, and what you write is kept only in the dialog.
 
 ## Tasks: the last conversation
 
@@ -200,6 +203,10 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - A terminal shows as plain until its program reports a status. Every terminal has an avatar.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
+- **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
+  folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
+  folded state is kept across restarts. **New space** (beside **New worker**) opens Herdr's folder picker and starts a space in
+  that folder on this computer; Cancel makes nothing.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
 - Made and tested on macOS. On Linux and Windows the top bar draws the window's minimize, maximize and close buttons.
 
