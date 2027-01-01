@@ -82,12 +82,13 @@ export async function preparePlatform() {
 
 /** Runs our shell scripts: "sh" everywhere else, Git for Windows' bin/sh.exe on Windows. */
 export async function runShell(args, options = {}) {
-  const sh = await lookForShell();
+  if (system() !== "windows") return exec("sh", args, options); // exactly as before on macOS and Linux
+  const cached = await lookForShell();
+  const sh = cached ?? await lookForShell(true); // not found earlier: look again, it may have been installed meanwhile
   if (!sh) throw new Error(NEEDS_GIT);
   try {
     return await exec(sh, args, options);
   } catch (e) {
-    if (system() !== "windows") throw e;
     const next = await lookForShell(true); // it may have moved or been installed meanwhile
     if (next && next !== sh) return exec(next, args, options);
     if (!next) gitProblemText = NEEDS_GIT;
@@ -96,7 +97,16 @@ export async function runShell(args, options = {}) {
 }
 
 async function lookForPython(again = false) {
-  if (system() !== "windows") { pythonCmd = ["python3"]; pythonProblemText = null; return pythonCmd; }
+  if (system() !== "windows") {
+    // As before: run python3 --version and need exit code 0, so Setup says when python3 is missing.
+    pythonProblemText = null;
+    if (!again && pythonCmd !== undefined) return pythonCmd;
+    try {
+      const r = await exec("python3", ["--version"], { timeout: 5000 });
+      pythonCmd = r.code === 0 ? ["python3"] : null;
+    } catch { pythonCmd = null; }
+    return pythonCmd;
+  }
   if (checking()) return pythonCmd ?? null;
   if (!again && pythonCmd !== undefined) return pythonCmd;
   if (again) pythonCmd = undefined;
@@ -113,12 +123,13 @@ async function lookForPython(again = false) {
 
 /** Runs the Python helpers: "python3" everywhere else; py -3 or python on Windows, checked for 3.9 or later. */
 export async function runPython(args, options = {}) {
-  const cmd = await lookForPython();
+  if (system() !== "windows") return exec("python3", args, options); // exactly as before on macOS and Linux
+  const cached = await lookForPython();
+  const cmd = cached ?? await lookForPython(true); // not found earlier: look again, it may have been installed meanwhile
   if (!cmd) throw new Error(NEEDS_PYTHON);
   try {
     return await exec(cmd[0], [...cmd.slice(1), ...args], options);
   } catch (e) {
-    if (system() !== "windows") throw e;
     const next = await lookForPython(true);
     if (next && next.join(" ") !== cmd.join(" ")) return exec(next[0], [...next.slice(1), ...args], options);
     throw e;
@@ -126,7 +137,8 @@ export async function runPython(args, options = {}) {
 }
 
 export async function hasPython() {
-  return (await lookForPython()) !== null;
+  if (await lookForPython()) return true;
+  return (await lookForPython(true)) !== null; // not there a moment ago: looked for again
 }
 
 export async function isFolder(path) {
@@ -181,3 +193,6 @@ export async function openPath(path) {
 export const pythonMissingNote = () => (system() === "windows"
   ? "Python 3 is not installed. Meoworc needs it for Jira and Slack. Get it from https://www.python.org/downloads/windows/."
   : "python3 is not installed. Meoworc needs it for Jira and Slack.");
+
+/** The link beside it: today's words on macOS and Linux, Python for Windows on Windows. */
+export const pythonLinkLabel = () => (system() === "windows" ? "Where to get Python 3" : "Where to get python3");

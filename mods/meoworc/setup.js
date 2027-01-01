@@ -6,7 +6,7 @@ import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
 import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
-import { armProblem, gitProblem, hasPython, preparePlatform, pythonMissingNote, runPython, slash, wslProblem } from "./platform.js";
+import { armProblem, gitProblem, hasPython, preparePlatform, pythonLinkLabel, pythonMissingNote, runPython, slash, wslProblem } from "./platform.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 import { openLink, pill, startSteps, TextBox } from "./ui.js";
@@ -419,7 +419,7 @@ export class Setup {
   }
 
   toolNotes() {
-    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child(pythonMissingNote()), this.link("jira-py-link", "Where to get Python 3", PY_URL)];
+    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child(pythonMissingNote()), this.link("jira-py-link", pythonLinkLabel(), PY_URL)];
     if (tools()?.uvx === false) return [div().flex_none().text_size(12.5).font_medium().child("uvx is not installed. Jira needs it to start its helper."), this.link("jira-uvx-link", "Where to get uvx", UV_URL)];
     return [];
   }
