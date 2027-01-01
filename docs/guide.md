@@ -205,10 +205,11 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 
 ## On Windows (beta)
 
-Meoworc runs on Windows 10 and 11 with [Git for Windows](https://git-scm.com/download/win): its `sh.exe` runs the
-scripts, and Claude Code's Bash tool runs in Git Bash when Git for Windows is installed. Python 3 from python.org or
-`winget install Python.Python.3` is needed for Statistics, conversations, Jira and Slack. The automatic tests run on
-Windows in GitHub Actions; nobody has used it in a real Herdr window yet.
+Meoworc is meant for Windows 10 and 11 with [Git for Windows](https://git-scm.com/download/win): its `sh.exe` runs the
+scripts, and Claude Code's Bash tool runs in Git Bash when Git for Windows is installed (without it, Claude Code uses
+its PowerShell tool). Python 3 from python.org or `winget install Python.Python.3` is needed for Statistics,
+conversations, Jira and Slack. The automatic tests run on GitHub's Windows runner (Windows Server), not on a Windows
+10 or 11 desktop; it has not been tried in a real Herdr window on Windows 10 or 11 yet.
 
 - **Keys:** `~/.config/meoworc` and the files in it get rights for you only, with SYSTEM and Administrators, as
   Windows expects, with `icacls`. The rights are read back; a file whose rights cannot be confirmed is removed, and
@@ -224,5 +225,8 @@ Windows in GitHub Actions; nobody has used it in a real Herdr window yet.
 - **Preview:** Chrome, Edge or Brave is looked for in its usual folder, and only the process whose command line holds
   the preview's own profile is ended. The list of running dev servers stays empty (it needs `lsof`): type the address.
   If the browser cannot be started, the panel says `The preview does not work on Windows yet.`
+- **Statistics and conversations:** they read what the agents wrote, at the places their makers document for
+  Windows: Claude Code in `%USERPROFILE%\.claude` (or `CLAUDE_CONFIG_DIR`), Codex in `%USERPROFILE%\.codex` (or
+  `CODEX_HOME`), and OpenCode's `opencode.db` in `%USERPROFILE%\.local\share\opencode` (or `XDG_DATA_HOME`).
 - **Not supported yet:** Herdr's WSL mode (Setup says so once), network folders such as `\\server\share`, and
   Windows on ARM. A plan's network folder and a network vault are refused with a sentence.

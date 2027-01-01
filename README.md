@@ -56,7 +56,7 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 
 Made and tested on macOS. It may work on Linux, and the layout draws its own window buttons there now.
 
-**Windows (beta)** needs [Git for Windows](https://git-scm.com/download/win), and Python 3 for Statistics, conversations, Jira and Slack. Run the commands below in Git Bash. The automatic tests run on Windows 10 and 11 in GitHub Actions: the mod, its scripts, the installer and the rights of the key files. Nobody has used it in a real Herdr window yet. Herdr's WSL mode, network folders (`\\server\...`) and Windows on ARM are not supported yet.
+**Windows (beta)** needs [Git for Windows](https://git-scm.com/download/win), and Python 3 for Statistics, conversations, Jira and Slack. Run the commands below in Git Bash. The automatic tests run on GitHub's Windows runner (Windows Server), not on a Windows 10 or 11 desktop: the mod, its scripts, the installer and the rights of the key files. It has not been tried in a real Herdr window on Windows 10 or 11 yet. Herdr's WSL mode, network folders (`\\server\...`) and Windows on ARM are not supported yet.
 
 ## Installation
 

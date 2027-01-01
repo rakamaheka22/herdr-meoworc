@@ -18,6 +18,8 @@ jobs:
         os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
@@ -41,6 +43,7 @@ jobs:
         if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           irm https://releases.herdr.dev/app/install.ps1 | iex
           $root = Join-Path $env:RUNNER_TEMP "meoworc-check"
           $app = Join-Path $root "app"
@@ -50,7 +53,9 @@ jobs:
           $env:HOME = "$($homeDir -replace '\\', '/')"
           $env:XDG_CONFIG_HOME = "$($env:HOME)/.config"
           & "C:\Program Files\Git\bin\bash.exe" -c "./install.sh"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } # a native program's exit code does not stop PowerShell by itself
           & (Join-Path $env:LOCALAPPDATA "Programs\herdr-app\herdr-app.exe") check "$($app -replace '\\', '/')\mods/meoworc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install, update and uninstall in a temporary home (Windows)
         if: always() && runner.os == 'Windows'
         shell: bash
