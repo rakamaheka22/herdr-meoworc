@@ -3,7 +3,7 @@
 // folded state kept across a restart with gone ids cleaned, and the New space button.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -242,7 +242,7 @@ test("the footer has New space below New worker with the same plus icon, it pick
   assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is below New worker, readable at 240 px");
   assert.equal(byId(tree, "new-space").labels[0], "New space");
   assert.equal(text(byId(tree, "new-space")), "New space");
-  const hasPlus = (id) => { let found = false; const walkPlus = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.endsWith("/plus.svg")) found = true; for (const k of n.kids ?? []) walkPlus(k); }; walkPlus(byId(tree, id)); return found; };
+  const hasPlus = (id) => { let found = false; const walkPlus = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.endsWith("/plus-tight.svg")) found = true; for (const k of n.kids ?? []) walkPlus(k); }; walkPlus(byId(tree, id)); return found; };
   assert.equal(hasPlus("new-worker"), true, "New worker has the plus icon");
   assert.equal(hasPlus("new-space"), true, "New space has the same plus icon as New worker");
 
@@ -267,8 +267,12 @@ test("the footer card: Setup is an icon button in the heading row beside Setting
   assert.equal(setup.attrs.size, 28);
   assert.equal(setup.attrs.rounded_full, settings.attrs.rounded_full);
   const iconPath = (node) => { let path = null; const walkI = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.includes("/icons/")) path = n.attrs.path; for (const k of n.kids ?? []) walkI(k); }; walkI(node); return path; };
-  assert.match(iconPath(setup), /setup\.svg$/);
-  assert.doesNotMatch(iconPath(setup), /gear\.svg$/);
+  const setupGlyph = iconPath(setup), settingsGlyph = iconPath(settings);
+  assert.match(setupGlyph, /\/icons\/setup\.svg$/);
+  assert.match(settingsGlyph, /\/icons\/gear\.svg$/);
+  assert.notEqual(setupGlyph.split("/").pop(), settingsGlyph.split("/").pop(), "Setup and Settings use different glyphs");
+  assert.ok(existsSync(join(modsDir, "icons", "setup.svg")), "the Setup glyph exists (never a fallback)");
+  assert.ok(existsSync(join(modsDir, "icons", "gear.svg")), "the Settings glyph exists");
   assert.equal(byId(tree, "setup-wide"), null);
   // No wide Setup pill text in the footer any more (the word "Setup" appears only as the button's label/tooltip).
   assert.equal(ids(tree).filter((id) => id === "setup").length, 1);
@@ -290,7 +294,8 @@ test("the footer card: Setup is an icon button in the heading row beside Setting
     assert.ok("justify_center" in node.attrs, `${id} centres its icon and text as one group`);
     assert.ok("font_medium" in node.attrs);
     const kids = node.kids ?? [];
-    assert.match(kids[0]?.attrs?.path ?? "", /plus\.svg$/, `${id} starts with the plus icon`);
+    assert.match(kids[0]?.attrs?.path ?? "", /plus-tight\.svg$/, `${id} starts with the tight plus icon`);
+    assert.ok(existsSync(join(modsDir, "icons", "plus-tight.svg")), "the tight plus glyph exists");
     assert.equal(text(kids[1] ?? { text: "" }), id === "new-worker" ? "New worker" : "New space");
   }
   // Both buttons' wrappers share one row whose gap is 8.
