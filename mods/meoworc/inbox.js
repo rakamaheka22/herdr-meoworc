@@ -37,6 +37,11 @@ const TAG = {
   get reply() { return ["To send", C.main]; }, get waiting() { return ["Waiting", C.main]; },
   get done() { return ["Done", C.soft]; }, get broken() { return ["Cannot read", C.soft]; },
 };
+const kindOf = (item) => (item.kind === "comment" || item.kind === "reply" ? "draft" : item.kind);
+const ONWAY = 60_000; // ms in which a text may still be on its way
+const HELD = "This button does not send what you wrote. Send it, or clear the box first.";
+const OLD = 180_000; // ms after which an open thread loads again
+const LONG = 20_000; // characters of a card's text shown before "Open file"
 
 /** Where threads and tickets are. */
 const LINKS = { ticketUrl, threadUrl: (thread) => linkOf({ thread }) };
