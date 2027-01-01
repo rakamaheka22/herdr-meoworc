@@ -103,7 +103,8 @@ export const watchFolder = () => Promise.resolve();
 export const agents = () => [];
 `);
 
-const { Setup } = await import(pathToFileURL(join(temp, "mods/meoworc/setup.js")));
+const setupMod = await import(pathToFileURL(join(temp, "mods/meoworc/setup.js")));
+const { Setup } = setupMod;
 const { C } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
@@ -985,4 +986,242 @@ test("a failing drop does not block the next Test, and its late failure does not
   assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
   assert.equal(w.setup.draftProblem.jira, "", "the new Test cleared the old drop's failure sentence");
   assert.ok(existsSync(draftReal), "the new Test's draft is there");
+});
+
+test("at the start leftover drafts are swept (old ones only), silently and without opening Setup", async () => {
+  const seen = [];
+  const w = world({ exec: async (cmd, args, options) => { seen.push([cmd, args, options]); return undefined; } });
+  await w.ready();
+  seen.length = 0;
+  const p = setupMod.sweepDrafts();
+  assert.ok(seen.some(([cmd, args]) => cmd === "python3" && String(args?.[0]).endsWith("keys.py") && args[1] === "sweep" && Number(args[2]) === setupMod.SWEEP_SECONDS), "keys.py sweep is asked for old drafts");
+  assert.ok(setupMod.SWEEP_SECONDS >= 120, "longer than the longest Test (50 s)");
+  assert.ok(seen.every(([cmd, args, options]) => cmd !== "python3" || String(args?.[0]).endsWith("keys.py") || (Number(options?.timeout) > 0)), "a timeout on the sweep");
+  await p;
+  assert.ok(!(w.state.log ?? []).some((l) => l[0] === "openOverlay"), "Setup is not opened by the sweep");
+  // The top bar runs it at the start.
+  assert.match(readFileSync(join(temp, "mods/meoworc/topbar.js"), "utf8"), /sweepDrafts\(\)/);
+  // A failing sweep is silent and never stops anything.
+  herdr.__set({ ...w.state, exec: async () => { throw new Error("python3 gone"); } });
+  await setupMod.sweepDrafts().catch(() => assert.fail("the sweep threw"));
+});
+
+// close and Cancel during a Test's draft, write and run: the drop starts at once, synchronously and
+// outside the queue, before any await; Cancel closes the dialog at once; no draft is left.
+for (const mode of ["close", "cancel"]) {
+  for (const place of ["draft", "write", "run"]) {
+    test(`${mode} during the Test's ${place}: the drop starts before the first await and leaves no draft`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), `bento ${mode} ${place} `));
+      const draftReal = join(dir, "jira.draft.json");
+      let release; const gate = new Promise((done) => { release = done; });
+      let reached = false, writes = 0, drops = 0;
+      const keys = async (args) => {
+        if (args[1] === "draft") {
+          if (place === "draft") { reached = true; await gate; }
+          writeFileSync(draftReal, "");
+          return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) };
+        }
+        if (args[1] === "drop") { drops++; rmSync(draftReal, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+        return { code: 0, stdout: JSON.stringify({ ok: true }) };
+      };
+      const w = world({
+        writeTextFile: async (p, t) => {
+          writes++;
+          if (place === "write") { reached = true; await gate; }
+          writeFileSync(p, t);
+        },
+        exec: async (cmd, args) => {
+          if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+          if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) {
+            reached = true; await gate;
+            return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+          }
+          if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+          return undefined;
+        },
+      });
+      const ctx = w.ctx; await w.ready();
+      const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+      w.setup.step = 2;
+      await press(ctx, draw(w.setup, ctx), "jira-yes");
+      w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+      byId(draw(w.setup, ctx), "jira-test").handlers.click({}, ctx.cx);
+      for (let i = 0; i < 40 && !reached; i++) await new Promise((done) => setImmediate(done));
+      assert.ok(reached, `the Test reached its ${place} step`);
+      if (place !== "draft") assert.ok(existsSync(draftReal), "the draft exists at this step");
+      const beforeDrops = drops;
+      const logBefore = (w.state.log ?? []).length;
+      if (mode === "close") {
+        const closing = w.setup.close();
+        assert.ok(drops > beforeDrops, "close() starts the drop synchronously, before its first await");
+        await closing; // does not wait for the held Test
+      } else {
+        w.setup.cancel();
+        assert.ok(drops > beforeDrops, "Cancel starts the drop synchronously, before its first await");
+        assert.ok((w.state.log ?? []).slice(logBefore).some((l) => l[0] === "closeOverlay" && l[1] === "setup-overlay"), "Cancel closes the dialog at once");
+      }
+      release();
+      await tick(30); await ctx.settle();
+      assert.ok(!existsSync(draftReal), "no draft is left after the cancelled Test ends");
+      assert.equal(w.setup.testing.jira, false);
+      if (place === "draft") assert.equal(writes, 0, "the cancelled Test wrote nothing after its draft");
+    });
+  }
+}
+
+test("close() on an already closed Setup with nothing running still starts the drop at once", async () => {
+  let drops = 0;
+  const w = world({ exec: async (cmd, args) => {
+    if (cmd === "python3" && String(args?.[0]).endsWith("keys.py") && args[1] === "drop") { drops++; return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+    return undefined;
+  } });
+  const ctx = w.ctx; await w.ready();
+  w.setup.state = { ...w.setup.state, closed: true, activity: null };
+  const before = drops;
+  const closing = w.setup.close();
+  assert.ok(drops > before, "the drop starts synchronously, also before the early return");
+  await closing;
+});
+
+test("Remove, Replace and the No/Yes switch do nothing while Finish runs, and look disabled", async () => {
+  let releaseDrop; const dropGate = new Promise((done) => { releaseDrop = done; });
+  let removes = 0;
+  const keys = (args) => {
+    if (args[1] === "status") return undefined; // the world's answer (found: jira own)
+    if (args[1] === "drop" && args.length === 2) return dropGate.then(() => ({ code: 0, stdout: JSON.stringify({ ok: true }) }));
+    if (args[1] === "remove") { removes++; return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    found: { jira: "own", slack: null },
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "sh") return { code: 0, stdout: "/home/mia/Meoworc" };
+      if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  w.setup.switches = { jira: { value: true, touched: true }, slack: { value: false, touched: true } };
+  w.setup.step = 3;
+  let tree = draw(w.setup, ctx);
+  assert.equal(typeof byId(tree, "setup-next").handlers.click, "function");
+  byId(tree, "setup-next").handlers.click({}, ctx.cx); // Finish: its first drop waits at the gate
+  await tick();
+  assert.equal(w.setup.state.activity, "finish");
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  for (const id of ["jira-no", "jira-yes", "jira-replace", "jira-remove"]) {
+    const node = byId(tree, id);
+    assert.ok(node, `#${id} is drawn`);
+    assert.equal(node.attrs.opacity, 0.45, `#${id} looks disabled`);
+    assert.equal(node.handlers.click, undefined, `#${id} does nothing while Finish runs`);
+  }
+  assert.equal(byId(tree, "jira-replace")?.attrs.cursor_pointer, undefined);
+  w.setup.choose("jira", false, ctx.cx); // a direct call is refused too
+  await w.setup.remove("jira", ctx.cx);
+  assert.equal(w.setup.switches.jira.value, true, "the switch did not change");
+  assert.equal(removes, 0, "Remove did nothing");
+  releaseDrop();
+  await tick(30); await ctx.settle();
+  assert.equal(w.setup.state.activity, null, "Finish ended");
+  w.setup.after = null; w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  assert.equal(typeof byId(tree, "jira-no").handlers.click, "function", "the switch works again after Finish");
+  assert.equal(byId(tree, "jira-no").attrs.opacity, undefined);
+});
+
+test("while one service is tested, the other's Test looks disabled, says why in a tooltip, and a press is answered", async () => {
+  let releaseJira, releaseSlack; const jiraGate = new Promise((done) => { releaseJira = done; }); const slackGate = new Promise((done) => { releaseSlack = done; });
+  let jiraTests = 0, slackTests = 0;
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) {
+        if (args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/x.draft.json" }) };
+        return { code: 0, stdout: JSON.stringify({ ok: true }) };
+      }
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { jiraTests++; return jiraGate.then(() => ({ code: 0, stdout: JSON.stringify({ ok: true, who: "J" }) })); }
+      if (cmd === "python3" && String(args?.[0]).endsWith("slack.py")) { slackTests++; return slackGate.then(() => ({ code: 0, stdout: JSON.stringify({ ok: true, who: "S" }) })); }
+      if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  byId(draw(w.setup, ctx), "jira-test").handlers.click({}, ctx.cx); await tick();
+  assert.equal(jiraTests, 1);
+  w.setup.switches.slack = { value: true, touched: true }; w.setup.ownMode.slack = true; w.setup.slackToken.set_value("not-a-real-token");
+  w.setup.step = 3;
+  let tree = draw(w.setup, ctx);
+  let btn = byId(tree, "slack-test");
+  assert.equal(btn.attrs.opacity, 0.45, "Slack's Test looks disabled while Jira's runs");
+  assert.equal(btn.attrs.tooltip, "Jira is being tested. Wait for it to finish.");
+  byId(tree, "slack-test").handlers.click({}, ctx.cx); await tick(); // direct, not press: ctx.settle would wait for Jira's held Test
+  assert.equal(slackTests, 0, "Slack's Test did not start");
+  assert.match(text(draw(w.setup, ctx)), /Jira is being tested\. Wait for it to finish\./, "the press is answered, not silently ignored");
+  releaseJira();
+  await tick(30); await ctx.settle();
+  assert.equal(w.setup.error, "", "the answer goes when the Test ends");
+  w.setup.step = 2;
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as J.");
+  // The other way: Slack's Test runs, Jira's Test looks disabled and says why.
+  w.setup.step = 3;
+  byId(draw(w.setup, ctx), "slack-test").handlers.click({}, ctx.cx); await tick();
+  assert.equal(slackTests, 1);
+  w.setup.switches.jira = { value: true, touched: true }; w.setup.ownMode.jira = true;
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  btn = byId(tree, "jira-test");
+  assert.equal(btn.attrs.opacity, 0.45, "Jira's Test looks disabled while Slack's runs");
+  assert.equal(btn.attrs.tooltip, "Slack is being tested. Wait for it to finish.");
+  byId(tree, "jira-test").handlers.click({}, ctx.cx); await tick();
+  assert.equal(jiraTests, 1, "Jira's Test did not start");
+  assert.match(text(draw(w.setup, ctx)), /Slack is being tested\. Wait for it to finish\./);
+  releaseSlack();
+  await tick(30); await ctx.settle();
+  w.setup.step = 3;
+  assert.equal(byId(draw(w.setup, ctx), "slack-tested")?.text, "Connected as S.");
+  assert.equal(w.setup.error, "", "the answer goes when the Test ends");
+});
+
+test("every exec the queue waits for has a timeout", async () => {
+  const seen = [];
+  const w = world({
+    found: { jira: "own", slack: null },
+    exec: async (cmd, args, options) => {
+      seen.push([cmd, args, options]);
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py") && args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/d.json" }) };
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+      if (cmd === "sh") return { code: 0, stdout: "/home/mia/Meoworc" };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(20); };
+  seen.length = 0; // the constructor's python --version is not a queue step
+  w.setup.step = 2;
+  await click("jira-replace");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test");
+  await click("jira-no");
+  await click("jira-yes");
+  await click("jira-remove");
+  await tick(20); await ctx.settle();
+  // A Finish with a typed key: draft, write, keep and the folder command.
+  w.setup.ownMode.jira = true; w.setup.switches.jira = { value: true, touched: true };
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  w.setup.step = 3;
+  await click("setup-next");
+  await tick(30); await ctx.settle();
+  assert.ok(seen.length > 0, "the queue ran exec commands");
+  const noTimeout = seen.filter(([cmd, args, options]) => !(Number(options?.timeout) > 0));
+  assert.deepEqual(noTimeout.map(([cmd, args]) => [cmd, args?.slice(0, 2)]), [], "every queued exec has a timeout");
 });

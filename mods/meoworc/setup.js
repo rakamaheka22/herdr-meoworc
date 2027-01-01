@@ -25,12 +25,23 @@ async function keys(...args) {
   const r = await exec("python3", [keysScript(), ...args], { timeout: 15_000 });
   return JSON.parse(r.stdout);
 }
-/** Deletes old drafts; never throws. */
-const dropDrafts = () => (checking() ? Promise.resolve() : keys("drop").catch(() => {}));
+/** Starts removing both drafts at once, synchronously and outside the queues: Herdr gives close() about 250 ms
+ *  and then cancels the copy's tasks, so a queued drop behind a running Test would never start. Never throws. */
+const dropAtOnce = () => (checking() ? Promise.resolve() : keys("drop").catch(() => {}));
+
+/** A draft older than this is left from a crash or a power loss: a Test takes at most 50 s, so a Setup open in
+ *  another copy has written its draft much more recently and keeps it. */
+export const SWEEP_SECONDS = 300;
+
+/** At the start: removes leftover drafts (old ones only), silently and without opening Setup. */
+export function sweepDrafts() {
+  if (checking()) return Promise.resolve();
+  return keys("sweep", String(SWEEP_SECONDS)).catch(() => {}); // silent: a failure must not stop anything
+}
 
 /** Opens the setup dialog: four steps in one dialog. Drops a draft left by a crash first. */
 export const openSetup = () => {
-  dropDrafts();
+  dropAtOnce();
   return openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 540, height: 600, props: { part: "setup" } });
 };
 
@@ -155,37 +166,52 @@ export class Setup {
     if (this.state.activity === "test") { this.state = setupStep(this.state, "end"); this.active = null; }
   }
 
-  /** Drops both drafts through the service queues after any cancelled Test has removed its own, so no draft
-   *  is left even when a step was waiting. */
-  async cleanUp(close) {
+  /** Drops both drafts: at once, synchronously and outside the queues (before any await, so close() gets its
+   *  drop in before Herdr's 250 ms), then again through the service queues after any cancelled Test has removed
+   *  its own, so no draft is left even when a step was waiting. On Cancel the dialog closes at once. */
+  cleanUp(close) {
+    dropAtOnce();
     this.cancelTests();
     for (const service of ["jira", "slack"]) this.enqueue(service, async () => { await this.dropDraft(service, { quiet: true }); });
-    await Promise.all([this.queues.jira, this.queues.slack]);
     if (close) closeOverlay(props().overlay);
+    return Promise.all([this.queues.jira, this.queues.slack]);
   }
 
-  /** Cancel: refused while Finish runs; drops drafts through the queues. It saves nothing: the top bar already
+  /** Cancel: refused while Finish runs; starts the drop at once and closes the dialog at once, without waiting
+   *  for a running Test; the queues drop both drafts again after it. It saves nothing: the top bar already
    *  saved "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
-  async cancel() {
+  cancel() {
     const next = setupStep(this.state, "cancel");
-    if (!next) return; // a Finish is running
+    if (!next) return null; // a Finish is running: it settles its own drafts
     this.state = next;
     this.clearInputs();
-    await this.cleanUp(true);
+    this.cleanUp(true);
+    return null;
   }
 
-  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one,
-   *  and needs none. A running Finish settles its own drafts; otherwise every Test is cancelled and the
-   *  queues drop both drafts, also when a step was waiting. "closed" was saved when the top bar opened it. */
+  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one, and needs
+   *  none. A running Finish settles its own drafts. Otherwise the drop of both drafts starts at once,
+   *  synchronously and outside the queues, also when the dialog was already closed with nothing running (a
+   *  cancelled Test may still be leaving its draft); every Test is cancelled and the queues drop again.
+   *  "closed" was saved when the top bar opened it. */
   async close() {
-    if (this.state.closed && !this.state.activity) return;
-    this.state = setupStep(this.state, "close");
-    this.clearInputs();
     if (this.state.activity === "finish") {
+      this.state = setupStep(this.state, "close");
+      this.clearInputs();
       await this.exclusive(["jira", "slack"], async () => {}); // let Finish settle its own drafts
       return;
     }
-    await this.cleanUp(false);
+    this.state = setupStep(this.state, "close");
+    this.clearInputs();
+    this.cleanUp(false); // the drop starts now, before any await; the queued drops go on
+  }
+
+  /** True while a Finish is writing and keeping keys. */
+  finishing() { return this.state.activity === "finish"; }
+
+  /** True while the other service's Test runs or waits in the queue. */
+  otherTesting(service) {
+    return this.state.activity === "test" && this.active?.kind === "test" && this.active.service !== service;
   }
 
   /** Ends the activity only when this owner still holds it. */
@@ -220,6 +246,7 @@ export class Setup {
   }
 
   async remove(service, cx) {
+    if (this.finishing()) return; // Remove waits for Finish; it never deletes a key Finish just saved
     await this.exclusive([service], async () => {
       await keys("remove", service).catch(() => null);
       this.replace[service] = false;
@@ -270,8 +297,14 @@ export class Setup {
    *  cancelled by No (or by closing) stops at its next step and removes only its own draft, before the next
    *  queued step starts. */
   test(service, cx) {
+    if (this.otherTesting(service)) {
+      // Not silently ignored: the other service's Test is running, and the step says so.
+      this.error = `${TITLES[this.active.service]} is being tested. Wait for it to finish.`;
+      cx.notify();
+      return;
+    }
     const next = setupStep(this.state, "test");
-    if (!next) return; // another Test or Finish is running, or closed
+    if (!next) return; // Finish is running, or closed
     const fields = this.fieldsOf(service);
     const missing = testMissing(service, { fields, source: this.sources[service], own: this.ownMode[service] });
     if (missing) { this.tested[service] = { ok: false, sentence: missing }; cx.notify(); return; }
@@ -318,7 +351,7 @@ export class Setup {
         return;
       }
       this.testing[service] = false;
-      this.endOwned("test", service, run); // only this run may end its own activity
+      if (this.endOwned("test", service, run) && / is being tested\. Wait for it to finish\.$/.test(this.error)) this.error = "";
       if (this.state.closed) await this.dropDraft(service, { quiet: true });
       cx.notify();
     }
@@ -373,7 +406,7 @@ export class Setup {
       const folder = folderToMake({ folderLocked: this.folderLocked, currentFolder: this.currentFolder, vault: this.vault, name: this.folderName.value() });
       const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: choices.jira, fields: fields.jira }, slack: { on: choices.slack, fields: fields.slack } }, io);
       if (r.problem) {
-        await dropDrafts(); // no draft is left behind by a Finish that failed
+        await dropAtOnce(); // no draft is left behind by a Finish that failed
         this.step = STEPS.indexOf(r.at);
         this.error = r.problem;
         return;
@@ -495,12 +528,22 @@ export class Setup {
   }
 
   switchRow(service) {
-    const state = this.serviceState(service);
-    const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
-      .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
-      .on_click((_e, cx) => this.choose(service, value, cx)).child(text);
+    const state = this.serviceState(service), locked = this.finishing();
+    const seg = (text, on, value) => {
+      const el = h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
+        .text_size(13).font_medium().accessibility_label(text).child(text);
+      return locked ? el.opacity(0.45) : el.cursor_pointer().on_click((_e, cx) => this.choose(service, value, cx));
+    };
     return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
       .child(seg("No", state === "off", false)).child(seg("Yes", state === "on", true));
+  }
+
+  /** The Test button: while the other service is being tested it looks disabled, says why in a tooltip, and a
+   *  press is answered with that sentence (never silently ignored). */
+  testButton(service) {
+    const other = this.otherTesting(service);
+    const el = pill(`${service}-test`, this.testing[service] ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test(service, cx)) });
+    return other ? el.opacity(0.45).tooltip(`${TITLES[this.active.service]} is being tested. Wait for it to finish.`) : el;
   }
 
   testedLine(service) {
@@ -517,17 +560,21 @@ export class Setup {
   }
 
   savedStep(service, cx) {
+    const locked = this.finishing(); // Remove and Replace do nothing while Finish runs, and look disabled
+    const action = (id, label, onClick) => pill(id, label, { bg: C.soft, fg: C.charcoal, height: 34, onClick })
+      .when(locked, (el) => el.opacity(0.45));
     return v_flex().flex_none().gap(8)
       .child(note("Saved."))
       .child(h_flex().gap(8)
-        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => {
+        .child(action(`${service}-replace`, "Replace", locked ? undefined : (_e, cx) => cx.spawn(async (cx) => {
+          if (this.finishing()) return;
           await this.enqueue(service, async () => {
             this.clearService(service); this.replace[service] = true; this.tested[service] = null; this.error = "";
             await this.dropDraft(service, { quiet: true }); // a draft left by an older Test goes first
           });
           cx.notify();
-        }) }))
-        .child(pill(`${service}-remove`, "Remove", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)) })));
+        })))
+        .child(action(`${service}-remove`, "Remove", locked ? undefined : (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)))));
   }
 
   /** What Jira or Slack needs on this computer, shown on the step whether it is off or on. */
@@ -556,7 +603,7 @@ export class Setup {
         .child(field(this.jiraToken))
         .child(this.link("jira-token-link", "Where Atlassian makes API tokens", TOKEN_URL))
         .child(h_flex().flex_none().gap(10).items_center()
-          .child(pill("jira-test", this.testing.jira ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("jira", cx)) }))
+          .child(this.testButton("jira"))
           .when(Boolean(this.testedLine("jira")), (el) => el.child(this.testedLine("jira") ?? div())))))
       .children(this.toolNotes("jira"));
   }
@@ -579,7 +626,7 @@ export class Setup {
         .child(note("It needs search:read, the history and read permissions of the channels you watch, usergroups:read and users:read."))
         .child(note("If this is a work Slack, check that its rules allow this."))
         .child(h_flex().flex_none().gap(10).items_center()
-          .child(pill("slack-test", this.testing.slack ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("slack", cx)) }))
+          .child(this.testButton("slack"))
           .when(Boolean(this.testedLine("slack")), (el) => el.child(this.testedLine("slack") ?? div())))))
       .children(this.toolNotes("slack"));
   }
