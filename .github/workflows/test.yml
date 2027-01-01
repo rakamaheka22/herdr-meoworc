@@ -27,6 +27,7 @@ jobs:
       - name: Run the tests
         shell: bash
         run: |
+          set +e
           node --test --test-reporter=spec > tests-output.txt 2>&1
           status=$?
           cat tests-output.txt
@@ -37,7 +38,7 @@ jobs:
         run: |
           node -e 'const fs=require("fs"); const text = fs.existsSync("tests-output.txt") ? fs.readFileSync("tests-output.txt","utf8") : ""; const m = text.match(/^\s*ℹ skipped (\d+)/m); console.log(`Tests skipped: ${m ? m[1] : "unknown"}`);'
       - name: Install Herdr and check the mod (Windows)
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           irm https://releases.herdr.dev/app/install.ps1 | iex
