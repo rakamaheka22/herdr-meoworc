@@ -286,3 +286,22 @@ export function autoOpen(harness, saved) {
   if (!isFirst(harness, saved)) return null;
   return { open: true, choices: closedChoices(saved) };
 }
+
+
+/** What a service's No/Yes switch starts on in the setup. Unknown (not read yet, or the check failed)
+ *  counts as No; a saved choice wins over what was found. */
+export function defaultOn(service, saved, found) {
+  const choice = saved?.[service];
+  if (typeof choice === "boolean") return choice;
+  return found ? Boolean(found[service]) : false;
+}
+
+/** Sets each switch the person has not touched yet from the saved choice or the source.
+ *  A switch the person already pressed stays as they left it. */
+export function applyFound(switches, saved, found) {
+  const out = { ...switches };
+  for (const service of ["jira", "slack"]) {
+    if (!out[service]?.touched) out[service] = { value: defaultOn(service, saved, found), touched: false };
+  }
+  return out;
+}

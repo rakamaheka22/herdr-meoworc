@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { chosenAgent, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { applyFound, chosenAgent, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -57,7 +57,8 @@ export class Setup {
     this.lead = null;
     this.worker = null;
     this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
-    this.on = { jira: serviceOn("jira", setup(), found()) !== false, slack: serviceOn("slack", setup(), found()) !== false };
+    // Unknown counts as No; findServices()'s answer (or a saved choice) fills an untouched switch below.
+    this.switches = { jira: { value: false, touched: false }, slack: { value: false, touched: false } };
     this.ownMode = { jira: false, slack: false }; // "Use a key of its own instead" for an outside source
     this.replace = { jira: false, slack: false }; // Replace on a saved key
     this.tested = { jira: null, slack: null }; // { ok, sentence }
@@ -89,6 +90,7 @@ export class Setup {
       }
       await findServices();
       this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
+      this.switches = applyFound(this.switches, saved, found()); // a 1.0.0 user sees Yes; a new user, or python3 missing, No
       this.py = await exec("python3", ["--version"]).then((r) => r.code === 0).catch(() => false);
       cx.notify();
     });
@@ -127,6 +129,8 @@ export class Setup {
     await dropDrafts();
   }
 
+  on(service) { return this.switches[service].value; }
+
   fieldsOf(service) {
     return service === "jira"
       ? { url: this.jiraUrl.value(), username: this.jiraUser.value(), token: this.jiraToken.value() }
@@ -149,7 +153,7 @@ export class Setup {
     await findServices(); // where the sources are now, after the key is gone
     const step = removeStep({ jira: found()?.jira ?? null, slack: found()?.slack ?? null }, service);
     this.sources = step.sources;
-    this.on[service] = step.on; // No only when no other source is left
+    this.switches[service] = { value: step.on, touched: true }; // No only when no other source is left
     cx.notify();
   }
 
@@ -194,8 +198,8 @@ export class Setup {
     if (!next) return; // already finishing, or closed
     const fields = { jira: this.fieldsOf("jira"), slack: this.fieldsOf("slack") };
     const missing = setupMissing({
-      jira: { on: this.on.jira, fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
-      slack: { on: this.on.slack, fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
+      jira: { on: this.on("jira"), fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
+      slack: { on: this.on("slack"), fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
     });
     if (missing) {
       this.step = STEPS.indexOf(missing.at);
@@ -225,7 +229,7 @@ export class Setup {
         noteAgents: (folder) => noteAgents(folder),
       };
       const folder = folderToMake({ folderLocked: this.folderLocked, currentFolder: this.currentFolder, vault: this.vault, name: this.folderName.value() });
-      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: this.on.jira, fields: fields.jira }, slack: { on: this.on.slack, fields: fields.slack } }, io);
+      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: this.on("jira"), fields: fields.jira }, slack: { on: this.on("slack"), fields: fields.slack } }, io);
       if (r.problem) {
         await dropDrafts(); // no draft is left behind by a Finish that failed
         this.step = STEPS.indexOf(r.at);
@@ -347,8 +351,10 @@ export class Setup {
 
   switchRow(service) {
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
-      .text_size(13).font_medium().cursor_pointer().accessibility_label(text).on_click((_e, cx) => { this.on[service] = value; if (!value) this.clearService(service); this.error = ""; cx.notify(); }).child(text);
-    return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft).child(seg("No", this.on[service] === false, false)).child(seg("Yes", this.on[service] === true, true));
+      .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
+      .on_click((_e, cx) => { this.switches[service] = { value, touched: true }; if (!value) this.clearService(service); this.error = ""; cx.notify(); }).child(text);
+    return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
+      .child(seg("No", this.on(service) === false, false)).child(seg("Yes", this.on(service) === true, true));
   }
 
   testedLine(service) {
@@ -379,7 +385,7 @@ export class Setup {
   }
 
   jiraStep(cx) {
-    if (!this.on.jira) return v_flex().flex_none().gap(8).child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off."));
+    if (!this.on("jira")) return v_flex().flex_none().gap(8).child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off."));
     const mode = this.mode("jira");
     return v_flex().gap(10)
       .when(mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
@@ -399,7 +405,7 @@ export class Setup {
   }
 
   slackStep(cx) {
-    if (!this.on.slack) return v_flex().flex_none().gap(8).child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off."));
+    if (!this.on("slack")) return v_flex().flex_none().gap(8).child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off."));
     const mode = this.mode("slack");
     return v_flex().gap(10)
       .when(mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))

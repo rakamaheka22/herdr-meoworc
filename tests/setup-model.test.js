@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsText, autoOpen, chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsText, applyFound, autoOpen, chosenAgent, closedChoices, defaultOn, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -411,4 +411,22 @@ test("the setup opens by itself once: opening it by itself is remembered as clos
   assert.equal(isFirst(null, first.choices), false);
   assert.equal(endsWith(false, "claude"), "start"); // Setup was opened later with no folder: hadFolder was false
   assert.equal(endsWith(true, "claude"), "close"); // changing an existing setup just saves and closes
+});
+
+
+test("the Jira and Slack switches: unknown is No, then the saved choice or the source, never a touch", () => {
+  assert.equal(defaultOn("jira", {}, undefined), false); // not read yet, or python3 missing
+  assert.equal(defaultOn("slack", {}, undefined), false);
+  assert.equal(defaultOn("jira", { jira: true }, undefined), true); // a saved Yes stands even when unknown
+  assert.equal(defaultOn("jira", {}, { jira: "opencode", slack: null }), true); // answered with a source: a 1.0.0 user sees Yes
+  assert.equal(defaultOn("jira", {}, { jira: null, slack: null }), false); // answered without one: a new user starts off
+  assert.equal(defaultOn("slack", {}, { jira: "opencode", slack: "watch" }), true);
+  assert.equal(defaultOn("jira", { jira: false }, { jira: "opencode" }), false); // a saved No wins over a source
+  const start = { jira: { value: false, touched: false }, slack: { value: false, touched: false } };
+  assert.deepEqual(applyFound(start, {}, { jira: "opencode", slack: "watch" }), { jira: { value: true, touched: false }, slack: { value: true, touched: false } });
+  assert.deepEqual(applyFound(start, {}, { jira: null, slack: null }), start);
+  const touched = { jira: { value: false, touched: true }, slack: { value: false, touched: false } };
+  assert.deepEqual(applyFound(touched, {}, { jira: "opencode", slack: "watch" }), { jira: { value: false, touched: true }, slack: { value: true, touched: false } });
+  assert.deepEqual(applyFound(start, {}, undefined), start); // python3 missing: unknown stays No
+  assert.deepEqual(applyFound(start, { jira: true }, undefined), { jira: { value: true, touched: false }, slack: { value: false, touched: false } });
 });
