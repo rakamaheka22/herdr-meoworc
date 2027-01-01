@@ -38,18 +38,46 @@ const pkg = (name, src) => {
 pkg("gpui-kit", `
 export function __el(tag) {
   const node = { tag, elId: null, kids: [], text: "", attrs: {}, handlers: {}, labels: [], inputState: null };
+  const HANDLERS = { on_click: "click", on_mouse_down: "mouseDown", on_mouse_up: "mouseUp", on_mouse_down_out: "mouseDownOut", on_hover: "hover", on_key_down: "keyDown", on_key_up: "keyUp", on_modifiers_changed: "modifiersChanged", on_action: "action", on_pinch: "pinch", on_scroll_wheel: "scrollWheel", on_size_change: "sizeChange", on_window_mouse_move: "windowMouseMove" };
+  const COLOURS = new Set(["bg", "text_color", "border_color"]);
+  const LENGTHS = new Set(["size", "w", "h", "min_w", "min_h", "max_w", "max_h", "gap", "rounded", "p", "px", "py", "pt", "pb", "pl", "pr", "text_size"]);
+  const isEl = (v) => v && typeof v === "object" && typeof v.tag === "string";
+  const badChild = (v) => v === null || v === undefined || (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean" && !isEl(v));
+  const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+  const isLength = (v) => (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && (/^-?(\\d+(\\.\\d+)?|\\.\\d+)(px|rem|%)?$/.test(v) || v === "auto"));
+  const addChild = (c) => {
+    if (badChild(c)) throw new TypeError("child(value) expects an element, a string, or an entity from cx.new(Class, props)");
+    if (typeof c === "string") node.text += c; else if (typeof c === "number") node.text += String(c);
+    else if (typeof c === "object") node.kids.push(c);
+  };
   const api = new Proxy(node, {
     get(t, p) {
       if (p in t) return t[p];
-      if (p === "child") return (c) => { if (c == null) return api; if (typeof c === "string") t.text += c; else if (Array.isArray(c)) c.forEach((x) => x != null && t.kids.push(x)); else t.kids.push(c); return api; };
-      if (p === "children") return (list) => { for (const c of list ?? []) { if (c == null) continue; if (typeof c === "string") t.text += c; else t.kids.push(c); } return api; };
-      if (p === "when") return (cond, fn) => (cond ? (fn(api) ?? api) : api);
+      if (p === "then" || p === "catch" || p === "finally") return undefined; // not a thenable when a test awaits a tree
+      if (p === "child") return (c) => { addChild(c); return api; };
+      if (p === "children") return (list) => { for (const c of list ?? []) addChild(c); return api; };
+      if (p === "when") return (cond, fn) => {
+        if (!cond) return api;
+        if (typeof fn !== "function") throw new TypeError("not a function");
+        return fn(api) ?? api;
+      };
       if (p === "id") return (v) => { t.elId = v; return api; };
-      if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
-      if (p === "on_mouse_down") return (btn, fn) => { t.handlers.mouseDown = fn; return api; };
+      if (p in HANDLERS) return (...args) => {
+        const fn = p === "on_mouse_down" ? args[1] : args[0];
+        if (typeof fn !== "function") throw new TypeError(p === "on_mouse_down" ? "on_mouse_down(button, handler) expects a function second" : p + "(handler) expects a function");
+        t.handlers[HANDLERS[p]] = fn; return api;
+      };
+      if (p === "hover") return (fn) => { if (typeof fn !== "function") throw new TypeError("not a function"); t.attrs.hover = fn; return api; };
       if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
-      if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
-      if (p === "hover") return () => api;
+      if (COLOURS.has(p)) return (v) => {
+        if (typeof v !== "string") throw new TypeError("expected a string, got " + (v === null ? "nil" : typeof v));
+        if (!HEX.test(v)) throw new TypeError("\`" + v + "\` is not a color value; pass a color from \`cx.theme().colors\` or a #rgb, #rrggbb, or #rrggbbaa literal");
+        t.attrs[p] = v; return api;
+      };
+      if (LENGTHS.has(p)) return (v) => {
+        if (!isLength(v)) throw new TypeError("\`" + p + "\` expects a length: a number of pixels, or a string like 50%, 12px, 1rem or auto; got " + JSON.stringify(v));
+        t.attrs[p] = v; return api;
+      };
       return (...args) => { t.attrs[p] = args[0]; return api; };
     },
   });
@@ -1388,4 +1416,63 @@ test("every exec the queue waits for has a timeout", async () => {
   assert.ok(seen.length > 0, "the queue ran exec commands");
   const noTimeout = seen.filter(([cmd, args, options]) => !(Number(options?.timeout) > 0));
   assert.deepEqual(noTimeout.map(([cmd, args]) => [cmd, args?.slice(0, 2)]), [], "every queued exec has a timeout");
+});
+
+test("the stand-in refuses what Herdr refuses: non-function handlers, bad children, colours and sizes", async () => {
+  const { div } = await import(pathToFileURL(join(temp, "node_modules/gpui-kit/index.js")));
+  assert.throws(() => div().on_click(undefined), /on_click\(handler\) expects a function/);
+  assert.throws(() => div().on_click(null), /expects a function/);
+  assert.throws(() => div().on_mouse_down("left", undefined), /expects a function/);
+  assert.throws(() => div().when(true, undefined), /not a function/);
+  assert.throws(() => div().child(undefined), /child\(value\) expects an element/);
+  assert.throws(() => div().child(null), /child\(value\) expects an element/);
+  assert.throws(() => div().children([div(), undefined]), /child\(value\) expects an element/);
+  assert.throws(() => div().bg("red"), /is not a color value/);
+  assert.throws(() => div().text_color(undefined), /expected a string/);
+  assert.throws(() => div().size(undefined), /expects a length/);
+  assert.throws(() => div().h("bogus"), /expects a length/);
+  assert.doesNotThrow(() => div().child(true).child(3).bg("#1E1E1E1f").text_color("#FFFFFF").size(24).w("50%").when(false, undefined));
+});
+
+test("while Finish runs the Test button is locked too: no on_click, disabled look and a tooltip why", async () => {
+  let releaseKeep; const keepGate = new Promise((done) => { releaseKeep = done; });
+  let tests = 0;
+  const keys = async (args) => {
+    if (args[1] === "status") return undefined;
+    if (args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/d.json" }) };
+    if (args[1] === "keep") { await keepGate; return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tests++; return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) }; }
+      if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+      if (cmd === "sh") return { code: 0, stdout: "/home/mia/Meoworc" };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  w.setup.step = 3;
+  byId(draw(w.setup, ctx), "setup-next").handlers.click({}, ctx.cx); // Finish: waits at keep
+  await tick(20);
+  assert.equal(w.setup.state.activity, "finish");
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx); // must not throw with the strict stand-in
+  const test = byId(tree, "jira-test");
+  assert.equal(test.attrs.opacity, 0.45, "the Test button looks disabled while Finish runs");
+  assert.equal(test.attrs.tooltip, "Finish is running. Wait for it to finish.");
+  assert.equal(test.handlers.click, undefined, "no on_click while locked");
+  await w.setup.test("jira", ctx.cx); // a direct call does not start a Test either
+  assert.equal(tests, 0);
+  releaseKeep();
+  await tick(30); await ctx.settle();
+  assert.equal(w.setup.state.activity, null);
+  w.setup.after = null; w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  assert.equal(typeof byId(tree, "jira-test").handlers.click, "function", "Test works again after Finish");
 });

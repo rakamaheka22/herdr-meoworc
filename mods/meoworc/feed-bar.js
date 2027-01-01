@@ -8,7 +8,8 @@ const count = (list) => (list?.more ? `${list.items.length}+` : list?.items.leng
 /** How old a list is, and a button to load it again. */
 export const feedAge = (text, loading, refresh) => h_flex().ml_auto().flex_none().gap(8).items_center().child(div().text_size(12).text_color(C.label).child(text))
   .child(h_flex().id("refresh").size(34).flex_none().items_center().justify_center().rounded_full().bg(C.card).cursor_pointer().hover((s) => s.opacity(0.8))
-    .tooltip("Load again").accessibility_label("Load again").on_click(refresh).child(icon("refresh", 16, loading ? C.muted : C.charcoal)));
+    .tooltip("Load again").accessibility_label("Load again")
+    .when(typeof refresh === "function", (el) => el.on_click(refresh)).child(icon("refresh", 16, loading ? C.muted : C.charcoal)));
 
 /** The filters of a page that shows GitHub or Jira, how old its lists are, and what went wrong. */
 export function feedBar({ feed, filters, chosen, choose, before }) {
