@@ -87,6 +87,7 @@ export const notify = () => null;
 export const settings = () => s.settings ?? {};
 export const window = () => s.window ?? { platform: "macos", visible: true };
 export const layout = () => ({ id: "root", children: [{ id: "pages", active: s.page ?? "board" }] });
+export const layoutOptions = () => s.layoutOptions ?? {};
 export const panes = () => s.panes ?? [];
 export const spaces = () => s.spaces ?? [];
 export const agents = () => s.agents ?? [];
@@ -96,13 +97,23 @@ export const focused = () => null;
 export const knownAgents = () => Promise.resolve([]);
 export const pickFolder = (opts) => { (s.picks ??= []).push(opts); return Promise.resolve((s.pickAnswers ?? []).shift() ?? null); };
 export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
-export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
+export const writeTextFile = (p, t, e) => {
+  (s.writes ??= []).push([p, t, e]);
+  if (s.writeFailOnce > 0) { s.writeFailOnce--; return Promise.reject(new Error("changed meanwhile")); }
+  const cur = s.files && p in s.files ? s.files[p] : null;
+  if (s.checkExpected === true && e !== cur) return Promise.reject(new Error("stale snapshot"));
+  (s.files ??= {})[p] = t;
+  return Promise.resolve();
+};
 export const watchFolder = () => new Promise(() => {});
 export const setAgentOrder = () => null;
 export const hc = () => Promise.resolve({ code: 1, stdout: "" });
 `);
 
 const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
+const { Colours } = await import(pathToFileURL(join(temp, "mods/meoworc/colours.js")));
+const { C, ORIGINAL, inkOnColour, setLook } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
+const { LOOK_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/look.js")));
 const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
@@ -138,10 +149,11 @@ const twoSpaces = () => [
 ];
 const threePanes = () => [pane("t1", "Fix login"), pane("t2", "Tests"), pane("t3", "Docs")];
 
-function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [] } = {}) {
+function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [], files = {}, layoutOptions = {} } = {}) {
   const state = {
     spaces, panes: threePanes(), agents: [], terminals: [], machines: [{ name: null }],
-    page: "work", pickAnswers, runs: [], overlays: [], shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
+    page: "work", pickAnswers, runs: [], overlays: [], files: { ...files }, layoutOptions,
+    shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
     exec: async () => ({ code: 0, stdout: "", stderr: "" }),
   };
   herdr.__set(state);
@@ -245,4 +257,101 @@ test("the footer has New space below New worker with the same plus icon, it pick
   w.state.runs = [];
   await press(byId(draw(w.sidebar, w.ctx), "new-space"), w.ctx);
   assert.deepEqual(w.state.runs, [], "Cancel makes nothing");
+});
+
+test("the sun / moon button right of the logo says what a press does, and the palette follows dark pages", async () => {
+  const w = world({ layoutOptions: { dark_pages: false } });
+  let tree = draw(w.sidebar, w.ctx);
+  assert.ok(byId(tree, "look-dark") && byId(tree, "look-colours"));
+  assert.equal(byId(tree, "look-dark").labels[0], "Show dark pages");
+  const iconPath = (node) => { let path = null; const walkI = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.includes("/icons/")) path = n.attrs.path; for (const k of n.kids ?? []) walkI(k); }; walkI(node); return path; };
+  assert.match(iconPath(byId(tree, "look-dark")), /moon\.svg$/);
+  assert.equal(byId(tree, "look-colours").labels[0], "Colours");
+  assert.equal(C.surface, "#FFFFFF");
+  // Dark pages on: the button offers light pages and the palette is dark.
+  w.state.layoutOptions = { dark_pages: true };
+  tree = draw(w.sidebar, w.ctx);
+  assert.equal(byId(tree, "look-dark").labels[0], "Show light pages");
+  assert.match(iconPath(byId(tree, "look-dark")), /sun\.svg$/);
+  assert.equal(C.surface, "#262627");
+  assert.equal(C.ink, "#F4F4F5");
+});
+
+test("pressing the moon writes only layouts.meoworc.dark_pages in settings.json, retries once on a stale file, and never writes bad JSON", async () => {
+  const before = '{\n  "zoom": 1.25,\n  "layouts": {\n    "meoworc": { "compact": true, "dark_pages": false }\n  }\n}\n';
+  const w = world({ files: { "/app/settings.json": before } });
+  let tree = draw(w.sidebar, w.ctx);
+  await press(byId(tree, "look-dark"), w.ctx);
+  await w.ctx.settle();
+  assert.equal(w.state.writes.length, 1);
+  assert.equal(w.state.writes[0][0], "/app/settings.json");
+  assert.equal(w.state.writes[0][2], before, "the old text is the expected snapshot");
+  assert.equal(w.state.files["/app/settings.json"], before.replace('"dark_pages": false', '"dark_pages": true'));
+  assert.ok(w.state.files["/app/settings.json"].startsWith('{\n  "zoom": 1.25,\n  "layouts": {\n    "meoworc": { "compact": true, "dark_pages": true }'), "everything else stays as written");
+
+  // A stale write is tried once more.
+  const w2 = world({ files: { "/app/settings.json": '{"layouts": {"meoworc": {"dark_pages": false}}}'} });
+  w2.state.writeFailOnce = 1; w2.state.checkExpected = true;
+  await press(byId(draw(w2.sidebar, w2.ctx), "look-dark"), w2.ctx);
+  await w2.ctx.settle();
+  assert.equal(w2.state.writes.length, 2, "written again after a stale snapshot");
+  assert.equal(w2.state.files["/app/settings.json"], '{"layouts": {"meoworc": {"dark_pages": true}}}');
+
+  // Settings that cannot be read as JSON are never written; one sentence shows.
+  const w3 = world({ files: { "/app/settings.json": "{ nope" } });
+  await press(byId(draw(w3.sidebar, w3.ctx), "look-dark"), w3.ctx);
+  await w3.ctx.settle();
+  assert.equal((w3.state.writes ?? []).length, 0, "no write on a broken file");
+  assert.equal(byId(draw(w3.sidebar, w3.ctx), "look-error")?.text, LOOK_ERROR);
+  assert.equal(LOOK_ERROR.includes("\n"), false, "one sentence, no path");
+});
+
+test("the palette button opens the Colours dialog with two rows, six swatches each, a hex box, a live example, reset, Cancel and Save", async () => {
+  const w = world();
+  const tree = draw(w.sidebar, w.ctx);
+  byId(tree, "look-colours").handlers.click({}, w.ctx.cx);
+  assert.deepEqual(w.state.overlays.at(-1), { mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+
+  const dialog = new Colours(w.ctx.cx);
+  const drawD = () => dialog.render(w.ctx.cx);
+  let d = drawD();
+  assert.equal(byId(d, "colours-title").text, "Colours");
+  assert.match(text(d), /Main \(lime\)/); assert.match(text(d), /Second \(lavender\)/);
+  for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]]]) {
+    for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
+  }
+  // A valid hex changes the live example at once; ink is chosen for 4.5:1.
+  dialog.hex.main.set_value("#FF0000"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
+  dialog.hex.second.set_value("#00aa55"); for (const cb of dialog.hex.second.listeners.change) cb({}, w.ctx.cx);
+  d = drawD();
+  assert.equal(byId(d, "example-button").attrs.bg, "#FF0000");
+  assert.equal(byId(d, "example-button").attrs.text_color, inkOnColour("#FF0000"));
+  assert.equal(byId(d, "example-tag").attrs.bg, "#00AA55");
+  assert.equal(byId(d, "example-tag").attrs.text_color, inkOnColour("#00AA55"));
+  // Anything that is not #RRGGBB falls back to the original.
+  dialog.hex.main.set_value("red"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
+  d = drawD();
+  assert.equal(byId(d, "example-button").attrs.bg, ORIGINAL.main);
+  // A swatch fills its row.
+  byId(d, "second-swatch-#38BDF8").handlers.click({}, w.ctx.cx);
+  assert.equal(dialog.hex.second.value(), "#38BDF8");
+  // Back to the original colours.
+  byId(drawD(), "colours-reset").handlers.click({}, w.ctx.cx);
+  assert.equal(dialog.hex.main.value(), ORIGINAL.main); assert.equal(dialog.hex.second.value(), ORIGINAL.second);
+  // Save stores valid hex only (null = original), keeps it in shared state and shows it at once.
+  dialog.hex.main.set_value("#ff0000"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
+  dialog.hex.second.set_value("not a colour"); for (const cb of dialog.hex.second.listeners.change) cb({}, w.ctx.cx);
+  byId(drawD(), "colours-save").handlers.click({}, w.ctx.cx);
+  assert.deepEqual(w.state.shared["meoworc.colours"], { main: "#FF0000", second: null });
+  assert.equal(C.main, "#FF0000"); assert.equal(C.second, ORIGINAL.second);
+
+  // Cancel puts the saved colours back and changes nothing.
+  const w2 = world({ shared: { "meoworc.colours": { main: "#00AA55", second: null } } });
+  const dialog2 = new Colours(w2.ctx.cx);
+  dialog2.hex.main.set_value("#123456"); for (const cb of dialog2.hex.main.listeners.change) cb({}, w2.ctx.cx);
+  assert.equal(C.main, "#123456");
+  byId(dialog2.render(w2.ctx.cx), "colours-cancel").handlers.click({}, w2.ctx.cx);
+  assert.equal(C.main, "#00AA55");
+  assert.equal(w2.state.shared["meoworc.colours"].main, "#00AA55");
+  setLook({ dark: false, colours: null });
 });

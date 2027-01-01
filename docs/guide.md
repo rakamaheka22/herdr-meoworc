@@ -203,6 +203,8 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
   menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
+- **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime and Second replaces
+  lavender, with six swatches each, a hex box and a live example; Back to the original colours, Cancel and Save.
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
   folded state is kept across restarts. **New space** at the bottom opens Herdr's folder picker and starts a space in

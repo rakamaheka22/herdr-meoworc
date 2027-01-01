@@ -1,6 +1,7 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
 import { C } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
 import { inboxWaiting } from "./board-todo-model.js";
@@ -49,6 +50,20 @@ export class Sidebar {
     const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
     setShared(FOLDED, next);
     cx.notify();
+  }
+
+  /** Opens the Colours dialog (part "colours" of this mod). */
+  openColours() {
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+  }
+
+  /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */
+  toggleDark(cx) {
+    cx.spawn(async (cx) => {
+      try { await setDarkPages(!darkPages()); this.lookError = ""; }
+      catch { this.lookError = LOOK_ERROR; } // one sentence; the pages stay as they were
+      cx.notify();
+    });
   }
 
   /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
@@ -160,11 +175,13 @@ export class Sidebar {
           .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
           .on_click(() => run("app.settings")).child(icon("gear", 16, C.mainInk))))
       .child(pill("setup", "Setup", { bg: C.onChrome, fg: C.chrome, hover: C.chromeSoft, onClick: openSetup }))
-      .child(pill("new-worker", "New worker", { bg: C.chrome, fg: C.onChrome, hover: C.chromeRaised, icon: "plus", onClick: newWorker }))
+      .child(pill("new-worker", "New worker", { bg: C.chrome, fg: C.onChrome, hover: C.primaryHover, icon: "plus", onClick: newWorker }))
       .child(pill("new-space", "New space", { bg: C.onChrome, fg: C.chrome, hover: C.chromeSoft, icon: "plus", onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
   }
 
   render(cx) {
+    applyLook(); // the palette reads dark_pages and the own colours now
+    const dark = darkPages();
     const rows = crewRows();
     const shown = withoutLead(rows, coordinator()?.address);
     const summary = spaceCounts(shown);
@@ -179,9 +196,17 @@ export class Sidebar {
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)
-      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
+      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
-        .child(div().text_size(18).font_semibold().text_color(C.onChrome).child("meoworc.")))
+        .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))
+        .child(h_flex().id("look-colours").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Colours").tooltip("Colours")
+          .on_mouse_down("left", stop).on_click(() => this.openColours()).child(icon("palette", 16, C.onChrome)))
+        .child(h_flex().id("look-dark").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
+          .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)
+          .on_click((_e, cx) => this.toggleDark(cx)).child(icon(dark ? "sun" : "moon", 16, C.onChrome))))
+      .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(C.main).child(this.lookError)))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
