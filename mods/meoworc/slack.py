@@ -4,13 +4,15 @@
   slack.py load                              mentions of the person, and the watched channels
   slack.py thread <channel> <ts>             one thread
   slack.py send <channel> <ts> <text>        a reply, only in the channel the settings allow
+  slack.py test                              asks Slack who the saved key belongs to, and nothing else
 
 Prints JSON. ~/.config/slack-watch is read each time and never changed; the token is never printed.
+A key of the person's own, kept in ~/.config/meoworc/slack.json, comes before slack-watch.
 """
 import json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, LIMIT, Problem, late, run, secrets
+from outside import CONFIG, LIMIT, Problem, late, merge, private, run, secrets
 
 MOST = 20  # channels, and threads, per load: Slack allows about 50 calls a minute of each kind
 WEEK = 7 * 86400
@@ -28,36 +30,89 @@ class Same(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(Same)
 
 
-def settings():
+MEOWORC = os.path.join(CONFIG, "meoworc")
+OWN, DRAFT = os.path.join(MEOWORC, "slack.json"), os.path.join(MEOWORC, "slack.draft.json")
+ME = re.compile(r"[UW][A-Z0-9]{4,20}")
+
+
+def filed(path, code):
+    """The JSON object in a key file, or a Problem. None when it is not valid JSON of that shape."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f)
+    except (OSError, ValueError):
+        raise Problem(code)
+    if not isinstance(value, dict):
+        raise Problem(code)
+    return value
+
+
+def read_own(typed):
+    """(config, token) from the person's own slack.json, with a typed draft laid over it when `typed`.
+    None when there is no own file (and no draft, when `typed`)."""
+    if not os.path.exists(OWN) and not (typed and os.path.lexists(DRAFT)):
+        return None
+    saved = {}
+    if os.path.exists(OWN):
+        private(OWN)
+        saved = filed(OWN, "own-settings")
+    if typed and os.path.lexists(DRAFT):
+        private(DRAFT)
+        saved = merge(saved, filed(DRAFT, "draft"))
+    token = saved.get("token")
+    token = token.strip() if isinstance(token, str) else ""
+    if not token:
+        raise Problem("token", "own")
+    secrets.append(token)
+    return saved, token
+
+
+def settings(typed=False):
     if SLACK and not re.fullmatch(r"http://127\.0\.0\.1:\d+", SLACK):
         raise Problem("address")
-    folder = os.path.join(CONFIG, "slack-watch")
-    try:
-        with open(os.path.join(folder, "config.json"), encoding="utf-8") as f:
-            c = json.load(f)
-    except FileNotFoundError:
-        raise Problem("none")
-    except (OSError, ValueError):
-        raise Problem("settings")
+    own_form = read_own(typed)
+    if own_form:
+        c, token = own_form
+    else:
+        folder = os.path.join(CONFIG, "slack-watch")
+        try:
+            with open(os.path.join(folder, "config.json"), encoding="utf-8") as f:
+                c = json.load(f)
+        except FileNotFoundError:
+            raise Problem("none")
+        except (OSError, ValueError):
+            raise Problem("settings")
+        if not isinstance(c, dict):
+            raise Problem("settings")
+        try:
+            with open(os.path.join(folder, ".env"), encoding="utf-8") as f:
+                m = re.search(r"^\s*(?:export\s+)?SLACK_USER_TOKEN\s*=[ \t]*[\"']?([^\s\"']+)", f.read(), re.M)
+        except OSError:
+            m = None
+        if not m:
+            raise Problem("token")
+        token = m[1]
+        secrets.append(token)
     part = lambda name: c[name] if isinstance(c.get(name), dict) else {}
-    if not isinstance(c, dict):
-        raise Problem("settings")
     watch = part("watch")
     me = part("user").get("id") or watch.get("mentionUserId")
-    if not isinstance(me, str) or not re.fullmatch(r"[UW][A-Z0-9]{4,20}", me):
-        raise Problem("settings")
-    try:
-        with open(os.path.join(folder, ".env"), encoding="utf-8") as f:
-            m = re.search(r"^\s*(?:export\s+)?SLACK_USER_TOKEN\s*=[ \t]*[\"']?([^\s\"']+)", f.read(), re.M)
-    except OSError:
-        m = None
-    if not m:
-        raise Problem("token")
-    secrets.append(m[1])
+    good_me = lambda x: isinstance(x, str) and bool(ME.fullmatch(x))
+    asked = ""
+    if not good_me(me) and own_form:
+        # A key of its own may not know the user id yet: Slack says whose it is.
+        try:
+            answer = call({"token": token}, "auth.test")
+        except Problem as p:
+            if p.code == "auth":
+                raise Problem("auth", "own")
+            raise
+        me, asked = answer.get("user_id"), str(answer.get("user") or "")
+    if not good_me(me):
+        raise Problem("own-settings" if own_form else "settings")
     words = lambda x: [str(w).strip() for w in x if isinstance(w, str) and w.strip()] if isinstance(x, list) else []
     path = lambda x: os.path.expanduser(x) if isinstance(x, str) and x else None
     return {
-        "token": m[1], "me": me, "source": c.get("channelSource", "starred"),
+        "token": token, "me": me, "own": own_form is not None, "who": asked, "source": c.get("channelSource", "starred"),
         "channels": [x for x in c["channels"] if isinstance(x, dict) and isinstance(x.get("id"), str)] if isinstance(c.get("channels"), list) else [],
         "keywords": words(watch.get("keywords")), "groups": words(watch.get("mentionGroups")),
         "routing": [{"keywords": words(r.get("keywords")), "folder": path(r.get("repo"))} for r in c["routing"] if isinstance(r, dict)] if isinstance(c.get("routing"), list) else [],
@@ -91,7 +146,7 @@ def call(s, method, post=None, **params):
         if error == "ratelimited":
             raise Problem("limit")
         if error in ("invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"):
-            raise Problem("auth")
+            raise Problem("auth", "own" if s.get("own") else "")
         raise Problem("said", error, error not in UNSURE)
     return answer
 
@@ -232,7 +287,19 @@ def thread(s, channel, ts):
     return {"me": s["me"], "messages": got, "more": more, "names": names(s, [str(m["text"]) for m in got], [m["user"] for m in got]), "style": style}
 
 
+def test():
+    """Whose key the saved file, or the typed draft over it, holds. Only asks auth.test."""
+    s = settings(True)
+    if s.get("who"):
+        return {"who": s["who"]}  # the same auth.test that found the user id
+    answer = call(s, "auth.test")
+    who = answer.get("user") or answer.get("user_id") or ""
+    return {"who": str(who)}
+
+
 def main(args):
+    if args == ["test"]:
+        return test()
     s = settings()
     if args == ["load"]:
         return load(s)
@@ -246,7 +313,7 @@ def main(args):
         late.sure = False  # from here on it may arrive
         call(s, "chat.postMessage", post={"channel": args[1], "thread_ts": args[2], "text": args[3]})
         return {}
-    raise Problem("said", "Use: slack.py load | thread <channel> <ts> | send <channel> <ts> <text>")
+    raise Problem("said", "Use: slack.py load | thread <channel> <ts> | send <channel> <ts> <text> | test")
 
 
 if __name__ == "__main__":

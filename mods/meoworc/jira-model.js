@@ -87,6 +87,14 @@ const SAYS = {
   command: "The Atlassian server in your OpenCode settings has no command.",
   auth: "Jira refused the token in your OpenCode settings. It may have expired.",
   time: "Jira did not answer in time.",
+  "own-settings": "Jira's key file cannot be read. Add the key again in Setup.",
+  token: "Jira's key file has no token. Add one in Setup.",
+  private: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.",
+  draft: "Jira's typed key could not be read. Type it again in Setup.",
+  limit: "Jira's limit is reached. Try again in a minute.",
+  offline: "There is no connection to Jira.",
+  address: "The address for Jira is not allowed.",
+  download: "Jira's helper may still be downloading. Try again in a minute.",
 };
 
 /** What went wrong, in a sentence for the person, or null. Takes jira.py's answer, or the error of not running it. */
@@ -97,6 +105,8 @@ export function jiraProblem(answer) {
   }
   if (!answer?.problem) return answer?.ok ? null : "Jira could not be read: it gave no answer.";
   if (answer.problem === "program") return `The Atlassian server could not be started: ${answer.detail} was not found.`;
+  if (answer.problem === "auth" && answer.detail === "own") return "Jira refused the key saved in its own file. It may have expired.";
+  if (answer.problem === "time" && answer.detail === "own") return SAYS.download;
   const why = SAYS[answer.problem] ?? answer.detail ?? "";
   if (answer.ok) return `Jira did not send everything: ${why}`;
   return SAYS[answer.problem] ?? `Jira could not be read: ${why || "it gave no reason"}`;

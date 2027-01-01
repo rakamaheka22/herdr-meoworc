@@ -1,9 +1,9 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/meoworc/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
@@ -33,6 +33,37 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
   assert.equal(err, "");
   return { answer: JSON.parse(out), calls: fake.calls, home };
 }
+const PY = spawnSync("which", ["python3"], { encoding: "utf8" }).stdout.trim();
+const OWN_TOKEN = "xoxp-own-made-up-3", NEW_TOKEN = "xoxp-new-made-up-4";
+
+/** Runs slack.py with the person's own slack.json (and maybe a draft) instead of slack-watch. */
+async function slackOwn(args, { home: given, own, draft, draftMode = 0o600, answers = {}, limit, config: watch } = {}) {
+  const home = given ?? mkdtempSync(join(tmpdir(), "bento own slack ")), dir = join(home, "meoworc"), fake = await pretendSlack({ ...hello, ...answers });
+  if (watch) {
+    mkdirSync(join(home, "slack-watch"), { recursive: true });
+    writeFileSync(join(home, "slack-watch", "config.json"), JSON.stringify(watch));
+    writeFileSync(join(home, "slack-watch", ".env"), `SLACK_USER_TOKEN=${TOKEN}\n`);
+  }
+  mkdirSync(dir, { recursive: true });
+  if (own !== undefined) {
+    writeFileSync(join(dir, "slack.json"), typeof own === "string" ? own : JSON.stringify(own));
+    chmodSync(join(dir, "slack.json"), 0o600);
+  }
+  if (draft !== undefined) {
+    writeFileSync(join(dir, "slack.draft.json"), JSON.stringify(draft));
+    chmodSync(join(dir, "slack.draft.json"), draftMode);
+  }
+  try {
+    const child = spawn(PY, [helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
+    await new Promise((done) => child.on("close", done));
+    for (const secret of [TOKEN, OWN_TOKEN, NEW_TOKEN, own?.token, draft?.token].filter((t) => typeof t === "string" && t.trim())) assert.ok(!(out + err).includes(secret.trim()), "the token shows");
+    assert.equal(err, "");
+    return { answer: JSON.parse(out), calls: fake.calls, home, dir };
+  } finally { fake.close(); }
+}
+
 const match = (channel, at, text, more = {}) => ({ channel: { id: channel, name: "web" }, user: "U0000MIA", username: "mia", ts: at, text, permalink: `${SITE}/archives/${channel}/p${at.replace(".", "")}`, ...more });
 const found = (...matches) => ({ "search.messages": () => ({ ok: true, messages: { total: matches.length, matches } }) });
 
@@ -205,4 +236,70 @@ test("a thread as entries: the newest 30, the person as You", () => {
   const a = { me: "U1", names: { U2: "Mia" }, messages: [...Array.from({ length: 31 }, (_x, i) => ({ ts: `${1700000000 + i}.000100`, user: "U2", text: `m${i}` })), { ts: "1700000099.000100", user: "U1", mine: true, text: "On it <@U2>" }] };
   const list = threadEntries(a);
   assert.deepEqual([list.length, list[0], list.at(-1)], [30, { who: "Mia", at: 1700000002000, text: "m2" }, { who: "You", at: 1700000099000, text: "On it @Mia" }]);
+});
+
+
+const own = (more = {}) => ({
+  token: OWN_TOKEN, channelSource: "config", channels: [{ id: "C00000WEB", name: "web" }],
+  watch: { keywords: ["ui", "bug "] }, defaultRepo: "~/web", delivery: { onlyChannelId: "D00000MIA" }, ...more,
+});
+
+test("the person's own slack.json comes first, and without user.id asks auth.test", async () => {
+  const WHO = { "auth.test": () => ({ ok: true, url: `${SITE}/`, user_id: ME, user: "Mia R" }) };
+  const r = await slackOwn(["load"], { own: own(), config: CONFIG, answers: { ...found(match("C00000WEB", ts(5), `<@${ME}> hi`)), ...WHO } });
+  assert.equal(r.answer.ok, true, JSON.stringify(r.answer));
+  assert.equal(r.answer.me, ME);
+  assert.ok(r.calls.filter((c) => c.method === "auth.test").length >= 1);
+  assert.ok(r.calls.every((c) => c.token === `Bearer ${OWN_TOKEN}`), "the slack-watch token was used");
+  assert.deepEqual(readSlack(r.answer, NOW).lists.mentions.items.map((i) => i.text), ["@you hi"]);
+});
+
+test("test says who the key belongs to, and only asks auth.test", async () => {
+  const r = await slackOwn(["test"], { own: own(), answers: { "auth.test": () => ({ ok: true, url: `${SITE}/`, user_id: ME, user: "Mia R" }) } });
+  assert.deepEqual(r.answer, { ok: true, who: "Mia R" });
+  assert.deepEqual(r.calls.map((c) => [c.method, c.http, c.token]), [["auth.test", "GET", `Bearer ${OWN_TOKEN}`]]);
+});
+
+test("test reads the draft over the saved file, keeps the saved token, and makes the draft private", async () => {
+  const WHO = { "auth.test": () => ({ ok: true, url: `${SITE}/`, user_id: ME, user: "Mia R" }) };
+  // A saved file with an id, and a draft that changes the words only: the saved token is used.
+  const r = await slackOwn(["test"], { own: own({ user: { id: ME } }), draft: { watch: { keywords: ["new"] } }, answers: WHO });
+  assert.equal(r.answer.ok, true);
+  assert.equal(r.calls.at(-1).token, `Bearer ${OWN_TOKEN}`);
+  // A typed new token wins, and its draft is made private.
+  const t = await slackOwn(["test"], { home: r.home, draft: { token: NEW_TOKEN }, draftMode: 0o644, answers: WHO });
+  assert.equal(t.answer.ok, true);
+  assert.equal(t.calls.at(-1).token, `Bearer ${NEW_TOKEN}`);
+  assert.equal(statSync(join(r.dir, "slack.draft.json")).mode & 0o777, 0o600);
+  // A draft that cannot be made private is removed and named.
+  const link = join(r.dir, "slack.draft.json");
+  spawnSync("rm", ["-f", link]);
+  symlinkSync("/dev/null", link);
+  const bad = await slackOwn(["test"], { home: r.home, answers: WHO });
+  assert.equal(bad.answer.problem, "private");
+  assert.match(slackProblem(bad.answer), /kept private/);
+  assert.ok(!existsSync(link));
+});
+
+test("a draft alone is enough to test, and a key with a line break at its end is trimmed", async () => {
+  const WHO = { "auth.test": () => ({ ok: true, url: `${SITE}/`, user_id: ME, user: "Mia R" }) };
+  const r = await slackOwn(["test"], { draft: { token: `${NEW_TOKEN}\n` }, answers: WHO });
+  assert.equal(r.answer.ok, true);
+  assert.equal(r.calls.at(-1).token, `Bearer ${NEW_TOKEN}`);
+  const saved = await slackOwn(["test"], { own: own({ token: `${OWN_TOKEN}\n` }), answers: WHO });
+  assert.equal(saved.answer.ok, true);
+  assert.equal(saved.calls.at(-1).token, `Bearer ${OWN_TOKEN}`);
+});
+
+test("a broken own file, a missing token and a refused token each have their sentence", async () => {
+  const malformed = await slackOwn(["test"], { own: "{ nope" });
+  assert.equal(malformed.answer.problem, "own-settings");
+  assert.match(slackProblem(malformed.answer), /saved settings cannot be read/);
+  const none = await slackOwn(["test"], { own: own({ token: "" }) });
+  assert.equal(none.answer.problem, "token");
+  assert.match(slackProblem(none.answer), /saved key has no token/);
+  const refused = await slackOwn(["test"], { own: own(), answers: { "auth.test": () => ({ ok: false, error: "token_revoked" }) } });
+  assert.equal(refused.answer.problem, "auth");
+  assert.match(slackProblem(refused.answer), /refused the saved token/);
+  assert.equal(slackProblem(refused.answer).includes(OWN_TOKEN), false);
 });
