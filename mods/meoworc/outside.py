@@ -26,13 +26,18 @@ late = Problem("time")  # raised when the time is up; who posts something sets `
 
 
 _WIN_SID = None
+_WINDIR = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or ((os.environ.get("SystemDrive") or "C:") + "\\Windows")
+_SYS32 = os.path.join(_WINDIR, "System32")
+# The full paths: Git's own whoami would be found first on PATH and knows no /user.
+_WHOAMI = os.path.join(_SYS32, "whoami.exe")
+_ICACLS = os.path.join(_SYS32, "icacls.exe")
 
 
 def _current_sid():
     global _WIN_SID
     if _WIN_SID is None:
         try:
-            out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+            out = subprocess.run([_WHOAMI, "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout
             m = re.search(r"S-\d+(?:-\d+)+", out)
             _WIN_SID = m.group(0) if m else ""
         except OSError:
@@ -42,7 +47,7 @@ def _current_sid():
 
 def _icacls(*args):
     try:
-        return subprocess.run(["icacls", *args], capture_output=True, text=True)
+        return subprocess.run([_ICACLS, *args], capture_output=True)  # bytes: its words differ by language
     except OSError:
         return None
 

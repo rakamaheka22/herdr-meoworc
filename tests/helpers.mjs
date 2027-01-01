@@ -73,10 +73,14 @@ export function removeFile(path) {
 /** Environment for a helper program with this home. Windows' Python reads USERPROFILE, not HOME. */
 export const homeEnv = (home, extra = {}) => ({ PATH: process.env.PATH ?? "", HOME: home, ...(WIN ? { USERPROFILE: home } : {}), ...extra });
 
+/** Windows' own programs, where Git's look-alikes on PATH cannot be found first. */
+const SYS32 = WIN ? join(process.env.SystemRoot || process.env.WINDIR || "C:\\Windows", "System32") : null;
+export const icacls = (args, options = {}) => spawnSync(WIN ? join(SYS32, "icacls.exe") : "icacls", args, { encoding: "utf8", ...options });
+const whoami = () => spawnSync(WIN ? join(SYS32, "whoami.exe") : "whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
+
 /** The current user's Windows SID (whoami prints it the same in every language). */
 export function currentSid() {
-  const r = spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
-  const m = /S-\d+(?:-\d+)+/.exec(r.stdout ?? "");
+  const m = /S-\d+(?:-\d+)+/.exec(whoami().stdout ?? "");
   return m ? m[0] : null;
 }
 
@@ -84,7 +88,7 @@ export function currentSid() {
 function windowsTrustees(path) {
   const saved = join(tmpdir(), `acl-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
   try {
-    const r = spawnSync("icacls", [path, "/save", saved], { encoding: "utf8" });
+    const r = icacls([path, "/save", saved]);
     if (r.status !== 0) return null;
     const raw = readFileSync(saved);
     const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le", 2) : raw.toString("utf8");
@@ -115,14 +119,14 @@ export const linkLoop = (path) => symlinkSync(path, path, "file");
 export function readOnlyFolder(dir) {
   if (!WIN) { chmodSync(dir, 0o500); return () => chmodSync(dir, 0o700); }
   const sid = currentSid();
-  spawnSync("icacls", [dir, "/deny", `*${sid}:(W)`], { encoding: "utf8" });
-  return () => spawnSync("icacls", [dir, "/remove:d", `*${sid}`], { encoding: "utf8" });
+  icacls([dir, "/deny", `*${sid}:(W)`]);
+  return () => icacls([dir, "/remove:d", `*${sid}`]);
 }
 
 /** A file that may not be read. Returns how to undo. */
 export function unreadableFile(path) {
   if (!WIN) { chmodSync(path, 0); return () => chmodSync(path, 0o600); }
   const sid = currentSid();
-  spawnSync("icacls", [path, "/deny", `*${sid}:(R)`], { encoding: "utf8" });
-  return () => spawnSync("icacls", [path, "/remove:d", `*${sid}`], { encoding: "utf8" });
+  icacls([path, "/deny", `*${sid}:(R)`]);
+  return () => icacls([path, "/remove:d", `*${sid}`]);
 }

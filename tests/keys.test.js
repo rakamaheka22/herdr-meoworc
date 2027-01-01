@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { WIN, homeEnv, linkLoop, privateRights, python, removeFile, withPath } from "./helpers.mjs";
+import { WIN, homeEnv, icacls, linkLoop, privateRights, python, removeFile, withPath } from "./helpers.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/keys.py", import.meta.url));
 const TOKEN = "tok-very-secret-1", SLACK_TOKEN = "xoxp-made-up-for-tests";
@@ -121,7 +120,7 @@ test("keep writes the saved file privately, merges the draft and deletes it", ()
 test("the keys folder and a new file in it stay private even in a folder that gives Users read", () => {
   const home = root();
   // Windows: the folder gives Users read, like a shared or company profile does. Elsewhere: anyone may list it.
-  if (WIN) assert.equal(spawnSync("icacls", [home, "/grant", "*S-1-5-32-545:(OI)(CI)R"], { encoding: "utf8" }).status, 0);
+  if (WIN) assert.equal(icacls([home, "/grant", "*S-1-5-32-545:(OI)(CI)R"]).status, 0);
   else chmodSync(home, 0o755);
   const first = keys(["draft", "jira"], { home });
   assert.ok(privateRights(folder(home), 0o700), "the keys folder is private");
