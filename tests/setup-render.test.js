@@ -12,14 +12,24 @@ const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento setup draw "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
 for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
-// platform.js uses Herdr's fs/promises `exists`; Node's built-in module has no such export, so the copy gets a stand-in.
-const platformCopy = join(temp, "mods/meoworc", "platform.js");
-writeFileSync(platformCopy, readFileSync(platformCopy, "utf8").replace('from "fs/promises"', 'from "./fs-standin.js"'));
+// Herdr lets a mod write only under the app home, and its fs/promises has `exists`: give the copied mods a
+// stand-in that refuses any other write or delete, as the real app does.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
-export { readdir, readFile } from "node:fs/promises";
-import { access } from "node:fs/promises";
+import { access, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+const root = () => globalThis.__herdrAppHome ?? "/app";
+const allowed = (p) => typeof p === "string" && (p === root() || p.startsWith(root() + "/"));
+const deny = (p) => { const e = new Error(Date.now ? p + " is outside every granted write root" : ""); e.code = "EACCES"; throw e; };
+export const readFile = (...a) => realReadFile(...a);
+export const readdir = (...a) => realReaddir(...a);
 export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
+export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
+export const unlink = async (p) => { if (!allowed(p)) deny(p); return realUnlink(p); };
 `);
+for (const f of readdirSync(join(temp, "mods/meoworc"))) {
+  if (!f.endsWith(".js") || f === "fs-standin.js") continue;
+  const file = join(temp, "mods/meoworc", f), code = readFileSync(file, "utf8");
+  if (code.includes('from "fs/promises"')) writeFileSync(file, code.replaceAll('from "fs/promises"', 'from "./fs-standin.js"'));
+}
 const pkg = (name, src) => {
   mkdirSync(join(temp, "node_modules", name), { recursive: true });
   writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
@@ -142,6 +152,7 @@ function world({ shared = {}, agents = AGENTS, found = { jira: null, slack: null
     return { code: 0, stdout: "", stderr: "" };
   };
   herdr.__set(state);
+  globalThis.__herdrAppHome = state.appHome; // the fs stand-in allows writes only under it
   const ctx = context();
   const setup = new Setup(ctx.cx);
   return { state, ctx, setup, async ready() { await ctx.settle(); return setup; } };
@@ -510,11 +521,17 @@ test("No removes a Test's draft file; none is left after No, after No and Yes, a
   const draftReal = join(dir, "jira.draft.json"), saved = join(dir, "jira.json"), slackDraft = join(dir, "slack.draft.json");
   writeFileSync(saved, '{"token":"saved-key-stays"}');
   writeFileSync(draftReal, "");
+  const drops = [];
   let removeCalls = 0;
   const keys = (args) => {
     const service = args[2], draft = service === "slack" ? slackDraft : draftReal, target = service === "slack" ? join(dir, "slack.json") : saved;
     if (args[1] === "draft") { writeFileSync(draft, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draft }) }; }
-    if (args[1] === "drop") { rmSync(draftReal, { force: true }); rmSync(slackDraft, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    if (args[1] === "drop") {
+      drops.push(args.slice(1));
+      if (!service || service === "jira") rmSync(draftReal, { force: true });
+      if (!service || service === "slack") rmSync(slackDraft, { force: true });
+      return { code: 0, stdout: JSON.stringify({ ok: true }) };
+    }
     if (args[1] === "keep") { writeFileSync(target, readFileSync(draft, "utf8")); rmSync(draft, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true, path: target }) }; }
     if (args[1] === "remove") { removeCalls++; rmSync(target, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
     return undefined;
@@ -537,9 +554,12 @@ test("No removes a Test's draft file; none is left after No, after No and Yes, a
   await press(ctx, tree, "jira-test");
   assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as Mia.");
   assert.ok(existsSync(draftReal), "the Test wrote its draft");
-  // No: the Test's draft goes; the saved key stays; Remove is never called.
+  // No: the Test's draft goes through keys.py (one service only); the saved key stays; Remove is never called.
+  writeFileSync(slackDraft, ""); // the other service's draft, as if its Test were running
   await press(ctx, draw(w.setup, ctx), "jira-no");
   assert.ok(!existsSync(draftReal), "No removed the draft");
+  assert.deepEqual(drops.filter((d) => d[1] === "jira"), [["drop", "jira"]], "one service's draft is dropped through keys.py");
+  assert.ok(existsSync(slackDraft), "the other service's draft is untouched");
   assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
   await press(ctx, draw(w.setup, ctx), "jira-yes");
   assert.ok(!existsSync(draftReal), "Yes after No does not bring a draft back");
@@ -594,4 +614,137 @@ test("No removes a Test's draft file; none is left after No, after No and Yes, a
   assert.ok(!existsSync(draftReal), "Finish leaves no draft behind");
   assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
   assert.equal(removeCalls, 0, "a saved key is never touched");
+});
+
+test("No says when a draft could not be removed, with one sentence and no path or key", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento setup stuck "));
+  const draftReal = join(dir, "jira.draft.json");
+  const keys = (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") return { code: 0, stdout: JSON.stringify({ ok: false, problem: "private" }) }; // as keys.py answers when it cannot remove
+    return undefined;
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await press(ctx, draw(w.setup, ctx), "jira-test");
+  assert.ok(existsSync(draftReal));
+  await press(ctx, draw(w.setup, ctx), "jira-no");
+  tree = draw(w.setup, ctx);
+  const said = byId(tree, "jira-draft-problem");
+  assert.ok(said, "the step says the draft could not be removed");
+  assert.equal(text(said), "The Test's private draft could not be removed.");
+  const all = text(tree);
+  assert.ok(!all.includes(dir) && !all.includes("meoworc") && !all.includes("not-a-real-token"), "no path and no key in the sentence");
+  assert.ok(existsSync(draftReal), "and the file is not hidden: it is still there");
+});
+
+test("a Test can be tried again at once after No, and the abandoned Test's late answer is ignored", async () => {
+  let releaseOld; const oldTest = new Promise((done) => { releaseOld = done; });
+  let tests = 0;
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py") && args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/jira.draft.json" }) };
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return { code: 0, stdout: JSON.stringify({ ok: true }) };
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) {
+        tests++;
+        return tests === 1 ? oldTest : { code: 0, stdout: JSON.stringify({ ok: true, who: "New" }) };
+      }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); }; // not settle: the old Test waits
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test"); // first Test; its answer waits
+  assert.equal(tests, 1);
+  assert.equal(text(byId(draw(w.setup, ctx), "jira-test")), "Testing…");
+  await click("jira-no");
+  assert.equal(w.setup.testing.jira, false, "Test is ready again at once");
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  let tree = draw(w.setup, ctx);
+  assert.equal(text(byId(tree, "jira-test")), "Test", "the button reads Test, not Testing…");
+  await click("jira-test"); // a second Test starts while the first still runs
+  assert.equal(tests, 2, "the second Test ran");
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
+  releaseOld({ code: 0, stdout: JSON.stringify({ ok: true, who: "Old" }) });
+  await ctx.settle();
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-tested")?.text, "Connected as New.", "the old Test's late answer is ignored");
+});
+
+test("No during the draft write leaves no draft: the Test removes what it wrote after No", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento setup race "));
+  const draftReal = join(dir, "jira.draft.json");
+  let releaseWrite; const writeGate = new Promise((done) => { releaseWrite = done; });
+  const keys = (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") { rmSync(draftReal, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      return undefined;
+    },
+    writeTextFile: async (path, text) => { await writeGate; writeFileSync(path, text); return undefined; },
+  });
+  const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(w.setup, ctx);
+  byId(tree, "jira-test").handlers.click({}, ctx.cx); // Test starts; its draft write waits
+  for (let i = 0; i < 20 && !w.setup.testing.jira; i++) await new Promise((done) => setImmediate(done));
+  await new Promise((done) => setImmediate(done));
+  byId(draw(w.setup, ctx), "jira-no").handlers.click({}, ctx.cx); // No while the write is still going
+  for (let i = 0; i < 12; i++) await new Promise((done) => setImmediate(done)); // not settle: the write waits
+  releaseWrite(); // the typed key lands in the draft after No
+  await ctx.settle();
+  assert.ok(!existsSync(draftReal), "the Test removed the draft it wrote after No");
+});
+
+test("while the first lookup is still running the step says Looking…, not that it could not look", async () => {
+  const w = world({ lookupOk: false });
+  w.setup.step = 2;
+  let tree = draw(w.setup, w.ctx);
+  assert.match(text(tree), /Looking…/);
+  assert.doesNotMatch(text(tree), /could not look/);
+  await w.ready();
+  tree = draw(w.setup, w.ctx);
+  assert.match(text(tree), /Meoworc could not look for a Jira connection\. Choose No or Yes\./);
+  assert.doesNotMatch(text(tree), /Looking…/);
+});
+
+test("the fs stand-in refuses writes and deletes outside the app home, as Herdr does", async () => {
+  const fs = await import(pathToFileURL(join(temp, "mods/meoworc/fs-standin.js")).href);
+  const app = mkdtempSync(join(tmpdir(), "bento app home "));
+  const out = join(mkdtempSync(join(tmpdir(), "bento outside ")), "note.md");
+  const before = globalThis.__herdrAppHome;
+  globalThis.__herdrAppHome = app;
+  try {
+    await fs.writeFile(join(app, "ok.txt"), "fine");
+    await assert.rejects(fs.writeFile(out, "no"), /outside every granted write root/);
+    writeFileSync(out, "keep");
+    await assert.rejects(fs.unlink(out), /outside every granted write root/);
+    assert.ok(existsSync(out), "the outside file was not deleted");
+    await fs.unlink(join(app, "ok.txt")); // under the app home it works
+  } finally {
+    globalThis.__herdrAppHome = before;
+  }
 });

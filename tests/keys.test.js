@@ -195,6 +195,22 @@ test("slack keep merges over the saved settings, and a token file that cannot be
   assert.ok(!existsSync(link));
 });
 
+test("drop of one service deletes only that draft, and touches no saved key", () => {
+  const home = root();
+  put(home, "jira.json", { url: "https://team.atlassian.net", username: "mia", token: TOKEN });
+  put(home, "slack.json", { token: SLACK_TOKEN, watch: { keywords: [] } });
+  keys(["draft", "jira"], { home });
+  keys(["draft", "slack"], { home });
+  assert.equal(keys(["drop", "jira"], { home }).ok, true);
+  assert.ok(!existsSync(join(folder(home), "jira.draft.json")));
+  assert.ok(existsSync(join(folder(home), "slack.draft.json")), "the other service's draft stays");
+  assert.ok(existsSync(join(folder(home), "jira.json")) && existsSync(join(folder(home), "slack.json")), "saved keys stay");
+  assert.equal(keys(["drop", "slack"], { home }).ok, true);
+  assert.ok(!existsSync(join(folder(home), "slack.draft.json")));
+  assert.ok(existsSync(join(folder(home), "jira.json")) && existsSync(join(folder(home), "slack.json")));
+  assert.notEqual(keys(["drop", "other"], { home }).ok, true);
+});
+
 test("drop deletes both drafts and leaves the saved files", () => {
   const home = root();
   put(home, "jira.json", { url: "https://team.atlassian.net", username: "mia", token: TOKEN });

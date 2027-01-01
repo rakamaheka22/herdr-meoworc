@@ -1,6 +1,5 @@
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { unlink } from "fs/promises";
 import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, writeTextFile } from "herdr";
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
@@ -18,6 +17,7 @@ const TITLES = { folder: "Folder", agents: "Agents", jira: "Jira", slack: "Slack
 const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
 const PY_URL = "https://www.python.org/downloads/";
+const DRAFT_NOT_REMOVED = "The Test's private draft could not be removed.";
 
 const keysScript = () => slash(`${appHome()}/mods/meoworc/keys.py`);
 
@@ -60,8 +60,8 @@ export class Setup {
     this.lead = null;
     this.worker = null;
     this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
-    // Seeded at once from a saved choice or a source already found (a 1.0.0 user sees Yes);
-    // unknown counts as No until findServices() answers and fills the untouched switches.
+    // Seeded at once from a saved choice or a source already found (a 1.0.0 user sees Yes). The value is
+    // only a seed for untouched switches; switchState() decides what is shown ("on", "off" or not known).
     this.switches = initialSwitches(setup(), found());
     this.loaded = false;
     this.loadPromise = new Promise((resolve) => { this.markLoaded = resolve; });
@@ -70,7 +70,7 @@ export class Setup {
     this.tested = { jira: null, slack: null }; // { ok, sentence }
     this.testing = { jira: false, slack: false };
     this.testRun = { jira: 0, slack: 0 }; // grows when a running Test's answer no longer counts
-    this.testDraft = { jira: null, slack: null }; // the draft file a Test made, to remove on No
+    this.draftProblem = { jira: "", slack: "" }; // one sentence when a Test's draft could not be removed
     this.py = true;
     this.git = null;
     this.arm = null;
@@ -188,10 +188,30 @@ export class Setup {
     cx.notify();
   }
 
-  async dropTestDraft(service) {
-    const path = this.testDraft[service];
-    this.testDraft[service] = null;
-    if (path) await unlink(path).catch(() => {}); // gone already is fine
+  /** Removes one service's draft through keys.py: a mod may write only under the app home, never in
+   *  ~/.config/meoworc. Never touches the other service's draft or a saved key. When it cannot be
+   *  removed, the step says so in one sentence (no path, no key) and the failure is not hidden. */
+  async dropDraft(service) {
+    let gone = false;
+    try { const r = await keys("drop", service); gone = r?.ok !== false; } catch { gone = false; }
+    if (gone) this.draftProblem[service] = "";
+    else this.draftProblem[service] = DRAFT_NOT_REMOVED;
+    return gone;
+  }
+
+  /** The No / Yes switch. No stops a running Test from answering, lets a new Test start at once, clears
+   *  what was typed and removes that service's draft through keys.py; a saved key is never touched. */
+  choose(service, value, cx) {
+    if (!value) {
+      this.testRun[service] = (this.testRun[service] ?? 0) + 1; // a Test still running no longer counts
+      this.testing[service] = false; // Test is ready again now
+      if (this.state.activity === "test") this.state = setupStep(this.state, "end");
+      this.clearService(service); this.replace[service] = false; this.ownMode[service] = false;
+      cx.spawn(async (cx) => { await this.dropDraft(service); cx.notify(); });
+    }
+    this.switches[service] = { value, touched: true };
+    this.tested[service] = null; // an answer was about the fields as they were
+    this.error = ""; cx.notify();
   }
 
   async test(service, cx) {
@@ -203,13 +223,13 @@ export class Setup {
     this.state = next;
     this.testing[service] = true;
     this.tested[service] = null;
+    this.draftProblem[service] = "";
     const run = ++this.testRun[service];
     const live = () => this.testRun[service] === run; // No pressed since: the answer does not count, its draft goes
     cx.notify();
     const task = (async () => {
       try {
         const made = await keys("draft", service);
-        if (made?.ok !== false && made?.path) this.testDraft[service] = made.path;
         if (!live()) return;
         if (made?.ok === false) {
           this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
@@ -228,7 +248,14 @@ export class Setup {
         // A raw error's text may hold anything, even a typed key: never show it.
         if (live()) this.tested[service] = { ok: false, sentence: testFailed(service) };
       } finally {
-        if (!live()) await this.dropTestDraft(service); // No came while the Test ran: no draft, no answer
+        if (!live()) {
+          // No came (or a newer Test started): remove this service's draft, also when it was written after
+          // No, and leave a newer Test's state alone. A saved key is never touched.
+          await this.dropDraft(service);
+          if (this.state.closed) await dropDrafts();
+          cx.notify();
+          return;
+        }
         this.testing[service] = false;
         this.state = setupStep(this.state, "end");
         if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
@@ -410,19 +437,7 @@ export class Setup {
     const state = this.serviceState(service);
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
       .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
-      .on_click((_e, cx) => {
-        if (!value) {
-          // No: a Test still running must not answer afterwards, and its draft file goes.
-          this.testRun[service] = (this.testRun[service] ?? 0) + 1;
-          this.clearService(service); this.replace[service] = false; this.ownMode[service] = false;
-          const draft = this.testDraft[service];
-          this.testDraft[service] = null;
-          if (draft) cx.spawn(async () => { await unlink(draft).catch(() => {}); }); // gone already is fine
-        }
-        this.switches[service] = { value, touched: true };
-        this.tested[service] = null; // an answer was about the fields as they were
-        this.error = ""; cx.notify();
-      }).child(text);
+      .on_click((_e, cx) => this.choose(service, value, cx)).child(text);
     return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
       .child(seg("No", state === "off", false)).child(seg("Yes", state === "on", true));
   }
@@ -461,7 +476,9 @@ export class Setup {
     const state = this.serviceState("jira"), on = state === "on", mode = this.mode("jira");
     return v_flex().gap(10)
       .child(this.switchRow("jira"))
-      .when(state === null, (el) => el.child(note("Meoworc could not look for a Jira connection. Choose No or Yes.")))
+      .when(state === null && !this.loaded, (el) => el.child(note("Looking…")))
+      .when(state === null && this.loaded, (el) => el.child(note("Meoworc could not look for a Jira connection. Choose No or Yes.")))
+      .when(Boolean(this.draftProblem.jira), (el) => el.child(div().id("jira-draft-problem").text_size(12.5).font_medium().child(this.draftProblem.jira)))
       .when(state === "off", (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
@@ -483,7 +500,9 @@ export class Setup {
     const state = this.serviceState("slack"), on = state === "on", mode = this.mode("slack");
     return v_flex().gap(10)
       .child(this.switchRow("slack"))
-      .when(state === null, (el) => el.child(note("Meoworc could not look for a Slack connection. Choose No or Yes.")))
+      .when(state === null && !this.loaded, (el) => el.child(note("Looking…")))
+      .when(state === null && this.loaded, (el) => el.child(note("Meoworc could not look for a Slack connection. Choose No or Yes.")))
+      .when(Boolean(this.draftProblem.slack), (el) => el.child(div().id("slack-draft-problem").text_size(12.5).font_medium().child(this.draftProblem.slack)))
       .when(state === "off", (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
