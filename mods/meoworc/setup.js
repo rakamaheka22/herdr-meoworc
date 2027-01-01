@@ -1,78 +1,486 @@
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { checking, closeOverlay, home, openOverlay, props } from "herdr";
+import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, writeTextFile } from "herdr";
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
-import { createHarness, obsidianVaults, pickVault } from "./harness.js";
-import { pill } from "./ui.js";
+import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { findServices, found, tools } from "./services.js";
+import { jiraProblem } from "./jira-model.js";
+import { slackProblem } from "./slack-model.js";
+import { openLink, pill, startSteps, TextBox } from "./ui.js";
+import { ask, openCoordinator } from "./coordinator.js";
 
-export const openSetup = () =>
-  openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 440, props: { part: "setup" } });
+const STEPS = ["folder", "agents", "jira", "slack"];
+const TITLES = { folder: "Folder", agents: "Agents", jira: "Jira", slack: "Slack" };
+const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
+const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
+const PY_URL = "https://www.python.org/downloads/";
 
-/** Asks where the coordinator's notes go. */
+const keysScript = () => `${appHome()}/mods/meoworc/keys.py`;
+
+/** Runs one keys.py command. Prints no token; a token never goes into a command. */
+async function keys(...args) {
+  const r = await exec("python3", [keysScript(), ...args], { timeout: 15_000 });
+  return JSON.parse(r.stdout);
+}
+/** Deletes old drafts; never throws. */
+const dropDrafts = () => (checking() ? Promise.resolve() : keys("drop").catch(() => {}));
+
+/** Opens the setup dialog: four steps in one dialog. Drops a draft left by a crash first. */
+export const openSetup = () => {
+  dropDrafts();
+  return openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 540, height: 600, props: { part: "setup" } });
+};
+
+const field = (state) => Input.new(state).h(40).px(14).items_center().rounded(14).bg(C.soft).text_size(13.5).text_color(C.charcoal);
+const label = (text) => div().text_size(12).text_color(C.label).child(text);
+const note = (text) => div().text_size(12.5).text_color(C.label).child(text);
+
+/** The setup: folder, agents, Jira, Slack, with Back and Next. Keys are only written by Finish or by Test. */
 export class Setup {
   constructor(cx) {
-    this.vaults = [];
-    this.vault = null;
+    this.step = 0;
     this.error = "";
-    this.busy = false;
-    this.name = InputState.new({ value: "AI Harness", placeholder: "Folder name" });
-    this.name.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
-    this.name.on("submit", (_e, cx) => cx.spawn(async (cx) => this.create(cx)));
-    if (checking()) return;
-    this.name.focus();
+    this.state = { activity: null, closed: false, finished: false };
+    this.task = null;
+    this.after = null; // "start" | "install" after the first Finish; null before
+    this.startError = "";
+    this.busySend = false;
+    this.hadFolder = Boolean(harness()?.folder); // taken when the dialog opens
+    this.currentFolder = harness()?.folder ?? null;
+    this.folderLocked = false;
+    this.vaults = [];
+    this.vault = home();
+    this.folderName = InputState.new({ value: "Meoworc", placeholder: "Folder name" });
+    this.known = null; // agents Herdr knows; null while loading, or when the read failed
+    this.knownError = false;
+    this.lead = null;
+    this.worker = null;
+    this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
+    // Seeded at once from a saved choice or a source already found (a 1.0.0 user sees Yes);
+    // unknown counts as No until findServices() answers and fills the untouched switches.
+    this.switches = initialSwitches(setup(), found());
+    this.loaded = false;
+    this.loadPromise = new Promise((resolve) => { this.markLoaded = resolve; });
+    this.ownMode = { jira: false, slack: false }; // "Use a key of its own instead" for an outside source
+    this.replace = { jira: false, slack: false }; // Replace on a saved key
+    this.tested = { jira: null, slack: null }; // { ok, sentence }
+    this.testing = { jira: false, slack: false };
+    this.py = true;
+    this.jiraUrl = InputState.new({ value: "", placeholder: "team.atlassian.net" });
+    this.jiraUser = InputState.new({ value: "", placeholder: "you@example.com" });
+    this.jiraToken = InputState.new({ value: "", placeholder: "API token" });
+    this.jiraToken.set_masked(true);
+    this.slackToken = InputState.new({ value: "", placeholder: "xoxp-…" });
+    this.slackToken.set_masked(true);
+    this.slackWords = InputState.new({ value: "", placeholder: "Words to watch for, separated by commas" });
+    this.firstBox = new TextBox("What should C.A.T do first?", (cx) => this.sendFirst(cx));
+    for (const [service, state] of [["jira", this.jiraUrl], ["jira", this.jiraUser], ["jira", this.jiraToken], ["slack", this.slackToken], ["slack", this.slackWords]]) {
+      state.on("change", (_e, cx) => { this.error = ""; if (this.tested[service]) this.tested = editedTest(this.tested, service); cx.notify(); });
+    }
+    this.folderName.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
+    if (checking()) { this.loaded = true; this.markLoaded(); return; }
     cx.spawn(async (cx) => {
-      this.vaults = await obsidianVaults();
-      this.vault = this.vaults[0] ?? null;
-      cx.notify();
+      try {
+        this.vaults = await obsidianVaults();
+        try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
+        const saved = setup(), knownList = this.known ?? [];
+        this.lead = chosenAgent("lead", saved, knownList)?.key ?? null;
+        this.worker = chosenAgent("worker", saved, knownList)?.key ?? null;
+        if (this.currentFolder) {
+          const choice = folderChoice(this.currentFolder, await folderExists(this.currentFolder));
+          this.folderLocked = choice.locked;
+          if (!choice.locked && this.currentFolder.includes("/")) {
+            this.vault = this.currentFolder.slice(0, this.currentFolder.lastIndexOf("/"));
+            this.folderName.set_value(this.currentFolder.slice(this.currentFolder.lastIndexOf("/") + 1));
+          }
+        }
+        await findServices();
+        this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
+        this.switches = applyFound(this.switches, setup(), found()); // untouched: saved choice or the source; failed lookup stays unknown
+        this.py = await exec("python3", ["--version"]).then((r) => r.code === 0).catch(() => false);
+      } finally {
+        this.loaded = true;
+        this.markLoaded();
+        cx.notify();
+      }
     });
   }
 
-  async other(cx) {
-    const folder = await pickVault();
-    if (!folder) return;
-    if (!this.vaults.includes(folder)) this.vaults = [...this.vaults, folder];
-    this.vault = folder;
+  clearInputs() {
+    for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords]) state.set_value("");
+  }
+
+  /** Empties what was typed for one service: its token never stays in an input after it is done with. */
+  clearService(service) {
+    const states = service === "jira" ? [this.jiraUrl, this.jiraUser, this.jiraToken] : [this.slackToken, this.slackWords];
+    for (const state of states) state.set_value("");
+  }
+
+  /** Cancel: refused while Finish runs; drops drafts at once. It saves nothing: the top bar already
+   *  saved "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
+  async cancel() {
+    const next = setupStep(this.state, "cancel");
+    if (!next) return; // a Finish is running
+    this.state = next;
+    this.clearInputs();
+    const plan = closePlan(this.state);
+    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // at once, never after a Test
+    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
+    await dropping;
+    if (plan.dropAgain) await dropDrafts(); // a Test that ended after the first drop leaves nothing
+    closeOverlay(props().overlay);
+  }
+
+  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one,
+   *  and needs none. A running Finish settles its own drafts; otherwise drafts go at once, and a
+   *  Test that ends later drops again. "closed" was saved when the top bar opened the setup by itself. */
+  async close() {
+    if (this.state.closed && !this.state.activity) return;
+    this.state = setupStep(this.state, "close");
+    this.clearInputs();
+    const plan = closePlan(this.state);
+    if (plan.wait === "finish" && this.task) { await this.task.catch(() => {}); return; }
+    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // started now: cleanup has little time
+    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
+    await dropping;
+    if (plan.dropAgain) await dropDrafts();
+  }
+
+  on(service) { return this.switches[service].value; }
+
+  fieldsOf(service) {
+    return service === "jira"
+      ? { url: this.jiraUrl.value(), username: this.jiraUser.value(), token: this.jiraToken.value() }
+      : { token: this.slackToken.value(), words: this.slackWords.value() };
+  }
+
+  mode(service) {
+    if (this.ownMode[service]) return "fields";
+    const source = this.sources[service];
+    if (source === "own") return this.replace[service] ? "fields" : "saved";
+    return source ? "external" : "fields";
+  }
+
+  async remove(service, cx) {
+    await keys("remove", service).catch(() => null);
+    this.replace[service] = false;
+    this.ownMode[service] = false;
+    this.tested[service] = null;
+    this.clearService(service);
+    await findServices(); // where the sources are now, after the key is gone
+    const step = removeStep({ jira: found()?.jira ?? null, slack: found()?.slack ?? null }, service);
+    this.sources = step.sources;
+    this.switches[service] = { value: step.on, touched: true }; // No only when no other source is left
+    cx.notify();
+  }
+
+  async test(service, cx) {
+    const next = setupStep(this.state, "test");
+    if (!next) return; // busy or closed
+    const fields = this.fieldsOf(service);
+    const missing = testMissing(service, { fields, source: this.sources[service], own: this.ownMode[service] });
+    if (missing) { this.tested[service] = { ok: false, sentence: missing }; cx.notify(); return; }
+    this.state = next;
+    this.testing[service] = true;
+    this.tested[service] = null;
+    cx.notify();
+    const task = (async () => {
+      try {
+        const made = await keys("draft", service);
+        if (made?.ok === false) {
+          this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
+          return;
+        }
+        // The typed key goes straight into its private draft file: never into shared state or a command.
+        await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
+        const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
+        const answer = JSON.parse(r.stdout);
+        this.tested[service] = answer.ok
+          ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
+          : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
+      } catch {
+        // A raw error's text may hold anything, even a typed key: never show it.
+        this.tested[service] = { ok: false, sentence: testFailed(service) };
+      } finally {
+        this.testing[service] = false;
+        this.state = setupStep(this.state, "end");
+        if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
+        cx.notify();
+      }
+    })();
+    this.task = task;
+    await task;
+  }
+
+  async finish(cx) {
+    if (!this.loaded) {
+      // The first lookup (sources, folder, agents) is still on its way: Finish waits for it rather than save a guess.
+      if (this.loading) return;
+      this.loading = true;
+      try { await this.loadPromise; } finally { this.loading = false; }
+      if (this.state.closed || this.state.activity) return;
+      this.switches = applyFound(this.switches, setup(), found());
+      cx.notify();
+    }
+    const next = setupStep(this.state, "finish");
+    if (!next) return; // already finishing, or closed
+    const fields = { jira: this.fieldsOf("jira"), slack: this.fieldsOf("slack") };
+    const choices = finishSwitches(this.switches, setup(), found()); // unknown stays null: not saved as No
+    const missing = setupMissing({
+      jira: { on: choices.jira, fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
+      slack: { on: choices.slack, fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
+    });
+    if (missing) {
+      this.step = STEPS.indexOf(missing.at);
+      this.error = missing.problem;
+      cx.notify();
+      return;
+    }
+    this.state = next;
     this.error = "";
     cx.notify();
+    const task = this.runFinish(fields, choices, cx);
+    this.task = task;
+    await task;
   }
 
-  async create(cx) {
-    if (this.busy || !this.vault) return;
-    this.busy = true;
-    cx.notify();
+  async runFinish(fields, choices, cx) {
     try {
-      await createHarness(this.vault, this.name.value());
-      closeOverlay(props().overlay);
-    } catch (e) {
-      this.error = e.message;
+      const io = {
+        draft: (service) => keys("draft", service),
+        write: (path, text) => writeTextFile(path, text, ""),
+        keep: (service) => keys("keep", service),
+        drop: () => keys("drop"),
+        makeFolder: async (vault, name) => {
+          try { return { ok: true, folder: await createHarness(vault, name) }; } catch (e) { return { ok: false, problem: e.message }; }
+        },
+        saveChoices: async (choices) => { setShared("meoworc.setup", choices); },
+        noteAgents: (folder) => noteAgents(folder),
+      };
+      const folder = folderToMake({ folderLocked: this.folderLocked, currentFolder: this.currentFolder, vault: this.vault, name: this.folderName.value() });
+      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: choices.jira, fields: fields.jira }, slack: { on: choices.slack, fields: fields.slack } }, io);
+      if (r.problem) {
+        await dropDrafts(); // no draft is left behind by a Finish that failed
+        this.step = STEPS.indexOf(r.at);
+        this.error = r.problem;
+        return;
+      }
+      this.clearInputs(); // the typed keys are no longer needed in the inputs
+      await findServices(); // nothing waits for a restart
+      this.state = setupStep(this.state, "done");
+      const after = endsWith(this.hadFolder, closingAgent(this.known, this.knownError, this.lead));
+      if (this.state.closed || after === "close") { closeOverlay(props().overlay); return; }
+      this.after = after; // after the first setup: show how to start with C.A.T
+      this.startError = "";
+    } finally {
+      this.state = setupStep(this.state, "end");
+      cx.notify();
     }
-    this.busy = false;
+  }
+
+  /** "Send and open C.A.T": saves what the person wrote first, then opens C.A.T; an empty box only opens it. */
+  sendFirst(cx) {
+    if (this.busySend) return;
+    this.busySend = true;
+    this.startError = "";
     cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await sendStart(this.firstBox.value, { ask });
+      if (!r.sent) { this.startError = r.problem; this.busySend = false; cx.notify(); return; } // the text stays
+      this.firstBox.value = "";
+      this.busySend = false;
+      this.later();
+      await openCoordinator();
+    });
   }
 
-  option(path) {
-    const on = path === this.vault;
-    return h_flex().id(`vault-${path}`).flex_none().h(40).px(12).gap(10).items_center().rounded(14).bg(on ? C.lime : C.soft).cursor_pointer()
-      .accessibility_label(`${path}${on ? ", chosen" : ""}`).tooltip(path).on_click((_e, cx) => { this.vault = path; this.error = ""; cx.notify(); })
-      .child(div().flex_none().text_size(13.5).font_medium().child(path.split("/").pop()))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.charcoal : C.label).child(shortFolder(path, home())));
+  /** Closes the closing screen without opening C.A.T. */
+  later() {
+    this.state = setupStep(this.state, "close");
+    this.clearInputs();
+    closeOverlay(props().overlay);
   }
 
-  render() {
-    const label = (text) => div().text_size(12).text_color(C.label).child(text);
-    return v_flex().size_full().p(22).gap(12).rounded(22).bg(C.card).text_color(C.charcoal)
-      .child(div().text_size(20).font_semibold().child("Where should notes go?"))
-      .child(div().text_size(13).text_color(C.label).child("Plans, questions and what your agents learn are kept in one new folder in your vault. Your own notes are left alone."))
-      .child(label("Vault"))
-      .child(v_flex().id("vaults").flex_1().min_h(0).gap(6).overflow_y_scrollbar().mode("hover").children(this.vaults.map((v) => this.option(v)))
-        .child(h_flex().id("vault-other").flex_none().h(36).px(12).items_center().rounded(14).cursor_pointer().hover((s) => s.bg(C.soft))
-          .text_size(13).on_click((_e, cx) => cx.spawn(async (cx) => this.other(cx))).child("Choose another folder…")))
-      .child(label("New folder in it"))
-      .child(Input.new(this.name).h(40).px(14).items_center().rounded(14).bg(C.soft).text_size(13.5).text_color(C.charcoal))
-      .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).font_medium().child(this.error)))
-      .child(h_flex().flex_none().justify_end().gap(8)
-        .child(pill("setup-cancel", "Cancel", { bg: C.soft, fg: C.charcoal, onClick: () => closeOverlay(props().overlay) }))
-        .child(pill("setup-create", this.busy ? "Creating…" : "Create folder", { bg: this.vault ? C.charcoal : C.muted, fg: C.card, onClick: (_e, cx) => cx.spawn(async (cx) => this.create(cx)) })));
+  choice(id, text, sub, on, onClick) {
+    return h_flex().id(id).flex_none().h(40).px(12).gap(10).items_center().rounded(14).bg(on ? C.lime : C.soft).cursor_pointer()
+      .accessibility_label(`${text}${on ? ", chosen" : ""}`).on_click(onClick)
+      .child(div().flex_none().text_size(13.5).font_medium().child(text))
+      .when(Boolean(sub), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.charcoal : C.label).child(sub)));
+  }
+
+  link(id, text, url) {
+    return h_flex().id(id).flex_none().cursor_pointer().accessibility_label(text).on_click((_e, cx) => openLink(url, cx))
+      .child(div().text_size(12.5).text_color(C.link).underline().child(text));
+  }
+
+  folderStep(cx) {
+    if (this.folderLocked) {
+      return v_flex().flex_none().gap(8)
+        .child(note("These notes are kept in"))
+        .child(div().text_size(14).font_medium().child(shortFolder(this.currentFolder, home())))
+        .child(note("A folder that is already set up is never moved or renamed."));
+    }
+    const vaults = this.vaults.filter((v) => v !== home());
+    const homeOn = this.vault === home();
+    return v_flex().gap(10)
+      .child(label("Where should the notes go?"))
+      .child(v_flex().gap(6)
+        .child(this.choice("folder-home", "~/Meoworc", "Made in your home folder.", homeOn, (_e, cx) => { this.vault = home(); this.folderName.set_value("Meoworc"); this.error = ""; cx.notify(); }))
+        .children(vaults.map((v) => this.choice(`folder-${v}`, v.split("/").pop(), shortFolder(v, home()), this.vault === v, (_e, cx) => { this.vault = v; this.error = ""; cx.notify(); })))
+        .child(h_flex().id("folder-other").flex_none().h(36).px(12).items_center().rounded(14).cursor_pointer().hover((s) => s.bg(C.soft))
+          .accessibility_label("Choose another folder…").text_size(13).on_click((_e, cx) => cx.spawn(async (cx) => {
+            const folder = await pickVault();
+            if (!folder) return;
+            if (!this.vaults.includes(folder)) this.vaults = [...this.vaults, folder];
+            this.vault = folder;
+            this.error = "";
+            cx.notify();
+          })).child("Choose another folder…")))
+      .child(label("Folder name"))
+      .child(field(this.folderName))
+      .child(note(this.vault === home()
+        ? `New folder: ${shortFolder(`${home()}/${this.folderName.value().trim() || "Meoworc"}`, home())}. Your own notes are left alone.`
+        : `A new folder is made in ${shortFolder(this.vault, home())}. Your own notes are left alone.`));
+  }
+
+  agentList(role) {
+    const installed = (this.known ?? []).filter((a) => a.installed);
+    const chosen = role === "lead" ? this.lead : this.worker;
+    return v_flex().flex_none().gap(4).children(installed.map((a) => this.choice(`${role}-${a.key}`, a.name, null, chosen === a.key, (_e, cx) => {
+      if (role === "lead") this.lead = a.key; else this.worker = a.key;
+      this.error = "";
+      cx.notify();
+    })));
+  }
+
+  agentName(key) {
+    return (this.known ?? []).find((a) => a.key === key)?.name ?? key;
+  }
+
+  missingAgent(key) {
+    if (!key) return null;
+    const a = (this.known ?? []).find((x) => x.key === key);
+    return !a ? key : a.installed ? null : a.name;
+  }
+
+  agentsStep(cx) {
+    const state = agentsState(this.known, this.knownError);
+    if (state === "error") return v_flex().gap(8).child(note("The agents on this computer could not be read. You can go on and finish the other steps."));
+    if (state === "loading") return v_flex().gap(8).child(note("Reading which agents are installed…"));
+    if (state === "none") return v_flex().gap(8).child(note("No agent is installed. Install one first, such as Claude Code or OpenCode. You can go on and finish the other steps."));
+    const missingLead = this.missingAgent(this.lead), missingWorker = this.missingAgent(this.worker);
+    return v_flex().gap(10)
+      .child(label("C.A.T, your coordinator"))
+      .when(Boolean(missingLead), (el) => el.child(div().text_size(12.5).font_medium().child(`${missingLead} is not installed any more. Choose another agent for C.A.T.`)))
+      .child(this.agentList("lead"))
+      .when(Boolean(this.lead) && this.lead !== "claude" && !missingLead, (el) => el.child(div().text_size(12.5).child(`These limits are only instructions in ${this.agentName(this.lead)}. It follows your own permission settings for it.`)))
+      .child(label("Workers"))
+      .when(Boolean(missingWorker), (el) => el.child(div().text_size(12.5).font_medium().child(`${missingWorker} is not installed any more. Choose another agent for workers.`)))
+      .child(this.agentList("worker"));
+  }
+
+  switchRow(service) {
+    const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
+      .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
+      .on_click((_e, cx) => { this.switches[service] = { value, touched: true }; if (!value) this.clearService(service); this.error = ""; cx.notify(); }).child(text);
+    return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
+      .child(seg("No", this.on(service) === false, false)).child(seg("Yes", this.on(service) === true, true));
+  }
+
+  testedLine(service) {
+    const t = this.tested[service];
+    if (!t) return null;
+    return div().id(`${service}-tested`).text_size(12.5).font_medium().child(t.sentence);
+  }
+
+  externalStep(service, connected, ownNote) {
+    return v_flex().flex_none().gap(8)
+      .child(note(connected))
+      .child(pill(`${service}-own`, "Use a key of its own instead", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => { this.ownMode[service] = true; this.error = ""; cx.notify(); } }))
+      .child(note(ownNote));
+  }
+
+  savedStep(service, cx) {
+    return v_flex().flex_none().gap(8)
+      .child(note("Saved."))
+      .child(h_flex().gap(8)
+        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => { this.clearService(service); this.replace[service] = true; this.tested[service] = null; this.error = ""; cx.notify(); } }))
+        .child(pill(`${service}-remove`, "Remove", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)) })));
+  }
+
+  toolNotes() {
+    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child("python3 is not installed. Meoworc needs it for Jira and Slack."), this.link("jira-py-link", "Where to get python3", PY_URL)];
+    if (tools()?.uvx === false) return [div().flex_none().text_size(12.5).font_medium().child("uvx is not installed. Jira needs it to start its helper."), this.link("jira-uvx-link", "Where to get uvx", UV_URL)];
+    return [];
+  }
+
+  jiraStep(cx) {
+    if (!this.on("jira")) return v_flex().flex_none().gap(8).child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off."));
+    const mode = this.mode("jira");
+    return v_flex().gap(10)
+      .when(mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
+      .when(mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
+      .when(mode === "fields", (el) => el.child(v_flex().gap(8)
+        .child(label("Site address"))
+        .child(field(this.jiraUrl))
+        .child(label("Email"))
+        .child(field(this.jiraUser))
+        .child(label("API token"))
+        .child(field(this.jiraToken))
+        .child(this.link("jira-token-link", "Where Atlassian makes API tokens", TOKEN_URL))
+        .child(h_flex().flex_none().gap(10).items_center()
+          .child(pill("jira-test", this.testing.jira ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("jira", cx)) }))
+          .when(Boolean(this.testedLine("jira")), (el) => el.child(this.testedLine("jira") ?? div())))))
+      .children(this.toolNotes());
+  }
+
+  slackStep(cx) {
+    if (!this.on("slack")) return v_flex().flex_none().gap(8).child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off."));
+    const mode = this.mode("slack");
+    return v_flex().gap(10)
+      .when(mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
+      .when(mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
+      .when(mode === "fields", (el) => el.child(v_flex().gap(8)
+        .child(label("User token"))
+        .child(field(this.slackToken))
+        .child(label("Words to watch for (optional)"))
+        .child(field(this.slackWords))
+        .child(note("It needs search:read, the history and read permissions of the channels you watch, usergroups:read and users:read."))
+        .child(note("If this is a work Slack, check that its rules allow this."))
+        .child(h_flex().flex_none().gap(10).items_center()
+          .child(pill("slack-test", this.testing.slack ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("slack", cx)) }))
+          .when(Boolean(this.testedLine("slack")), (el) => el.child(this.testedLine("slack") ?? div())))));
+  }
+
+  render(cx) {
+    if (this.after) {
+      this.firstBox.typing.begin();
+      return v_flex().size_full().min_h(0).p(22).gap(12).rounded(22).bg(C.card).text_color(C.charcoal)
+        .child(v_flex().id("setup-body").flex_1().min_h(0).overflow_y_scrollbar().mode("hover")
+          .child(startSteps({
+            mode: "after", box: this.firstBox, error: this.startError, busy: this.busySend, install: this.after === "install",
+            onSend: (_e, cx) => cx.spawn(async (cx) => this.sendFirst(cx)),
+            onLater: () => this.later(),
+          })));
+    }
+    const step = STEPS[this.step];
+    const body = step === "folder" ? this.folderStep(cx) : step === "agents" ? this.agentsStep(cx) : step === "jira" ? this.jiraStep(cx) : this.slackStep(cx);
+    const last = this.step === STEPS.length - 1;
+    return v_flex().size_full().min_h(0).p(22).gap(12).rounded(22).bg(C.card).text_color(C.charcoal)
+      .child(h_flex().flex_none().items_center().gap(10)
+        .child(div().flex_1().text_size(20).font_semibold().child("Set up Meoworc"))
+        .child(div().flex_none().text_size(12).text_color(C.label).child(`${this.step + 1} of 4 · ${TITLES[step]}`)))
+      .child(v_flex().id("setup-body").flex_1().min_h(0).gap(10).overflow_y_scrollbar().mode("hover").child(body))
+      .when(Boolean(this.error), (el) => el.child(div().id("setup-error").flex_none().text_size(12.5).font_medium().child(this.error)))
+      .child(h_flex().flex_none().justify_between().gap(8)
+        .child(pill("setup-cancel", "Cancel", { bg: C.soft, fg: C.charcoal, onClick: () => this.cancel() }))
+        .child(h_flex().flex_none().gap(8)
+          .when(this.step > 0, (el) => el.child(pill("setup-back", "Back", { bg: C.soft, fg: C.charcoal, onClick: (_e, cx) => { this.step -= 1; this.error = ""; cx.notify(); } })))
+          .child(pill("setup-next", last ? (this.state.activity === "finish" ? "Finishing…" : "Finish") : "Next", {
+            bg: C.charcoal, fg: C.card, hover: C.charcoalRaised,
+            onClick: (_e, cx) => { if (last) cx.spawn(async (cx) => this.finish(cx)); else { this.step += 1; this.error = ""; cx.notify(); } },
+          }))));
   }
 }

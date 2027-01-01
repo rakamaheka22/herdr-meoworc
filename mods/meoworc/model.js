@@ -1,6 +1,7 @@
 // Counts, recorded history, ordering and geometry. Imports nothing from Herdr, so Node can test it.
 
 import { LEAD } from "./names.js";
+import { chosenAgent } from "./setup-model.js";
 
 const DAYS_KEPT = 14;
 const BUCKETS = 12; // two hours each
@@ -248,8 +249,23 @@ export const localSpace = (spaces) => {
 };
 
 /** `h` is what is saved about the coordinator, `program` what its terminal runs, or null without one.
- *  `--continue` ends at once without an earlier conversation, so that start must have been seen alive. */
-export const coordinatorPlan = (h, program) => ({ show: Boolean(program && !program.shell), again: Boolean(h.talked && h.seen) });
+ *  `lead` is the agent chosen for C.A.T. `--continue` ends at once without an earlier conversation,
+ *  so that start must have been seen alive; only Claude Code keeps conversations across starts. */
+export const coordinatorPlan = (h, program, lead = "claude") => ({
+  show: Boolean(program && !program.shell),
+  again: Boolean(h.talked && h.seen && lead === "claude" && (h.agent ?? "claude") === "claude"),
+});
+
+/** What the C.A.T button does, decided before anything is started.
+ *  A running coordinator, or one at a prompt (`program.shell === false`), is focused without
+ *  looking for agents. `known`: the agents Herdr knows, or null when they could not be read. */
+export function openStep({ h, program, running, saved, known }) {
+  if (running || Boolean(program && !program.shell)) return { act: "focus" };
+  if (known === null || known === undefined) return { act: "fail", problem: "agents" };
+  const lead = chosenAgent("lead", saved, known);
+  if (!lead) return { act: "install" };
+  return { act: "start", lead, again: coordinatorPlan(h, program, lead.key).again };
+}
 
 /** The rows below the menu: the coordinator has its own place above, and its space may hold nothing else. */
 export function withoutLead(rows, address) {

@@ -6,6 +6,7 @@ import { C } from "./palette.js";
 import { addresses, openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
 import { Typing } from "./model.js";
+import { EXAMPLES, FIRST_START, INSTALL } from "./setup-model.js";
 
 export const icon = (name, size, color) => svg(`mods/meoworc/icons/${name}.svg`).size(size).flex_none().text_color(color);
 
@@ -162,8 +163,8 @@ export function openInbox(key) {
   showPage("inbox");
 }
 
-/** Where links may lead. Jira and Slack add theirs once they are known. */
-export const sites = new Set(["https://github.com"]);
+/** Where links may lead. Jira and Slack add theirs once they are known; the setup's own links are here. */
+export const sites = new Set(["https://github.com", "https://id.atlassian.com", "https://docs.astral.sh", "https://www.python.org"]);
 export const canOpen = (url) => openable(url, [...sites]);
 export const openLink = (url, cx) => { if (openable(url, [...sites])) cx.open_url(url); };
 
@@ -191,3 +192,38 @@ const table = (rows, cell) => v_flex().rounded(10).overflow_hidden().border_1().
   .children(rows.slice(0, 60).map((row, y) => h_flex().items_stretch().bg(y ? C.card : C.soft).when(y > 0, (el) => el.border_t_1().border_color(C.canvas)).when(y === 0, (el) => el.font_semibold())
     .children(row.slice(0, 12).map((text, x) => div().flex_1().min_w(0).px(10).py(6).child(cell(`${y}-${x}`, text))))))
   .when(rows.length > 60, (el) => el.child(div().px(10).py(6).text_color(C.label).child(`${rows.length - 60} more rows`)));
+
+
+/** "You are set up. Meet C.A.T, your coordinator.": the three steps to start, drawn by the closing
+ *  screen of the setup and by the empty Inbox. `mode`: "after" has the box, examples and Later;
+ *  "inbox" has Open C.A.T. With no agent, it says to install one and offers no button that cannot work. */
+export function startSteps({ mode = "after", box = null, error = "", busy = false, install = false, onSend, onLater, onOpen } = {}) {
+  const steps = [
+    ["1", "Tell C.A.T a goal", "in your own words, and which project folder it is about"],
+    ["2", "Press Start", "C.A.T puts a plan in your Inbox; no worker opens before you press it"],
+    ["3", "Answer in the Inbox", "questions and finished work come there"],
+  ];
+  const after = mode === "after";
+  return v_flex().id("start-steps").gap(12).max_w(540).items_stretch()
+    .child(div().text_size(18).font_medium().child("You are set up. Meet C.A.T, your coordinator."))
+    .child(v_flex().gap(8).children(steps.map(([n, title, text]) => h_flex().gap(10).items_start()
+      .child(div().flex_none().w(18).text_size(13).font_semibold().text_color(C.label).child(n))
+      .child(v_flex().gap(1)
+        .child(div().text_size(13.5).font_medium().child(title))
+        .child(div().text_size(12.5).text_color(C.label).child(text))))))
+    .when(install, (el) => el.child(div().id("start-install").text_size(13).child(INSTALL)))
+    .when(!install && after, (el) => el.child(v_flex().gap(8)
+      .child(div().text_size(13).font_medium().child("What should C.A.T do first?"))
+      .child(box ? box.draw() : div())
+      .child(h_flex().flex_wrap().gap(6).children(EXAMPLES.map(([label, text], i) => pill(`start-example-${i}`, label, {
+        bg: C.soft, fg: C.charcoal, hover: C.canvas, height: 32, onClick: (_e, cx) => { if (box) { box.value = text; cx.notify(); } },
+      }))))
+      .child(div().text_size(12).text_color(C.label).child(FIRST_START))))
+    .when(!install && !after, (el) => el.child(div().text_size(12).text_color(C.label).child(FIRST_START)))
+    .when(Boolean(error), (el) => el.child(div().id("start-error").text_size(12.5).font_medium().child(error)))
+    .when(after, (el) => el.child(h_flex().flex_none().justify_end().gap(8)
+      .child(pill("start-later", "Later", { bg: C.soft, fg: C.charcoal, onClick: onLater }))
+      .when(!install, (e2) => e2.child(pill("start-send", busy ? "Sending…" : "Send and open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: onSend })))))
+    .when(!after && !install, (el) => el.child(h_flex().flex_none().justify_center()
+      .child(pill("start-open", "Open C.A.T", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: onOpen }))));
+}

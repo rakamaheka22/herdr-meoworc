@@ -1,11 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, keys, layout, panes, run, settings, spaces, window } from "herdr";
+import { agents, checking, keys, layout, panes, run, setShared, settings, spaces, window } from "herdr";
 import { C } from "./palette.js";
 import { paneName, shortcut } from "./model.js";
 import { crewRows } from "./crew.js";
 import { coordinator, followCoordinator } from "./coordinator.js";
-import { Cards } from "./harness.js";
+import { Cards, harness, setup } from "./harness.js";
 import { startApproved } from "./investigations.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
@@ -13,6 +13,9 @@ import { LEAD_TITLE, PAGES } from "./names.js";
 import { face } from "./avatar.js";
 import { previewOpen, togglePreview } from "./preview.js";
 import { findNode, icon, page, stop } from "./ui.js";
+import { findServices, syncSprint } from "./services.js";
+import { autoOpen } from "./setup-model.js";
+import { openSetup } from "./setup.js";
 
 const ACTIVITY_NEEDS = 1250; // px of canvas, below which the pull requests need the room more
 
@@ -23,8 +26,19 @@ const TITLES = Object.fromEntries(PAGES);
 export class TopBar {
   constructor(cx) {
     this.watch = new Watch(cx);
+    cx.spawn(async (cx) => {
+      if (checking()) return;
+      await findServices(); // once at the start: where Jira and Slack come from
+      const first = autoOpen(harness(), setup());
+      if (first) {
+        setShared("meoworc.setup", first.choices); // remembered right now: it opens by itself once
+        openSetup();
+      }
+      cx.notify();
+    });
     followCoordinator(cx);
     this.cards = new Cards(cx); // here, as this part is always on screen
+    cx.timer.every(2000, () => syncSprint()); // outside render: only applies when Jira was turned on or off
     cx.timer.every(2000, () => { startApproved(this.cards.list); });
     const tidy = () => { if (!checking()) tidyPicked().catch(() => {}); }; // the next one tries again
     cx.timer.after(5000, tidy);

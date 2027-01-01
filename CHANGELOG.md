@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+### Added
+
+- A setup in the app, opened by itself the first time and again from the Setup button: the notes folder (`~/Meoworc` by default), C.A.T's agent and the workers' agent, and Jira and Slack with No or Yes and a Test button.
+- C.A.T and workers can use any agent that Herdr knows. Without Claude Code, C.A.T's limits are only instructions, and it follows your own permission settings.
+- Jira and Slack keys of their own, kept in private files in `~/.config/meoworc`, instead of OpenCode's entry or `slack-watch`.
+- After the first setup, the first steps with C.A.T: in the dialog, and in the empty Inbox until you have talked to C.A.T once.
+
+### Changed
+
+- Jira and Slack that are off hide their parts on every page and are not asked for data. Turning one on shows everything again without a restart.
+- Uninstalling removes the saved Jira and Slack keys when Meoworc is at the default place, and says where they are when `HERDR_APP_HOME` is elsewhere.
+- The README and the guide describe the setup, the plain-text key files and what a service that is off hides.
+
 ## [1.0.0] - 2026-12-30
 
 The first release under the name Meoworc.

@@ -15,6 +15,8 @@ import { Choice } from "./split-model.js";
 import { button, openLink, page, prose, Sized, tag, TextBox } from "./ui.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
+import { services } from "./services.js";
+import { shownFor, sourceWhenOff } from "./setup-model.js";
 
 const FILTERS = { assigned: "Assigned", created: "Created by me", quiet: "Quiet 30 days" };
 const SOURCE = "meoworc.issues"; // which of the two was shown last
@@ -25,11 +27,12 @@ export class IssuesPage extends Sized {
   constructor(cx) {
     super();
     // Each source keeps its own place, and loads when it is first shown.
-    const source = (name, label, load) => ({ name, label, feed: new Feed(cx, load, () => this.source === name),
+    const source = (name, label, load) => ({ name, label, feed: new Feed(cx, load, () => this.source === name, () => name !== "jira" || services().jira !== false),
       filter: "assigned", choice: new Choice(),
     });
     this.sources = { github: source("github", "GitHub", github(issues, readIssues)), jira: source("jira", "Jira", tickets) };
-    this.source = shared(SOURCE) === "jira" ? "jira" : "github";
+    this.source = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", shownFor({ ...services() }).sources);
+    cx.timer.every(500, (cx) => this.syncSource(cx));
     this.asking = new Asking();
     this.box = new TextBox(`Tell ${LEAD} what to do with this issue`, (cx) => this.send(cx));
     this.rca = new Investigate(this.asking, () => this.box.value, (item, notice, words) => {
@@ -40,6 +43,16 @@ export class IssuesPage extends Sized {
   }
 
   get at() { return this.sources[this.source]; }
+
+  /** Jira off: GitHub shows without the switch; the saved choice stays for when Jira is back on (outside render).
+   *  Goes through turn(), so words typed for an item stay with that item and never move to the other source. */
+  syncSource(cx) {
+    const want = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", shownFor({ ...services() }).sources);
+    if (want === this.source) return;
+    this.turn(() => { this.source = want; });
+    this.at.feed.look(cx);
+    cx.notify();
+  }
 
   turn(change) { turn(this.box, () => this.at.choice, change); }
 
@@ -52,7 +65,7 @@ export class IssuesPage extends Sized {
     if (name === this.source) return;
     this.turn(() => { this.source = name; });
     setShared(SOURCE, name);
-    if (!this.at.feed.tried) this.at.feed.refresh(cx);
+    this.at.feed.look(cx); // the first show loads at once; a later one keeps the five minutes
     cx.notify();
   }
 
@@ -90,6 +103,7 @@ export class IssuesPage extends Sized {
 
   render(_cx) {
     for (const b of [this.box, this.rca.space]) b.typing.begin();
+    const view = shownFor({ ...services() }); // Jira off: GitHub shows, without the switch
     const at = this.at, { state } = at.feed, items = state.lists?.[at.filter]?.items ?? [], now = Date.now();
     // An issue of another filter stays open, with its newest text.
     const { choice } = at, open = choice.item && Object.values(state.lists ?? {}).flatMap((l) => l.items).find((i) => i.key === choice.item.key);
@@ -101,7 +115,7 @@ export class IssuesPage extends Sized {
         .cursor_pointer().accessibility_label(s.label).on_click((_e, cx) => this.show(s.name, cx)).child(s.label);
     }));
     return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))
-      .child(feedBar({ feed: at.feed, filters: FILTERS, chosen: at.filter, before: both, choose: (key, cx) => { at.filter = key; cx.notify(); } }))
+      .child(feedBar({ feed: at.feed, filters: FILTERS, chosen: at.filter, before: view.sources.length > 1 ? both : null, choose: (key, cx) => { at.filter = key; cx.notify(); } }))
       .when(this.asking.speaks(), (el) => el.child(this.asking.banner()))
       .child(!items.length && !choice.item ? feedBlank(state, at.filter, NONE[at.filter])
         : splitView({ id: "issue", choice, width: this.size?.width, items, row: (i, on) => this.row(i, on, now), open: (i) => this.detail(i) }));

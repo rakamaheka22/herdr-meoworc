@@ -16,6 +16,41 @@ class Problem(Exception):
 late = Problem("time")  # raised when the time is up; who posts something sets `sure` to False first
 
 
+def private(path):
+    """Hands a key file back only when only the person can read it. Corrects a wrong mode once;
+    when that fails, the file is removed and the person is told."""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        _remove(path)
+        raise Problem("private")
+    if mode != 0o600:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            _remove(path)
+            raise Problem("private")
+    return path
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def merge(saved, draft):
+    """The draft laid over the saved settings. Objects are merged, so words change and the rest stays."""
+    out = dict(saved)
+    for key, value in draft.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def hide(text):
     for s in secrets:
         text = text.replace(s, "***")

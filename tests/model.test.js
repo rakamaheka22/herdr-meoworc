@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
+import { withoutLead, covered, ownPage, Typing, coordinatorPlan, openStep, localSpace, mailStep,
   counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, stamp, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/meoworc/model.js";
@@ -355,4 +355,40 @@ test("a time stamp has the day and time, and the year when it is another", () =>
   assert.equal(stamp(new Date(2026, 11, 29, 14, 5).getTime(), now), "29 Dec, 14:05");
   assert.equal(stamp(new Date(2025, 0, 2, 3, 4).getTime(), now), "2 Jan 2025, 03:04");
   assert.equal(stamp(0, now), "");
+});
+
+test("only Claude Code continues an earlier conversation, and only the one it ran", () => {
+  const h = { coordinator: "t1", talked: true, seen: true };
+  assert.equal(coordinatorPlan(h, null).again, true); // a 1.0.0 state has no agent: it was Claude
+  assert.equal(coordinatorPlan({ ...h, agent: "claude" }, null).again, true);
+  assert.equal(coordinatorPlan({ ...h, agent: "codex" }, null, "codex").again, false); // the new agent never continues
+  assert.equal(coordinatorPlan(h, null, "codex").again, false);
+  assert.equal(coordinatorPlan({ ...h, agent: "codex" }, null).again, false);
+  // Claude -> Codex (talked) -> Claude: the talk was cleared, so Claude starts fresh too
+  assert.equal(coordinatorPlan({ ...h, agent: "codex", talked: false, seen: false }, null, "claude").again, false);
+  assert.equal(coordinatorPlan({ ...h, agent: "claude", met: true }, null, "claude").again, true);
+});
+
+
+const AGENTS = [
+  { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
+  { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], installed: true },
+  { key: "amp", name: "Amp", run: ["amp"], installed: false },
+];
+test("a running C.A.T is focused first, without looking for agents", () => {
+  assert.deepEqual(openStep({ h: {}, program: null, running: true, saved: {}, known: null }), { act: "focus" });
+  assert.deepEqual(openStep({ h: {}, program: { shell: false }, running: false, saved: {}, known: null }), { act: "focus" });
+});
+test("when C.A.T must start, agents that cannot be read are not the same as none installed", () => {
+  assert.deepEqual(openStep({ h: {}, program: null, running: false, saved: {}, known: null }), { act: "fail", problem: "agents" });
+  assert.deepEqual(openStep({ h: {}, program: { shell: true }, running: false, saved: {}, known: null }), { act: "fail", problem: "agents" });
+  const none = AGENTS.map((a) => ({ ...a, installed: false }));
+  assert.deepEqual(openStep({ h: {}, program: null, running: false, saved: {}, known: none }), { act: "install" });
+});
+test("starting C.A.T uses the chosen agent and knows whether Claude may continue", () => {
+  const h = { talked: true, seen: true };
+  const step = openStep({ h, program: null, running: false, saved: {}, known: AGENTS });
+  assert.deepEqual(step, { act: "start", lead: { key: "claude", name: "Claude Code", installed: true }, again: true });
+  const codex = openStep({ h, program: null, running: false, saved: { lead: "codex" }, known: AGENTS });
+  assert.deepEqual([codex.act, codex.lead.key, codex.again], ["start", "codex", false]);
 });

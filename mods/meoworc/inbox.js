@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, home, shared, window } from "herdr";
+import { checking, home, knownAgents, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { byAge, inboxItems, sendText, withWords } from "./cards-model.js";
@@ -22,9 +22,11 @@ import { newest, readSummary, summaryName, summaryState } from "./summary-model.
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
 import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
-import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, tag, TextBox, waiting, waitingPart } from "./ui.js";
+import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, startSteps, tag, TextBox, waiting, waitingPart } from "./ui.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
+import { services } from "./services.js";
+import { draftButtonsOff, draftLine, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
@@ -41,8 +43,8 @@ export class InboxPage extends Sized {
   constructor(cx) {
     super();
     this.cards = new Cards(cx);
-    this.tickets = new Feed(cx, ticketNews);
-    this.slack = new Feed(cx, messages);
+    this.tickets = new Feed(cx, ticketNews, () => true, () => services().jira !== false);
+    this.slack = new Feed(cx, messages, () => true, () => services().slack !== false);
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -65,7 +67,14 @@ export class InboxPage extends Sized {
     this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task, this.rca.space]);
-    cx.timer.every(300, (cx) => this.look(cx));
+    this.setupAgents = null; // whether any agent is installed, for the starting steps
+    this.setupAgentsError = false;
+    cx.spawn(async (cx) => {
+      if (checking()) return;
+      this.setupAgents = await knownAgents().catch(() => { this.setupAgentsError = true; return []; });
+      cx.notify();
+    });
+    cx.timer.every(300, (cx) => { this.look(cx); this.syncFilter(cx); });
     cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
 
@@ -85,6 +94,17 @@ export class InboxPage extends Sized {
     this.errors.set(item.key, HELD);
     cx.notify();
     return true;
+  }
+
+  /** A filter whose service was turned off becomes All, outside render. Goes through turn(), as a
+   *  press on a filter pill does, so words typed for the open card stay with that card. */
+  syncFilter(cx) {
+    const svc = services();
+    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items ?? []) });
+    const next = filterWhenOff(this.filter, view.filters);
+    if (next === this.filter) return;
+    this.turn(() => { this.filter = next; if (!this.holds(next)) this.choice.item = null; this.choice.listing = true; });
+    cx.notify();
   }
 
   /** Loads what was said before about the open item, once somebody sees it. */
@@ -237,8 +257,18 @@ export class InboxPage extends Sized {
     this.leave(item.key);
   }
 
+  /** The service a card belongs to, when that service is off. Its text stays readable, and cannot be sent. */
+  offOf(item) {
+    const svc = services();
+    if (item?.kind === "comment") return isOff(svc, "jira") ? "jira" : null;
+    if (item?.kind === "reply") return isOff(svc, "slack") ? "slack" : null;
+    if (item?.ticket && isOff(svc, "jira")) return "jira";
+    if (item?.slack && isOff(svc, "slack")) return "slack";
+    return null;
+  }
+
   /** Whether words can be sent about an item: an agent's own prompt is answered in its terminal only. */
-  takesWords(item) { return !this.choice.gone && !item.broken && item.kind !== "waiting" && !item.sending; }
+  takesWords(item) { return !this.choice.gone && !item.broken && item.kind !== "waiting" && !item.sending && !this.offOf(item); }
 
   reply(cx) {
     const { item } = this.choice, text = this.box.value;
@@ -256,6 +286,15 @@ export class InboxPage extends Sized {
     const answer = (text) => (_e, cx) => { this.keep(); const words = this.choice.item?.key === item.key ? this.choice.text : ""; this.act(item, cx, (a) => a.answer(item, withWords(text, words)), words); };
     const alone = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) work(cx); }; // for what cannot carry words
     const dismiss = (label) => b("dismiss", label, alone((cx) => this.act(item, cx, (a) => a.dismiss(item))));
+    const off = this.offOf(item);
+    if (off) {
+      if (kindOf(item) === "draft") {
+        // While its sending ended unclear only It arrived can close it: Do not send is refused then.
+        if (draftButtonsOff(item).includes("arrived")) return [b("arrived", "It arrived", alone((cx) => this.act(item, cx, (a) => a.arrived(item))))];
+        return [b("dismiss", "Do not send", alone((cx) => this.act(item, cx, (a) => a.dismiss(item))))];
+      }
+      return [b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
+    }
     if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true), this.rca.button(item.ticket, `${item.key}-rca`),
       b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)), this.rca.button(item.slack, `${item.key}-rca`),
@@ -281,6 +320,11 @@ export class InboxPage extends Sized {
   result(item, a, b, answer) {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
     const open = b("report", "Open report", (_e, cx) => cx.spawn(async (cx) => { try { await openReport(a); this.errors.delete(item.key); } catch (e) { this.errors.set(item.key, e.message); } cx.notify(); }), a.output === "html");
+    const jiraOff = services().jira === false;
+    if (jiraOff) {
+      if (pageButtonsOff(item).includes("arrived")) return [open, b("arrived", "The page is there", act((x) => x.arrived(item)))];
+      return [open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
+    }
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Creating the page…", null)];
     if (item.sending) return [open, b("arrived", "The page is there", act((x) => x.arrived(item))), b("again", "Create it again", act((x) => x.again(item)))];
     return [...(a.output === "confluence" ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
@@ -289,6 +333,9 @@ export class InboxPage extends Sized {
   /** The buttons of a text to send. */
   sending(item, b, dismiss) {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
+    if (this.offOf(item)) { // off: its text stays readable, and Send again stays away
+      return draftButtonsOff(item).includes("arrived") ? [b("arrived", "It arrived", act((a) => a.arrived(item)))] : [dismiss("Do not send")];
+    }
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
     const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
@@ -301,8 +348,11 @@ export class InboxPage extends Sized {
   /** A text to send, whole and as it is. */
   draft(item) {
     // Before the first good load it is not known where a reply may go: then its buttons rest.
+    // A service that is off says only that it is off, never that Slack still has to load.
+    const off = Boolean(this.offOf(item));
     const early = item.kind === "reply" && !linkOf(item);
-    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(item.kind === "comment" ? `Comment on ${item.ticket}, in your name` : early ? "Slack has to load once before this can go out." : canSend(item) ? "Slack reply, in your name" : "Slack reply, for you to paste and send"))
+    const line = draftLine({ kind: item.kind, ticket: item.ticket, off, early, canSend: canSend(item) });
+    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(line))
       .child(div().id(`${item.key}-draft`).px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
       .when(Boolean(item.sending) && Date.now() - item.sending >= ONWAY, (el) => el.child(div().text_size(12.5).font_medium().child("It is not certain that this arrived. Look there before you send it again.")));
   }
@@ -357,6 +407,7 @@ export class InboxPage extends Sized {
         ...this.before(item, now),
       ],
       foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child(["This is not in the Inbox any more.", this.choice.text.trim() && `Not sent: ${this.choice.text.trim()}`].filter(Boolean).join(" ")), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
+        ...(this.offOf(item) ? [div().flex_none().text_size(12.5).font_medium().child(offSentence(this.offOf(item)))] : []),
         ...(error ? [div().flex_none().text_size(12.5).font_medium().child(error)] : []),
         ...(item.ticket?.key || item.slack ? this.rca.choice(item.ticket ?? item.slack) : []),
         ...(words ? [h_flex().flex_none().gap(8).items_center().child(this.box.draw().flex_1()).child(this.button(item, "send", "Send", { onClick: (_e, cx) => this.reply(cx) }))] : []),
@@ -390,24 +441,32 @@ export class InboxPage extends Sized {
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing
     this.sent();
     const now = Date.now();
-    const pool = this.filter === "watched" ? others : this.items;
-    const shown = pool.filter((i) => this.filter === "all" || kindOf(i) === this.filter);
+    const svc = services();
+    // Filters and feeds name only the services that are on; a filter that disappeared is taken as All
+    // (derived here, and written by syncFilter outside render).
+    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items) });
+    const filter = filterWhenOff(this.filter, view.filters);
+    const pool = filter === "watched" ? others : this.items;
+    const shown = pool.filter((i) => filter === "all" || kindOf(i) === filter);
     const { choice } = this, open = choice.item && [...this.items, ...others].find((i) => i.key === choice.item.key);
     this.keep();
     const before = choice.item?.key;
     choice.items(shown);
     if (choice.gone && open) { choice.item = open; choice.gone = false; } // another filter hides it
     if (choice.item?.key !== before && this.box.value !== choice.text) this.box.value = choice.text;
-    const pills = Object.entries(FILTERS).map(([key, label]) => {
-      const on = key === this.filter;
+    const pills = Object.entries(FILTERS).filter(([key]) => view.filters.includes(key)).map(([key, label]) => {
+      const on = key === filter;
       const n = key === "all" ? this.items.length : key === "watched" ? others.length : this.items.filter((i) => kindOf(i) === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.turn(() => { this.filter = key; if (!this.holds(key)) this.choice.item = null; this.choice.listing = true; }); cx.notify(); });
     });
-    const feeds = { all: [this.tickets, this.slack], jira: [this.tickets], slack: [this.slack], watched: [this.slack] }[this.filter] ?? [];
-    const from = this.filter === "all" ? null : feeds[0]?.state;
-    const outside = outsideState(feeds.map((f) => f.state), this.filter !== "all");
+    const feeds = {
+      all: [svc.jira !== false && this.tickets, svc.slack !== false && this.slack].filter(Boolean),
+      jira: svc.jira !== false ? [this.tickets] : [], slack: svc.slack !== false ? [this.slack] : [], watched: svc.slack !== false ? [this.slack] : [],
+    }[filter] ?? [];
+    const from = filter === "all" ? null : feeds[0]?.state;
+    const outside = outsideState(feeds.map((f) => f.state), filter !== "all");
     const age = outside.loading ? "Loading…" : outside.asOf ? `as of ${clock(outside.asOf)}` : "";
-    const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[this.filter])
+    const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[filter])
       : [this.items.length ? "Nothing here" : "Nothing needs you", "Plans, questions and finished work show up here."];
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))
@@ -427,8 +486,14 @@ export class InboxPage extends Sized {
         : shown.length || choice.item
         ? splitView({ id: "inbox", choice, width: this.size?.width, items: shown, row: (i, on) => this.row(i, on, now), open: (i) => this.detail(i, now) })
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
-          .child(div().text_size(18).font_medium().child(quiet[0]))
-          .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
-          .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
+          .when(!needsSetup && Boolean(harness()) && !harness().met && this.setupAgents !== null, (el) => el.child(startSteps({
+            mode: "inbox",
+            install: !this.setupAgentsError && !this.setupAgents.some((a) => a.installed), // an unreadable list is not "none installed"
+            onOpen: () => openCoordinator(),
+          })))
+          .when(needsSetup || !harness() || harness().met || this.setupAgents === null, (el) => el
+            .child(div().text_size(18).font_medium().child(quiet[0]))
+            .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
+            .when(!needsSetup, (el2) => el2.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() }))))));
   }
 }

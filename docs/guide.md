@@ -4,14 +4,15 @@ How each part of Meoworc works, what it reads, and what it never does. For the s
 
 ## C.A.T
 
-C.A.T, the coordinator, is a Claude Code session you give goals to. It writes a plan into the Inbox;
-you press Start, and one worker opens for each project in the plan. Workers use OpenCode
-unless you ask for another agent, such as Claude Code, Codex or Antigravity: any agent that Herdr knows and
-that is installed works, and one plan can mix them. Workers report back to it, and it
-puts what only you can decide into the Inbox. The coordinator itself needs
-Claude Code, installed and signed in.
+C.A.T, the coordinator, runs in the agent you choose in Setup: Claude Code by default, or another agent
+that Herdr knows and that is installed. It writes a plan into the Inbox; you press Start, and one worker
+opens for each project in the plan. Workers use OpenCode by default unless you ask for another agent, such
+as Claude Code, Codex or Antigravity: any agent that Herdr knows and that is installed works, and one plan
+can mix them. Workers report back to it, and it puts what only you can decide into the Inbox.
 
-Open **Inbox** and choose your Obsidian vault, or any folder. This creates one folder in it, `AI Harness`:
+The setup opens by itself the first time, and again from **Setup** in the sidebar. It asks where the notes
+go: `~/Meoworc` unless you pick a vault or another folder. (Earlier versions used a vault and `AI Harness`;
+a folder that is already set up is shown as the current one and is never moved or renamed.) The folder holds:
 
 | Path | Holds |
 | --- | --- |
@@ -31,9 +32,11 @@ What to expect:
 - **You still approve things.** Claude Code asks you in the terminal before the coordinator reads a
   project or runs most commands, and the coordinator shows "Needs you" until you answer. The Inbox never answers
   those prompts for you. Workers follow your own settings for their agent.
-- **Its limits are a guard rail, not a wall.** Commands that open, close or type into terminals are
-  refused, and so are deleting or moving notes and edits to `Preferences.md`. The rules match how a command is written, so an unusual
-  spelling may only be stopped by the permission prompt. Read what it asks before you allow it.
+- **Its limits are a guard rail, not a wall, and only Claude Code enforces them.** Commands that open, close or
+  type into terminals are refused, and so are deleting or moving notes, edits to `Preferences.md` and reading the
+  key files in `~/.config/meoworc`. The rules match how a command is written, so an unusual spelling may only be
+  stopped by the permission prompt. In another agent those rules are only instructions in its prompt, and it follows
+  your own permission settings for it. Read what it asks before you allow it.
 - **Messages are not lost.** Each is saved in `Inbox/Reports`, and the coordinator is told to look. If it is
   waiting for you, it is told again once it is free; if it is closed, the Inbox says that messages wait.
 - Notes are plain Markdown in your vault. If the vault syncs somewhere, so do they. The coordinator is
@@ -57,7 +60,8 @@ your Jira site and Slack can be pressed. Links are purple on light purple; their
 **Progress.** Workers opened from a plan are asked to say how many of their steps are done, and their row in the sidebar and their card in Tasks
 show it, such as 3/7 · 43%. A task given to a sub-agent counts as a step. It is the worker's own count, not a measurement. Agents you open yourself show none, as they are not asked.
 
-Uninstalling leaves the `AI Harness` folder as it is; Herdr's `shared.json` keeps its path.
+Uninstalling leaves the notes folder as it is; Herdr's `shared.json` keeps its path. The saved Jira and Slack keys go
+with the default `HERDR_APP_HOME`; with another one, the uninstaller says where they were left.
 
 ## GitHub
 
@@ -73,31 +77,51 @@ The two GitHub pages need the [`gh`](https://cli.github.com) command, signed in 
 
 ## Jira and Slack
 
-Both are optional, and both use what you already have. They need `python3`. Herdr reads your settings each time and never changes
-or copies them; the tokens are not printed, stored or put in a command line.
+Both are optional and are switched on in Setup with No or Yes; each has a Test button. They need `python3`, and Jira
+also needs `uvx` (`uv`).
 
-**Jira** uses the [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) server from your OpenCode settings,
-`~/.config/opencode/opencode.json`:
+**Where the keys are kept.** A key of its own is kept in `~/.config/meoworc` (`XDG_CONFIG_HOME` is respected):
+`jira.json` holds `{ "url", "username", "token" }`, and `slack.json` is `slack-watch`'s config with `"token"` added.
+The folder can be read only by you (0700) and so can the files (0600). **They are plain text**, like the other
+settings on this computer: programs running as you can read them. A key is never put in a command line, printed in an
+output, error or notice, or written to Herdr's `shared.json` or your notes. While you type, it goes to a draft file
+beside the saved one; Cancel, closing the dialog, or the next opening after a crash removes it.
+
+**Existing settings still work.** Without a key of its own, Meoworc reads what you already have, as before, and never
+changes or copies it. Setup shows such a source as "Connected through your OpenCode settings" or "Connected through
+slack-watch"; **Use a key of its own instead** stops using it (for Slack, its channels, routing and the one channel
+that may be sent to stay behind).
+
+**Jira** uses the [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) server through `uvx`, with your own key
+file or the entry in `~/.config/opencode/opencode.json`:
 
 ```json
 { "mcp": { "atlassian": { "type": "local", "command": ["uvx", "mcp-atlassian"],
   "environment": { "JIRA_URL": "https://your-site.atlassian.net", "JIRA_USERNAME": "you@example.com", "JIRA_API_TOKEN": "…" } } } }
 ```
 
-Confluence pages are made with the same server and account. On Atlassian Cloud nothing more is needed; elsewhere add `CONFLUENCE_URL`,
-`CONFLUENCE_USERNAME` and `CONFLUENCE_API_TOKEN` there.
+Confluence pages are made with the same account. On Atlassian Cloud nothing more is needed; elsewhere add
+`CONFLUENCE_URL`, `CONFLUENCE_USERNAME` and `CONFLUENCE_API_TOKEN` there. Jira's Test asks the site who the key belongs
+to, and starts no helper.
 
-**Slack** uses a folder `~/.config/slack-watch` with a user token in `.env` (`SLACK_USER_TOKEN=xoxp-…`) and a `config.json`:
+**Slack** uses a user token (`xoxp-…`). With a key of its own, `slack.json` holds the token and the same options as
+`slack-watch`'s `config.json`; without one, Meoworc reads `~/.config/slack-watch` (`.env`'s `SLACK_USER_TOKEN` and
+`config.json`) as before:
 
 ```json
-{ "user": { "id": "U0123ABCD" }, "channelSource": "config", "channels": [{ "id": "C0123ABCD", "name": "web" }],
+{ "token": "xoxp-…", "user": { "id": "U0123ABCD" }, "channelSource": "config", "channels": [{ "id": "C0123ABCD", "name": "web" }],
   "watch": { "keywords": ["bug"], "mentionGroups": ["frontend"] },
   "routing": [{ "keywords": ["checkout"], "repo": "~/code/shop" }], "defaultRepo": "~/code/web",
   "persona": "~/notes/how-i-write.md", "delivery": { "onlyChannelId": "D0123ABCD" } }
 ```
 
-Only `user` is required. The token needs `search:read` and the `history` and `read` permissions of the channels you want;
-`usergroups:read` for groups, `users:read` for names, and `chat:write` to send. If this is a work Slack, check that its rules allow this.
+Only the token is needed in `slack.json`; `user.id` may be missing, and then Slack's `auth.test` says whose key it is.
+The optional parts are set in the file: `channelSource` (`"starred"` by default, or `"config"` with the channels list),
+`watch.keywords` and `watch.mentionGroups` (the Watched filter needs one of them), `routing` and `defaultRepo`,
+`persona`, and `delivery.onlyChannelId`, the one channel a reply may be sent to. Sending stays closed without it; for
+any other channel the reply is copied. The token needs `search:read` and the `history` and `read` permissions of the
+channels you want; `usergroups:read` for groups, `users:read` for names, and `chat:write` to send. If this is a work
+Slack, check that its rules allow this.
 
 - The lists load every 5 minutes. **Slack** holds messages of the last 7 days that mention you, until you write there, react, or press Done.
   **Watched** holds messages in your channels that match a keyword or group and had no reply for an hour. It is a simple word rule.
@@ -106,8 +130,15 @@ Only `user` is required. The token needs `search:read` and the `history` and `re
 - **Nothing is posted until you press Send**, and then only the text on the card, once. If the connection drops halfway, the card
   says that it is not certain. In Slack, only the channel in `onlyChannelId` can be sent to; for any other you copy the text.
 - Agents are told not to post by themselves. **That is an instruction and not a lock:** a worker runs as you, may have Atlassian tools of its own, and
-  could read the same settings.
+  could read the same keys or settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
+
+**When one is off.** Jira off hides the Sprint card on the Board, the Jira filter in the Inbox, the Jira side of Issues
+and the Confluence page under Investigate; Slack off hides the Slack and Watched filters in the Inbox. With both off,
+To send hides too unless an unanswered comment or reply card is in the Inbox. Their loads stop, and a list loaded before does not count in
+badges or notices. Cards already in the Inbox stay, say that the service is off, and cannot be sent. Turning one on
+shows everything again without a restart. No keeps the saved key, so Yes works again later; **Remove** in Setup deletes
+it. Uninstalling removes these files too with the default `HERDR_APP_HOME`, and says where they are otherwise.
 
 ## Tasks: the last conversation
 

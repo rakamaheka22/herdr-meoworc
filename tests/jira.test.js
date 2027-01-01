@@ -1,31 +1,71 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/meoworc/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
 
-/** Runs jira.py with made-up OpenCode settings. */
-async function jira(args, { say = "", entry = {}, settings, limit, env = {} } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "bento jira ")), log = join(home, "log");
-  mkdirSync(join(home, "opencode"));
-  const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log, ...env }, enabled: true, ...entry } };
-  if (settings !== null) writeFileSync(join(home, "opencode", "opencode.json"), settings ?? JSON.stringify({ mcp }));
-  const child = spawn("python3", [at("../mods/meoworc/jira.py"), ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+const PY = spawnSync("which", ["python3"], { encoding: "utf8" }).stdout.trim();
+
+/** Runs jira.py with made-up OpenCode settings, or the person's own key file. */
+async function jira(args, { say = "", entry = {}, settings, limit, env = {}, own, uvx, path, opencode = true, home: given } = {}) {
+  const home = given ?? mkdtempSync(join(tmpdir(), "bento jira ")), log = join(home, "log");
+  if (opencode) {
+    mkdirSync(join(home, "opencode"), { recursive: true });
+    const mcp = { atlassian: { type: "local", command: [process.execPath, at("stand-ins/mcp.mjs")], environment: { JIRA_URL: `${SITE}/`, JIRA_USERNAME: "mia@site.example", JIRA_API_TOKEN: TOKEN, SAY: say, LOG: log, ...env }, enabled: true, ...entry } };
+    if (settings !== null) writeFileSync(join(home, "opencode", "opencode.json"), settings ?? JSON.stringify({ mcp }));
+  }
+  if (own !== undefined) {
+    mkdirSync(join(home, "meoworc"), { recursive: true });
+    writeFileSync(join(home, "meoworc", "jira.json"), typeof own === "string" ? own : JSON.stringify(own));
+    chmodSync(join(home, "meoworc", "jira.json"), 0o600);
+  }
+  const child = spawn(PY, [at("../mods/meoworc/jira.py"), ...args], { env: { PATH: path ?? (uvx ? `${uvx}:${process.env.PATH}` : process.env.PATH), HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }), ...(own !== undefined && { LOG: log, SAY: say }), ...env } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
   let lines = [];
   try { lines = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { /* it was never started */ }
-  assert.ok(!(out + err).includes(TOKEN), "the token shows");
+  for (const secret of [TOKEN, own?.token].filter((t) => typeof t === "string" && t.trim())) assert.ok(!(out + err).includes(secret.trim()), "the token shows");
   assert.equal(err, "");
-  return { answer: JSON.parse(out), log: lines };
+  return { answer: JSON.parse(out), log: lines, home };
 }
+
+/** A stand-in uvx on PATH: logs its arguments, then runs the pretend mcp-atlassian. */
+function standInUvx(home, { sleep = 0 } = {}) {
+  const bin = join(home, "bin");
+  mkdirSync(bin, { recursive: true });
+  const script = join(bin, "uvx"), uvxLog = join(home, "uvx-log");
+  writeFileSync(script, sleep ? `#!/bin/sh\nsleep ${sleep}\n` : `#!/bin/sh\nprintf '%s\\n' "$*" >> "${uvxLog}"\nexec "${process.execPath}" "${at("stand-ins/mcp.mjs")}"\n`);
+  chmodSync(script, 0o755);
+  return { bin, uvxLog };
+}
+
+/** A pretend Jira for the direct myself call. */
+async function pretendJira(answer = { body: { displayName: "Mia R" } }) {
+  const calls = [];
+  const server = createServer((req, res) => {
+    calls.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+    if (answer === "drop") return req.socket.destroy();
+    if (answer === "silent") return;
+    if (answer.status) { res.writeHead(answer.status, answer.headers ?? {}); return res.end(answer.text ?? ""); }
+    res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(answer.body ?? answer));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { url: `http://127.0.0.1:${server.address().port}`, calls, close: () => { server.closeAllConnections(); server.close(); } };
+}
+const closedPort = async () => {
+  const probe = await pretendJira({ body: {} });
+  const url = probe.url;
+  probe.close();
+  return url;
+};
 const load = (options) => jira(["search", "1", LIST_FIELDS, ...Object.values(TICKETS)], options);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -178,4 +218,141 @@ test("a page that cannot be made says why, and what is certain", async () => {
   assert.equal((await page({ ...wiki(SITE), text: " " })).answer.sure, true);
   for (const say of ["die", "timeout", "odd"]) { const { answer } = await page({ ...wiki(SITE), say }); assert.ok(answer.ok || answer.sure === false, say); }
   assert.equal((await page({ ...wiki(SITE), say: "forbidden" })).answer.sure, true);
+});
+
+
+test("the person's own key file is used first, through uvx on PATH", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), { bin, uvxLog } = standInUvx(home);
+  const OWN = "https://own.example";
+  const r = await jira(["search", "1", LIST_FIELDS, ...Object.values(TICKETS)], { home, uvx: bin, own: { url: OWN, username: "mia@own.example", token: TOKEN } });
+  assert.equal(r.answer.ok, true);
+  assert.equal(r.answer.site, OWN);
+  assert.equal(readTickets(r.answer).assigned.items[0].url, `${OWN}/browse/ABC-1`);
+  assert.equal(r.log[0].readOnly, "true");
+  assert.equal(readFileSync(uvxLog, "utf8").trim(), "mcp-atlassian");
+  assert.ok(!readFileSync(uvxLog, "utf8").includes(TOKEN));
+});
+test("a broken own file is named and does not fall back to OpenCode", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), { bin } = standInUvx(home);
+  const bad = await jira(["search", "1", LIST_FIELDS, TICKETS.assigned], { home, uvx: bin, own: "{ nope" });
+  assert.match(jiraProblem(bad.answer), /key file cannot be read/);
+  const noToken = await jira(["search", "1", LIST_FIELDS, TICKETS.assigned], { home, uvx: bin, own: { url: SITE, username: "mia" } });
+  assert.match(jiraProblem(noToken.answer), /no token/);
+  assert.deepEqual([bad.log.length, noToken.log.length], [0, 0]);
+});
+test("a key file with a line break at the end of its token is trimmed", async (t) => {
+  const fake = await pretendJira();
+  t.after(() => fake.close());
+  const r = await jira(["test"], { opencode: false, own: { url: SITE, username: "mia@site.example", token: `${TOKEN}\n` }, env: { MEOWORC_JIRA: fake.url } });
+  assert.deepEqual([r.answer.ok, r.answer.who], [true, "Mia R"]);
+  assert.equal(fake.calls[0].auth, `Basic ${Buffer.from(`mia@site.example:${TOKEN}`).toString("base64")}`);
+});
+test("a missing uvx is its own sentence", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bento own "));
+  const empty = join(home, "empty");
+  mkdirSync(empty);
+  const r = await jira(["search", "1", LIST_FIELDS, TICKETS.assigned], { home, opencode: false, own: { url: SITE, username: "mia", token: TOKEN }, path: empty });
+  assert.match(jiraProblem(r.answer), /could not be started: uvx was not found/);
+});
+test("a timeout of the own source says the helper may still be downloading", async () => {
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), { bin } = standInUvx(home, { sleep: 10 });
+  const before = Date.now();
+  const r = await jira(["search", "1", LIST_FIELDS, TICKETS.assigned], { home, uvx: bin, own: { url: SITE, username: "mia", token: TOKEN }, limit: 1.5 });
+  assert.ok(Date.now() - before < 6000);
+  assert.deepEqual([r.answer.problem, r.answer.detail], ["time", "own"]);
+  assert.equal(jiraProblem(r.answer), "Jira's helper may still be downloading. Try again in a minute.");
+});
+
+test("test asks the site for the account itself, directly and without following redirects", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), { bin, uvxLog } = standInUvx(home);
+  const fake = await pretendJira();
+  t.after(() => fake.close());
+  const r = await jira(["test"], { home, uvx: bin, own: { url: "https://team.atlassian.net", username: "mia@site.example", token: TOKEN }, env: { MEOWORC_JIRA: fake.url } });
+  assert.deepEqual(r.answer, { ok: true, who: "Mia R" });
+  assert.deepEqual(fake.calls.map((c) => [c.method, c.url]), [["GET", "/rest/api/3/myself"]]);
+  assert.equal(fake.calls[0].auth, `Basic ${Buffer.from(`mia@site.example:${TOKEN}`).toString("base64")}`);
+  assert.ok(!existsSync(uvxLog)); // uvx was not started
+  const redirected = await pretendJira({ status: 302, headers: { location: "http://127.0.0.1:1/x" } });
+  t.after(() => redirected.close());
+  const before = redirected.calls.length;
+  const no = await jira(["test"], { home, opencode: false, own: { url: SITE, username: "mia", token: TOKEN }, env: { MEOWORC_JIRA: redirected.url } });
+  assert.deepEqual([no.answer.ok, redirected.calls.length - before], [false, 1]);
+  assert.match(jiraProblem(no.answer), /redirect|answered 302/);
+});
+test("a refused key, no connection and a missing token each have their sentence", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "bento own "));
+  const own = { url: SITE, username: "mia", token: TOKEN };
+  const refused = await pretendJira({ status: 401, text: `bad token ${TOKEN}` });
+  t.after(() => refused.close());
+  const r = await jira(["test"], { home, opencode: false, own, env: { MEOWORC_JIRA: refused.url } });
+  assert.equal(r.answer.problem, "auth");
+  assert.match(jiraProblem(r.answer), /refused the key saved in its own file/);
+  assert.equal(jiraProblem(r.answer).includes(TOKEN), false);
+  const offline = await jira(["test"], { home, opencode: false, own, env: { MEOWORC_JIRA: await closedPort() } });
+  assert.equal(offline.answer.problem, "offline");
+  assert.match(jiraProblem(offline.answer), /no connection/i);
+  const none = await jira(["test"], { home, opencode: false, own: { url: SITE, username: "mia" } });
+  assert.match(jiraProblem(none.answer), /no token/);
+});
+test("test reads a typed draft over the saved file, keeps the saved token when none is typed, and makes it private", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), dir = join(home, "meoworc");
+  const NEW = "tok-another-made-up-2";
+  const saved = { url: "https://old.atlassian.net", username: "old", token: TOKEN };
+  const writeDraft = (draft, m = 0o600) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "jira.draft.json"), JSON.stringify(draft));
+    chmodSync(join(dir, "jira.draft.json"), m);
+  };
+  const fake = await pretendJira();
+  t.after(() => fake.close());
+  // Typed a new token; the saved one sits beside it.
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "jira.json"), JSON.stringify(saved));
+  chmodSync(join(dir, "jira.json"), 0o600);
+  writeDraft({ url: "https://team.atlassian.net", username: "mia@site.example", token: NEW }, 0o644);
+  const r = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
+  assert.deepEqual([r.answer.ok, r.answer.who], [true, "Mia R"]);
+  assert.equal(fake.calls.at(-1).auth, `Basic ${Buffer.from(`mia@site.example:${NEW}`).toString("base64")}`);
+  assert.equal((await import("node:fs")).statSync(join(dir, "jira.draft.json")).mode & 0o777, 0o600);
+  // No new token typed: the saved one is used.
+  writeDraft({ url: "https://team.atlassian.net", username: "mia@site.example" });
+  const kept = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
+  assert.equal(kept.answer.ok, true);
+  assert.equal(fake.calls.at(-1).auth, `Basic ${Buffer.from(`mia@site.example:${TOKEN}`).toString("base64")}`);
+  // A draft that cannot be made private is removed and named.
+  const link = join(dir, "jira.draft.json");
+  spawnSync("rm", ["-f", link]);
+  symlinkSync("/dev/null", link);
+  const bad = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: "http://127.0.0.1:1" } });
+  assert.equal(bad.answer.problem, "private");
+  assert.match(jiraProblem(bad.answer), /kept private/);
+  assert.ok(!existsSync(link));
+});
+test("test without an own file tests the OpenCode settings, without starting uvx", async (t) => {
+  const fake = await pretendJira({ body: { emailAddress: "mia@site.example" } });
+  t.after(() => fake.close());
+  const r = await jira(["test"], { env: { MEOWORC_JIRA: fake.url } });
+  assert.deepEqual(r.answer, { ok: true, who: "mia@site.example" });
+  assert.equal(fake.calls[0].auth, `Basic ${Buffer.from(`mia@site.example:${TOKEN}`).toString("base64")}`);
+  assert.deepEqual(r.log, []);
+});
+
+test("a complete typed draft replaces a broken own key file, and an incomplete one asks for the key again", async (t) => {
+  const fake = await pretendJira();
+  t.after(() => fake.close());
+  const home = mkdtempSync(join(tmpdir(), "bento own ")), dir = join(home, "meoworc");
+  const NEW = "tok-another-made-up-2";
+  const draft = (value) => { writeFileSync(join(dir, "jira.draft.json"), JSON.stringify(value)); chmodSync(join(dir, "jira.draft.json"), 0o600); };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "jira.json"), "{ nope");
+  chmodSync(join(dir, "jira.json"), 0o600);
+  draft({ url: "https://team.atlassian.net", username: "mia@site.example", token: NEW });
+  const r = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
+  assert.equal(r.answer.ok, true);
+  assert.equal(fake.calls.at(-1).auth, `Basic ${Buffer.from(`mia@site.example:${NEW}`).toString("base64")}`);
+  draft({ url: "https://team.atlassian.net", username: "mia@site.example" });
+  const stuck = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
+  assert.equal(stuck.answer.problem, "own-settings");
+  assert.match(jiraProblem(stuck.answer), /Add the key again in Setup/);
+  assert.equal(readFileSync(join(dir, "jira.json"), "utf8"), "{ nope");
 });

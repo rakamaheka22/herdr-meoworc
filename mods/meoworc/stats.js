@@ -10,6 +10,7 @@ import { amount, barHeights, dayLabel, dayTip, money, moment, priceText, repoWor
 import { cardHeader, clock, empty, filterPill, page, Sized, lined } from "./ui.js";
 import { liveAgents, usageFeed } from "./usage.js";
 import { Hold } from "./watch.js";
+import { services } from "./services.js";
 
 const RANGES = [["today", "Today"], ["7", "7 days"], ["30", "30 days"]];
 const WIDE = 820, BARS = 150; // px
@@ -56,11 +57,14 @@ export class StatsPage extends Sized {
     const key = (color, text) => h_flex().flex_none().gap(6).items_center().child(div().size(9).flex_none().rounded_full().bg(color)).child(small(text));
     const chart = (id, title, glyph, legend, series, tip, none) => card(id).flex_1().child(h_flex().gap(10).items_center().child(div().flex_1().min_w(0).child(cardHeader(title, glyph))).children(legend))
       .child(tasks.some((t) => series.some(([, k]) => t[k] > 0)) ? div().px(6).child(countBars({ id, height: 90, labels: labels(tip), series: series.map(([color, k]) => ({ color, values: tasks.map((t) => t[k]) })) })) : div().px(6).child(small(none)));
+    const svc = services();
+    const named = [...(svc.slack !== false ? ["Slack mentions"] : []), ...(svc.jira !== false ? ["Jira news"] : [])];
+    const counted = named.length ? `cards, ${named.join(" and ")}` : "cards"; // names only the services that are on
     return [
       chart("tasks", "To do and done per day", "check", [key(C.lavender, `${sum("plans")} to do`), key(C.charcoal, `${sum("done")} done`)], [[C.lavender, "plans"], [C.charcoal, "done"]], (t) => `${t.plans} to do, ${t.done} done`,
         "Counts plans that reach your Inbox, and those whose workers report that they are finished."),
       chart("items", "Inbox per day", "inbox", [key(C.lavender, `${sum("items")} ${sum("items") === 1 ? "item" : "items"}`)], [[C.lavender, "items"]], (t) => `${t.items} ${t.items === 1 ? "item" : "items"}`,
-        "Counts cards, Slack mentions and Jira news on the day they reach your Inbox."),
+        `Counts ${counted} on the day they reach your Inbox.`),
     ];
   }
 

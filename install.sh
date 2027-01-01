@@ -33,8 +33,30 @@ if [ "${1:-}" = --uninstall ]; then
   [ ! -f "$mod/preview.sh" ] || sh "$mod/preview.sh" quit "$home/data/$name/browser" || true
   if [ ! -L "$screen" ] && [ -f "$screen/$marker" ]; then rm -rf "$screen"; fi
   rm -rf "$mod" "$home/data/$name"
+  # The keys live beside the person's config. Only another app home than the default leaves them alone.
+  keys=${XDG_CONFIG_HOME:-"$HOME/.config"}/$name
+  default_home=$HOME/.config/herdr-app
+  words=""
+  if [ "${HERDR_APP_HOME:-$default_home}" != "$default_home" ]; then
+    for f in jira.json slack.json jira.draft.json slack.draft.json; do
+      if [ -e "$keys/$f" ] || [ -L "$keys/$f" ]; then
+        words="Left your saved Jira and Slack keys at $keys. Remove them there when you want them gone."
+        break
+      fi
+    done
+  else
+    saved=no
+    for f in jira.json slack.json jira.draft.json slack.draft.json; do
+      if [ -e "$keys/$f" ] || [ -L "$keys/$f" ]; then rm -f "$keys/$f"; saved=yes; fi
+    done
+    if [ $saved = yes ]; then
+      if rmdir "$keys" 2>/dev/null; then words="Removed the saved Jira and Slack keys."
+      else words="Removed the saved Jira and Slack keys. Other files stay in $keys."; fi
+    fi
+  fi
   echo "Removed Meoworc and its saved Statistics numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are."
+  [ -z "$words" ] || printf '%s\n' "$words"
   exit 0
 fi
 

@@ -272,3 +272,33 @@ test("a card that changed while it was sent says that it was sent", async () => 
   const w = world(comment, { post: async () => { w.files["c.md"] += "more"; return { ok: true }; } });
   await assert.rejects(w.do.send(w.card), /It was sent, but/);
 });
+
+const planNoAgent = (name = "web") => formatCard({ kind: "plan", title: "Add login", from: "", created: 1, workers: [{ name, folder: `/code/${name}`, task: `Do ${name}` }], body: "Why\n" });
+
+test("a plan whose workers name no agent opens the chosen default", async () => {
+  const text = planNoAgent("web"), w = world(text, { worker: () => "codex" });
+  w.card = { ...parseCard("c.md", text, "codex"), text };
+  await w.do.start(w.card);
+  assert.deepEqual(w.tabs[0].argv, ["codex", "--no-daemon"]);
+});
+
+test("a default that is not installed is named, and nothing opens", async () => {
+  const text = planNoAgent("web"), w = world(text, { worker: () => "amp" });
+  w.card = { ...parseCard("c.md", text, "amp"), text };
+  await assert.rejects(w.do.start(w.card), /Amp is not installed\. Installed: Claude Code, Codex/);
+  assert.deepEqual([w.tabs.length, w.places, w.files["c.md"]], [0, 0, text]);
+});
+
+
+test("a text of a service that is off is refused by send too", async () => {
+  const log = {}, w = world(comment, { ...said({ ok: true }, log), services: () => ({ jira: false, slack: true }) });
+  await assert.rejects(w.do.send(w.card), /Jira is off\. Turn it on in Setup to send this\./);
+  assert.deepEqual([log.posts, w.files["c.md"], w.sent], [undefined, comment, []]);
+  const reply = "---\nkind: reply\ntitle: x\nthread: D0123ABCD/1700000000.000100\n---\nHi\n";
+  const r = world(reply, { ...said({ ok: true }, {}), services: () => ({ jira: true, slack: false }) });
+  await assert.rejects(r.do.send(r.card), /Slack is off\. Turn it on in Setup to send this\./);
+  // while a service was never checked, sending works as before
+  const unknown = world(comment, said({ ok: true }, {}));
+  await unknown.do.send(unknown.card);
+  assert.equal(parseCard("c.md", unknown.files["c.md"]).answer, "sent");
+});

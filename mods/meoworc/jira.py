@@ -6,12 +6,14 @@
   jira.py issue <KEY>                         its text and comments
   jira.py comment <KEY> <text>
   jira.py page <SPACE> <title> <file>          a new page from a Markdown file
+  jira.py test                                 asks the site who the saved key belongs to; starts nothing
 
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
+A key of the person's own, kept in ~/.config/meoworc/jira.json, comes before the OpenCode settings.
 """
-import json, os, re, signal, subprocess, sys
+import base64, json, os, re, signal, socket, subprocess, sys, urllib.error, urllib.request
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, Problem, hide, late, run, secrets
+from outside import CONFIG, LIMIT, Problem, hide, late, merge, private, run, secrets
 
 KEY = re.compile(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", re.A)
 UNSURE = re.compile(r"\b5\d\d\b|time[d ]*out|gateway|connection|remote end", re.I)
@@ -27,7 +29,81 @@ def filled(value):
     return re.sub(r"\{file:([^}]+)\}", read, value)
 
 
+MEOWORC = os.path.join(CONFIG, "meoworc")
+OWN, DRAFT = os.path.join(MEOWORC, "jira.json"), os.path.join(MEOWORC, "jira.draft.json")
+
+
+def text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+URL = re.compile(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", re.I)
+
+
+def read_key(path):
+    """(value, broken): the JSON object, or broken when it is not one.
+    A file that cannot be read at all (an OSError) stays a problem: it is never replaced silently."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f)
+    except OSError:
+        raise Problem("unreadable")
+    except ValueError:
+        return None, True
+    if not isinstance(value, dict):
+        return None, True
+    return value, False
+
+
+def key_fields(value):
+    return text(value.get("url")).rstrip("/"), text(value.get("username")), text(value.get("token"))
+
+
+def complete(value):
+    """Whether a draft by itself holds all of Jira's key file: address, name and key."""
+    url, username, token = key_fields(value)
+    return bool(URL.fullmatch(url)) and bool(username) and bool(token)
+
+
+def own_key(typed):
+    """The person's own key file as (url, username, token), or None when there is none.
+    With `typed`, a draft is laid over it first: what was typed now, over what was saved.
+    A draft that is whole by itself takes the place of a saved file that is not valid JSON."""
+    exists, typed_file = os.path.exists(OWN), typed and os.path.lexists(DRAFT)
+    if not exists and not typed_file:
+        return None
+    saved, broken = {}, False
+    if exists:
+        private(OWN)
+        value, broken = read_key(OWN)
+        saved = value or {}
+    added = None
+    if typed_file:
+        private(DRAFT)
+        value, bad = read_key(DRAFT)
+        if bad:
+            raise Problem("draft")
+        added = value
+    if broken:
+        if added is None or not complete(added):
+            raise Problem("own-settings")
+        saved = added
+    elif added is not None:
+        saved = merge(saved, added)
+    url, username, token = key_fields(saved)
+    if not URL.fullmatch(url) or not username:
+        raise Problem("own-settings")
+    if not token:
+        raise Problem("token", "own")
+    secrets.append(token)
+    return url, username, token
+
+
 def entry():
+    own = own_key(False)
+    if own:
+        url, username, token = own
+        return ["uvx", "mcp-atlassian"], {"JIRA_URL": url, "JIRA_USERNAME": username, "JIRA_API_TOKEN": token}, True
     path = os.path.join(CONFIG, "opencode", "opencode.json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -51,7 +127,7 @@ def entry():
         except OSError:
             raise Problem("settings")
         secrets.extend(sorted((v for k, v in env.items() if k != "JIRA_URL" and len(v) > 5), key=len, reverse=True))
-        return [filled(c) for c in command], env
+        return [filled(c) for c in command], env, False
     raise Problem("none")
 
 
@@ -76,7 +152,9 @@ def confluence(env):
 
 class Server:
     def __init__(self, tool, writes, wiki=False):
-        self.command, env = entry()
+        self.command, env, self.own = entry()
+        if self.own:
+            late.detail = "own"  # a timeout here is likely uvx still downloading
         self.wiki = confluence(env) if wiki else None
         self.site = env["JIRA_URL"].rstrip("/")
         self.count = 0
@@ -118,7 +196,7 @@ class Server:
         text = "".join(c.get("text", "") for c in result.get("content", []) if isinstance(c, dict))
         if result.get("isError"):
             code, sure = verdict(text)
-            raise Problem(code, text, sure)
+            raise Problem(code, "own" if code == "auth" and self.own else text, sure)
         return text
 
     def stop(self):
@@ -157,9 +235,63 @@ def sprint_field(server):
     return None  # the tickets come without it
 
 
+class Same(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None  # a redirect would take the key elsewhere
+
+
+OPENER = urllib.request.build_opener(Same)
+
+
+def myself(url, username, token, own):
+    """Asks the site who this key belongs to, read-only and directly. Never starts uvx."""
+    base = os.environ.get("MEOWORC_JIRA")
+    if base is not None:
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+", base):
+            raise Problem("address")
+        url = base
+    auth = base64.b64encode(f"{username}:{token}".encode()).decode()
+    request = urllib.request.Request(f"{url.rstrip('/')}/rest/api/3/myself", headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
+    try:
+        with OPENER.open(request, timeout=min(10, LIMIT / 4)) as r:
+            answer = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Problem("auth", "own" if own else "")
+        if e.code == 429:
+            raise Problem("limit")
+        raise Problem("odd", f"it answered {e.code}")
+    except ValueError:
+        raise Problem("odd", "it was not an answer from Jira")
+    except OSError as e:
+        slow = any(isinstance(x, socket.timeout) for x in (e, getattr(e, "reason", None)))
+        raise Problem("time" if slow else "offline")
+    if not isinstance(answer, dict):
+        raise Problem("odd", "it was not an answer from Jira")
+    who = next((answer.get(k) for k in ("displayName", "emailAddress", "name", "accountId") if isinstance(answer.get(k), str) and answer.get(k)), "")
+    return {"who": who}
+
+
+def test():
+    """What the saved key, or the typed draft over it, says it belongs to."""
+    own = own_key(True)
+    if own:
+        url, username, token = own
+        return myself(url, username, token, True)
+    _command, env, _own = entry()
+    url, username, token = text(env.get("JIRA_URL")).rstrip("/"), text(env.get("JIRA_USERNAME")), text(env.get("JIRA_API_TOKEN"))
+    if not url or not username:
+        raise Problem("settings")
+    if not token:
+        raise Problem("token")
+    return myself(url, username, token, False)
+
+
 def main(args):
     server = None
     try:
+        if args == ["test"]:
+            return test()
         if args[:1] == ["search"] and len(args) > 3:
             server = Server("jira_search", False)
             server.open()
@@ -234,7 +366,7 @@ def main(args):
             except (ValueError, KeyError, TypeError):
                 url = ""
             return {"url": url if url.startswith(server.wiki + "/") else None}
-        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | sprint <fields> <jql> | issue <KEY> | comment <KEY> <text> | page <SPACE> <title> <file>")
+        raise Problem("said", "Use: jira.py search <pages> <fields> <jql>... | sprint <fields> <jql> | issue <KEY> | comment <KEY> <text> | page <SPACE> <title> <file> | test")
     finally:
         if server:
             server.stop()

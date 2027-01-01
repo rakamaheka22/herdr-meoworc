@@ -13,7 +13,9 @@ import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { Progress } from "./progress.js";
 import { mentions, messages } from "./slack.js";
+import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
+import { openSetup } from "./setup.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 
@@ -26,8 +28,8 @@ export class Sidebar {
     this.progress = new Progress(cx);
     this.cards = new Cards(cx);
     this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
-    this.tickets = new Feed(cx, ticketNews);
-    this.slack = new Feed(cx, messages);
+    this.tickets = new Feed(cx, ticketNews, () => true, () => jiraOn());
+    this.slack = new Feed(cx, messages, () => true, () => slackOn());
   }
 
   row(r) {
@@ -111,6 +113,7 @@ export class Sidebar {
         .child(h_flex().id("settings").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
           .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
           .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
+      .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
       .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }));
   }
 

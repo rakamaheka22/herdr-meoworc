@@ -70,7 +70,7 @@ function fields(header) {
   return h;
 }
 
-export function parseCard(name, text) {
+export function parseCard(name, text, agent = DEFAULT_AGENT) {
   try {
     if (!text?.trim()) throw new Error("The file is empty.");
     const parts = split(text);
@@ -81,7 +81,7 @@ export function parseCard(name, text) {
     const title = readText(h.title, "title");
     if (!isText(title)) throw new Error("It has no title.");
     const workers = readList(h.workers, "workers", (w) => isText(w?.name) && isText(w.folder) && isText(w.task))
-      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : DEFAULT_AGENT, task: w.task }));
+      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : agent, task: w.task }));
     const sends = kind === "comment" || kind === "reply";
     if (sends && !parts.body.trim()) throw new Error("It has no text to send.");
     return {

@@ -213,3 +213,11 @@ test("the addresses in a text are found where they stand", () => {
   assert.deepEqual(addresses(named).map(([from, to]) => named.slice(from, to)), ["ref"]);
   for (const part of ["www.", "[a][b]", "a@", "a.", "<https://", "`", "a@a."]) { const from = process.cpuUsage(); addresses(part.repeat(10_000)); assert.ok(process.cpuUsage(from).user < 500_000, part); }
 });
+
+test("a plan's workers take the chosen default agent when they name none", () => {
+  const text = '---\nkind: plan\ntitle: x\nworkers: [{"name":"web","folder":"/w","task":"t"}]\n---\n';
+  assert.equal(parseCard("a.md", text, "codex").workers[0].agent, "codex");
+  assert.equal(parseCard("a.md", text).workers[0].agent, "opencode");
+  const named = parseCard("b.md", '---\nkind: plan\ntitle: x\nworkers: [{"name":"web","folder":"/w","agent":"claude","task":"t"}]\n---\n', "codex");
+  assert.equal(named.workers[0].agent, "claude");
+});

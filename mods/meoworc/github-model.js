@@ -140,6 +140,21 @@ export function problem(result, answer) {
 }
 
 /** What a page knows of its lists, and when each came. A load never takes away a list it did not bring. */
+/** Decides a Feed's next load. `service`: whether its service is on (absent: on); `ready`: whether its
+ *  page shows it; `force`: the person asked to load again. A service that is off is never asked, not
+ *  even with force. A page gone and back keeps its wait; a service that comes back on loads at once. */
+export function feedLook(state, { now, service = true, ready = true, visible = true, force = false, every = 300_000 }) {
+  const tried = state?.tried ?? 0, wasOn = state?.on !== false;
+  if (service === false) return { state: { tried, on: false }, load: false };
+  if (!force) {
+    // While its page is away or the window hidden, the service is not marked as seen on yet:
+    // the first look once it shows loads at once when it came on in between.
+    if (!ready || !visible) return { state: { tried, on: wasOn }, load: false };
+    if (wasOn && now - tried < every) return { state: { tried, on: true }, load: false };
+  }
+  return { state: { tried: now, on: true }, load: true };
+}
+
 export function feedStep(state, event) {
   if (event.type === "start") return state.loading ? state : { ...state, loading: true };
   if (event.type === "answer") {

@@ -71,6 +71,10 @@ const SAYS = {
   settings: "The settings in ~/.config/slack-watch/config.json cannot be read.",
   token: "There is no token in ~/.config/slack-watch/.env.",
   auth: "Slack refused the token in ~/.config/slack-watch/.env. It may have been replaced.",
+  "own-settings": "Slack's saved settings cannot be read. Add the key again in Setup.",
+  unreadable: "Slack's key file cannot be read now. Check its permissions.",
+  private: "Slack's key file could not be kept private, so it was removed. Add the key again in Setup.",
+  draft: "Slack's typed key could not be read. Type it again in Setup.",
   limit: "Slack's limit is reached. The list loads again later.",
   offline: "There is no connection to Slack.",
   time: "Slack did not answer in time.",
@@ -82,6 +86,8 @@ const SAYS = {
 export function slackProblem(a) {
   if (a instanceof Error) return /not found|no such file|os error 2/i.test(a.message) ? "Slack needs python3, which is not installed." : `Slack could not be read: ${a.message.split("\n")[0].slice(0, 200)}`;
   if (!a?.problem) return a?.ok ? null : "Slack could not be read: it gave no answer.";
+  if (a.problem === "token" && a.detail === "own") return "Slack's saved key has no token. Add one in Setup.";
+  if (a.problem === "auth" && a.detail === "own") return "Slack refused the saved token. It may have been replaced.";
   const why = a.problem === "scope" ? `The Slack token lacks a permission: ${a.detail}.` : SAYS[a.problem];
   if (a.ok) return `Slack did not send everything. ${why ?? `It said: ${a.detail}.`}`;
   return why ?? `Slack could not be read: ${a.detail || "it gave no reason"}`;
