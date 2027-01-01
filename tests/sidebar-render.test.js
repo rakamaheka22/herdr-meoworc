@@ -195,9 +195,14 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
     { id: "s1", name: "web", active: false, machine: null, tabs: [tab("t1", "Fix login", { status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
     { id: "s2", name: "api", active: true, machine: null, tabs: [tab("t3", "Docs", { active: true })] },
   ];
-  const w = world({ shared: { "meoworc.folded": ["s1", "gone"] }, spaces: away() });
-  // Simulate a restart: a fresh Sidebar reading the same shared state.
+  const w = world({ shared: { "meoworc.folded": ["s1", "gone"] }, spaces: [] });
+  // Herdr's first render while starting may have no spaces yet: the saved ids stay.
   let tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1", "gone"], "nothing is cleaned before the spaces are known");
+  assert.equal(ids(tree).filter((id) => id.startsWith("tab-")).length, 0);
+  // Simulate a restart: a fresh Sidebar reading the same shared state with the spaces loaded.
+  w.state.spaces = away();
+  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
   assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web is still folded");
   assert.deepEqual(shared("meoworc.folded"), ["s1"], "the id that is gone is cleaned");
   assert.equal(byId(tree, "space-open-s1"), null, "nothing of web's is open yet");

@@ -34,10 +34,11 @@ export class Sidebar {
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
   }
 
-  /** The folded space ids now: the ones still there, in order. Gone ids are dropped and the list saved. */
+  /** The folded space ids now: the ones still there, in order. Gone ids are dropped and the list saved,
+   *  once Herdr has spaces to compare with (its first render, while starting, may have none yet). */
   foldedNow() {
-    const saved = shared(FOLDED), list = foldedIds(saved, spaces());
-    if (Array.isArray(saved) && list.length !== saved.length) setShared(FOLDED, list); // cleaned up
+    const all = spaces(), saved = shared(FOLDED), list = foldedIds(saved, all);
+    if (Array.isArray(saved) && all.length > 0 && list.length !== saved.length) setShared(FOLDED, list); // cleaned up
     return list;
   }
 
