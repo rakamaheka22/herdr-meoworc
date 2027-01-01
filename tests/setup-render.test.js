@@ -559,7 +559,7 @@ test("No removes a Test's draft file; none is left after No, after No and Yes, a
   writeFileSync(slackDraft, ""); // the other service's draft, as if its Test were running
   await press(ctx, draw(w.setup, ctx), "jira-no");
   assert.ok(!existsSync(draftReal), "No removed the draft");
-  assert.deepEqual(drops.filter((d) => d[1] === "jira"), [["drop", "jira"]], "one service's draft is dropped through keys.py");
+  assert.deepEqual(drops.filter((d) => d[1] === "jira").at(-1), ["drop", "jira"], "one service's draft is dropped through keys.py");
   assert.ok(existsSync(slackDraft), "the other service's draft is untouched");
   assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
   await press(ctx, draw(w.setup, ctx), "jira-yes");
@@ -649,7 +649,7 @@ test("No says when a draft could not be removed, with one sentence and no path o
   assert.ok(existsSync(draftReal), "and the file is not hidden: it is still there");
 });
 
-test("a Test can be tried again at once after No, and the abandoned Test's late answer is ignored", async () => {
+test("a Test can be tried again after No: it waits for the cancelled one, shows Testing…, and the old answer is ignored", async () => {
   let releaseOld; const oldTest = new Promise((done) => { releaseOld = done; });
   let tests = 0;
   const w = world({
@@ -664,8 +664,8 @@ test("a Test can be tried again at once after No, and the abandoned Test's late 
     },
   });
   const ctx = w.ctx; await w.ready();
-  const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
-  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); }; // not settle: the old Test waits
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
   w.setup.step = 2;
   await press(ctx, draw(w.setup, ctx), "jira-yes");
   w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
@@ -677,12 +677,13 @@ test("a Test can be tried again at once after No, and the abandoned Test's late 
   await click("jira-yes");
   w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
   let tree = draw(w.setup, ctx);
-  assert.equal(text(byId(tree, "jira-test")), "Test", "the button reads Test, not Testing…");
-  await click("jira-test"); // a second Test starts while the first still runs
-  assert.equal(tests, 2, "the second Test ran");
-  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
+  assert.equal(text(byId(tree, "jira-test")), "Test");
+  await click("jira-test"); // a second Test is pressed while the first still runs: it waits its turn
+  assert.equal(tests, 1, "the new Test waits for the cancelled one in the queue");
+  assert.equal(text(byId(draw(w.setup, ctx), "jira-test")), "Testing…", "its button shows as running while it waits");
   releaseOld({ code: 0, stdout: JSON.stringify({ ok: true, who: "Old" }) });
   await ctx.settle();
+  assert.equal(tests, 2, "the second Test ran once the queue was free");
   tree = draw(w.setup, ctx);
   assert.equal(byId(tree, "jira-tested")?.text, "Connected as New.", "the old Test's late answer is ignored");
 });
@@ -748,4 +749,261 @@ test("the fs stand-in refuses writes and deletes outside the app home, as Herdr 
   } finally {
     globalThis.__herdrAppHome = before;
   }
+});
+
+test("M1: an older Test ending after No never deletes the newer Test's draft", async () => {
+  let releaseOld; const oldTest = new Promise((done) => { releaseOld = done; });
+  const dir = mkdtempSync(join(tmpdir(), "bento m1 ")); const draftReal = join(dir, "jira.draft.json");
+  let tests = 0;
+  const keys = (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") { rmSync(draftReal, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tests++; return tests === 1 ? oldTest : { code: 0, stdout: JSON.stringify({ ok: true, who: "New" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test");
+  await click("jira-no");
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test");
+  assert.equal(tests, 1, "the newer Test waits");
+  releaseOld({ code: 0, stdout: JSON.stringify({ ok: true, who: "Old" }) });
+  await ctx.settle();
+  assert.equal(tests, 2);
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
+  assert.ok(existsSync(draftReal), "the newer Test's draft is kept");
+});
+
+test("M1: a slow drop from No never deletes the newer Test's draft", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento m1b ")); const draftReal = join(dir, "jira.draft.json");
+  let releaseDrop; const dropGate = new Promise((done) => { releaseDrop = done; });
+  let dropCalls = 0, tests = 0;
+  const keys = async (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") { dropCalls++; await dropGate; rmSync(draftReal, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tests++; return { code: 0, stdout: JSON.stringify({ ok: true, who: tests === 1 ? "Old" : "New" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await press(ctx, draw(w.setup, ctx), "jira-test"); // Test 1 completes: draft exists
+  assert.ok(existsSync(draftReal));
+  await click("jira-no"); // its drop waits on the gate
+  assert.equal(dropCalls, 1);
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test"); // queued behind the slow drop: shows Testing…
+  assert.equal(text(byId(draw(w.setup, ctx), "jira-test")), "Testing…", "the newer Test waits for the drop");
+  assert.equal(tests, 1, "the newer Test has not started while the drop is pending");
+  releaseDrop();
+  await ctx.settle();
+  assert.equal(tests, 2);
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
+  assert.ok(existsSync(draftReal), "the newer Test's draft survives the slow drop");
+});
+
+test("M2: No on Slack leaves a running Jira Test alone, and Slack cannot Test meanwhile", async () => {
+  let releaseJira; const jiraGate = new Promise((done) => { releaseJira = done; });
+  let jiraTests = 0, slackTests = 0;
+  const keys = (args) => {
+    if (args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/x.draft.json" }) };
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { jiraTests++; return jiraGate; }
+      if (cmd === "python3" && String(args?.[0]).endsWith("slack.py")) { slackTests++; return { code: 0, stdout: JSON.stringify({ ok: true, who: "S" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test");
+  assert.equal(jiraTests, 1);
+  // Slack No while Jira's Test runs: the activity is still Jira's.
+  w.setup.choose("slack", false, ctx.cx); await tick();
+  assert.equal(w.setup.state.activity, "test");
+  assert.equal(w.setup.testing.jira, true);
+  // A Slack Test pressed now cannot start while Jira's runs.
+  w.setup.switches.slack = { value: true, touched: true }; w.setup.ownMode.slack = true; w.setup.slackToken.set_value("not-a-real-token");
+  w.setup.test("slack", ctx.cx); await tick();
+  assert.equal(slackTests, 0, "Slack's Test waits for activity to be free");
+  releaseJira({ code: 0, stdout: JSON.stringify({ ok: true, who: "J" }) });
+  await ctx.settle();
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as J.");
+});
+
+test("M2: No on Jira leaves a running Slack Test alone, and Jira cannot Test meanwhile", async () => {
+  let releaseSlack; const slackGate = new Promise((done) => { releaseSlack = done; });
+  let jiraTests = 0, slackTests = 0;
+  const keys = (args) => (args[1] === "draft" ? { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/x.draft.json" }) } : { code: 0, stdout: JSON.stringify({ ok: true }) });
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("slack.py")) { slackTests++; return slackGate; }
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { jiraTests++; return { code: 0, stdout: JSON.stringify({ ok: true, who: "J" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  w.setup.switches.slack = { value: true, touched: true }; w.setup.ownMode.slack = true; w.setup.slackToken.set_value("not-a-real-token");
+  w.setup.test("slack", ctx.cx); await tick();
+  assert.equal(slackTests, 1);
+  w.setup.choose("jira", false, ctx.cx); await tick();
+  assert.equal(w.setup.state.activity, "test");
+  assert.equal(w.setup.testing.slack, true);
+  w.setup.switches.jira = { value: true, touched: true }; w.setup.ownMode.jira = true;
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  w.setup.test("jira", ctx.cx); await tick();
+  assert.equal(jiraTests, 0, "Jira's Test waits for activity to be free");
+  releaseSlack({ code: 0, stdout: JSON.stringify({ ok: true, who: "S" }) });
+  await ctx.settle();
+  w.setup.step = 3;
+  assert.equal(byId(draw(w.setup, ctx), "slack-tested")?.text, "Connected as S.");
+});
+
+test("S1: Finish right after No then Yes waits for the queued drop and saves the typed key", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento finish "));
+  const draftReal = join(dir, "jira.draft.json"), saved = join(dir, "jira.json");
+  let releaseDrop, releaseKeep; const dropGate = new Promise((done) => { releaseDrop = done; }); const keepGate = new Promise((done) => { releaseKeep = done; });
+  const keys = async (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") {
+      if (args[2] === "jira") await dropGate;
+      rmSync(draftReal, { force: true }); rmSync(join(dir, "slack.draft.json"), { force: true });
+      return { code: 0, stdout: JSON.stringify({ ok: true }) };
+    }
+    if (args[1] === "keep") {
+      await keepGate;
+      if (!existsSync(draftReal)) return { code: 0, stdout: JSON.stringify({ ok: false, problem: "draft" }) };
+      writeFileSync(saved, readFileSync(draftReal, "utf8")); rmSync(draftReal, { force: true });
+      return { code: 0, stdout: JSON.stringify({ ok: true, path: saved }) };
+    }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await press(ctx, draw(w.setup, ctx), "jira-test"); // draft + answer
+  await click("jira-no"); // slow drop queued
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  w.setup.step = 3;
+  await click("setup-next"); // Finish: waits for the drop before its draft -> write -> keep
+  releaseDrop(); await tick(12); // drop finishes; Finish starts and now waits at keep
+  releaseKeep(); await ctx.settle();
+  assert.equal(w.setup.error, "", "Finish saved without an error");
+  assert.ok(existsSync(saved), "the typed key was saved");
+  assert.ok(!existsSync(draftReal), "no draft is left");
+});
+
+test("close while a second Test waits leaves no draft and never starts the waiting Test", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento close wait ")); const draftReal = join(dir, "jira.draft.json");
+  let releaseOld; const oldGate = new Promise((done) => { releaseOld = done; });
+  let tests = 0;
+  const keys = (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") { rmSync(draftReal, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tests++; return tests === 1 ? oldGate : { code: 0, stdout: JSON.stringify({ ok: true, who: "New" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test");
+  await click("jira-no");
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test"); // waits behind the cancelled Test
+  assert.equal(tests, 1, "the second Test is waiting");
+  const closing = w.setup.close(); // do not settle: the cancelled Test is still held
+  await tick();
+  releaseOld({ code: 0, stdout: JSON.stringify({ ok: true, who: "Old" }) });
+  await closing;
+  await ctx.settle();
+  assert.equal(tests, 1, "the waiting Test never started after closing");
+  assert.ok(!existsSync(draftReal), "closing left no draft");
+});
+
+test("a failing drop does not block the next Test, and its late failure does not overwrite the new step", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bento fail drop ")); const draftReal = join(dir, "jira.draft.json");
+  let releaseDrop; const dropGate = new Promise((done) => { releaseDrop = done; });
+  let dropCalls = 0, tests = 0;
+  const keys = async (args) => {
+    if (args[1] === "draft") { writeFileSync(draftReal, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draftReal }) }; }
+    if (args[1] === "drop") { dropCalls++; await dropGate; return { code: 0, stdout: JSON.stringify({ ok: false, problem: "private" }) }; }
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  };
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tests++; return { code: 0, stdout: JSON.stringify({ ok: true, who: tests === 1 ? "Old" : "New" }) }; }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const tick = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((done) => setImmediate(done)); };
+  const click = async (id) => { byId(draw(w.setup, ctx), id).handlers.click({}, ctx.cx); await tick(); };
+  w.setup.step = 2;
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await press(ctx, draw(w.setup, ctx), "jira-test");
+  await click("jira-no"); // its drop fails, after the gate
+  await click("jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  await click("jira-test"); // queued behind the failing drop
+  releaseDrop();
+  await ctx.settle();
+  assert.equal(tests, 2, "the next Test ran after the failing drop");
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as New.");
+  assert.equal(w.setup.draftProblem.jira, "", "the new Test cleared the old drop's failure sentence");
+  assert.ok(existsSync(draftReal), "the new Test's draft is there");
 });

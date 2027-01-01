@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Setup: draft work runs in one queue per service on the Setup instance: a Test, No's drop and Finish's write/keep never interleave, an older cancelled Test removes only its own draft before the next queued step, a new Test waits its turn (its button shows Testing…), and the activity has an owner so No on one service never disturbs the other service's running Test. Closing cancels Tests and drops both drafts.
 - Setup: a Test's private draft is removed on No through `keys.py` (only that service's draft, never a saved key), as a mod cannot write into `~/.config/meoworc` itself; when it cannot be removed the step says so in one sentence. No also lets a new Test start at once and a Test that ends after No leaves no draft. While the first lookup is still running the step says "Looking…".
 - Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
 - Setup: when Meoworc could not look for a Jira or Slack connection, neither No nor Yes is chosen and one sentence asks to choose; Finish still works and saves nothing for it. Pressing No while a Test runs drops its late answer and its draft file, and a saved key is never touched.

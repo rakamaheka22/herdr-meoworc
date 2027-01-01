@@ -45,7 +45,8 @@ export class Setup {
     this.step = 0;
     this.error = "";
     this.state = { activity: null, closed: false, finished: false };
-    this.task = null;
+    this.active = null; // who owns state.activity: { kind: "test", service, run } or { kind: "finish" }
+    this.queues = { jira: Promise.resolve(), slack: Promise.resolve() }; // one per service, on this Setup only
     this.after = null; // "start" | "install" after the first Finish; null before
     this.startError = "";
     this.busySend = false;
@@ -129,34 +130,85 @@ export class Setup {
     for (const state of states) state.set_value("");
   }
 
-  /** Cancel: refused while Finish runs; drops drafts at once. It saves nothing: the top bar already
+  /** Runs `work` after earlier draft work for that service, failed or not. The queue lives on this Setup
+   *  (never in module state): a closed copy's pending call may stay pending for ever and is left behind. */
+  enqueue(service, work) {
+    const next = this.queues[service].then(work, work).catch(() => {});
+    this.queues[service] = next;
+    return next;
+  }
+
+  /** Runs `work` while holding the queues of these services, so nothing else for them runs in between
+   *  (Finish writes and keeps a draft; Remove deletes a key and its draft). */
+  async exclusive(services, work) {
+    const waits = [], releases = [];
+    for (const service of services) {
+      const pending = this.queues[service];
+      let release;
+      const hold = new Promise((done) => { release = done; });
+      this.queues[service] = pending.then(() => hold, () => hold);
+      waits.push(pending);
+      releases.push(release);
+    }
+    try { await Promise.all(waits); return await work(); }
+    finally { for (const r of releases) r(); }
+  }
+
+  /** Stops every Test still running or waiting: each one ends at its next step and removes only its own draft. */
+  cancelTests() {
+    for (const service of ["jira", "slack"]) {
+      this.testRun[service] = (this.testRun[service] ?? 0) + 1;
+      this.testing[service] = false;
+    }
+    if (this.state.activity === "test") { this.state = setupStep(this.state, "end"); this.active = null; }
+  }
+
+  /** Drops both drafts through the service queues after any cancelled Test has removed its own, so no draft
+   *  is left even when a step was waiting. */
+  async cleanUp(close) {
+    this.cancelTests();
+    for (const service of ["jira", "slack"]) this.enqueue(service, async () => { await this.dropDraft(service, { quiet: true }); });
+    await Promise.all([this.queues.jira, this.queues.slack]);
+    if (close) closeOverlay(props().overlay);
+  }
+
+  /** Cancel: refused while Finish runs; drops drafts through the queues. It saves nothing: the top bar already
    *  saved "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
   async cancel() {
     const next = setupStep(this.state, "cancel");
     if (!next) return; // a Finish is running
     this.state = next;
     this.clearInputs();
-    const plan = closePlan(this.state);
-    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // at once, never after a Test
-    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
-    await dropping;
-    if (plan.dropAgain) await dropDrafts(); // a Test that ended after the first drop leaves nothing
-    closeOverlay(props().overlay);
+    await this.cleanUp(true);
   }
 
   /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one,
-   *  and needs none. A running Finish settles its own drafts; otherwise drafts go at once, and a
-   *  Test that ends later drops again. "closed" was saved when the top bar opened the setup by itself. */
+   *  and needs none. A running Finish settles its own drafts; otherwise every Test is cancelled and the
+   *  queues drop both drafts, also when a step was waiting. "closed" was saved when the top bar opened it. */
   async close() {
     if (this.state.closed && !this.state.activity) return;
     this.state = setupStep(this.state, "close");
     this.clearInputs();
-    const plan = closePlan(this.state);
-    if (plan.wait === "finish" && this.task) { await this.task.catch(() => {}); return; }
-    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // started now: cleanup has little time
-    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
-    await dropping;
-    if (plan.dropAgain) await dropDrafts();
+    if (this.state.activity === "finish") {
+      await this.exclusive(["jira", "slack"], async () => {}); // let Finish settle its own drafts
+      return;
+    }
+    await this.cleanUp(false);
+  }
+
+  /** Ends the activity only when this owner still holds it. */
+  endOwned(activity, service, run) {
+    if (this.state.activity !== activity) return false;
+    if (activity === "test") {
+      if (this.active?.kind !== "test" || this.active.service !== service || this.active.run !== run) return false;
+    } else if (activity === "finish" && this.active?.kind !== "finish") return false;
+    this.state = setupStep(this.state, "end");
+    this.active = null;
+    return true;
+  }
+
+  ownsTest(service, run) {
+    return this.state.activity === "test" && this.active?.kind === "test" && this.active.service === service && this.active.run === run;
   }
 
   /** The one three-way rule for the switch, the step and Finish: "on", "off", or null when not known. */
@@ -176,11 +228,13 @@ export class Setup {
   }
 
   async remove(service, cx) {
-    await keys("remove", service).catch(() => null);
-    this.replace[service] = false;
-    this.ownMode[service] = false;
-    this.tested[service] = null;
-    this.clearService(service);
+    await this.exclusive([service], async () => {
+      await keys("remove", service).catch(() => null);
+      this.replace[service] = false;
+      this.ownMode[service] = false;
+      this.tested[service] = null;
+      this.clearService(service);
+    });
     await findServices(); // where the sources are now, after the key is gone
     const step = removeStep({ jira: found()?.jira ?? null, slack: found()?.slack ?? null }, service);
     this.sources = step.sources;
@@ -191,79 +245,91 @@ export class Setup {
   /** Removes one service's draft through keys.py: a mod may write only under the app home, never in
    *  ~/.config/meoworc. Never touches the other service's draft or a saved key. When it cannot be
    *  removed, the step says so in one sentence (no path, no key) and the failure is not hidden. */
-  async dropDraft(service) {
+  async dropDraft(service, { quiet = false } = {}) {
     let gone = false;
     try { const r = await keys("drop", service); gone = r?.ok !== false; } catch { gone = false; }
     if (gone) this.draftProblem[service] = "";
-    else this.draftProblem[service] = DRAFT_NOT_REMOVED;
+    else if (!quiet) this.draftProblem[service] = DRAFT_NOT_REMOVED;
     return gone;
   }
 
-  /** The No / Yes switch. No stops a running Test from answering, lets a new Test start at once, clears
-   *  what was typed and removes that service's draft through keys.py; a saved key is never touched. */
+  /** The No / Yes switch. No cancels this service's Test (never another service's), lets a new Test be pressed
+   *  at once (it waits in this service's queue), clears what was typed and queues the draft's removal.
+   *  A saved key is never touched. Clicks are ignored while Finish runs. */
   choose(service, value, cx) {
+    if (this.state.activity === "finish") return;
     if (!value) {
-      this.testRun[service] = (this.testRun[service] ?? 0) + 1; // a Test still running no longer counts
-      this.testing[service] = false; // Test is ready again now
-      if (this.state.activity === "test") this.state = setupStep(this.state, "end");
+      const wasMine = this.state.activity === "test" && this.active?.kind === "test" && this.active.service === service;
+      this.testRun[service] = (this.testRun[service] ?? 0) + 1; // a Test of this service still running no longer counts
+      this.testing[service] = false; // Test is ready again now; a new one waits its turn in the queue
+      if (wasMine) { this.state = setupStep(this.state, "end"); this.active = null; } // only this service's own Test
       this.clearService(service); this.replace[service] = false; this.ownMode[service] = false;
-      cx.spawn(async (cx) => { await this.dropDraft(service); cx.notify(); });
+      this.enqueue(service, async () => {
+        await this.dropDraft(service);
+        try { cx.notify(); } catch { /* the copy closed; nothing to redraw */ }
+      });
     }
     this.switches[service] = { value, touched: true };
     this.tested[service] = null; // an answer was about the fields as they were
     this.error = ""; cx.notify();
   }
 
-  async test(service, cx) {
+  /** One Test for a service, run inside that service's queue: draft, write, run, answer or cleanup. A run
+   *  cancelled by No (or by closing) stops at its next step and removes only its own draft, before the next
+   *  queued step starts. */
+  test(service, cx) {
     const next = setupStep(this.state, "test");
-    if (!next) return; // busy or closed
+    if (!next) return; // another Test or Finish is running, or closed
     const fields = this.fieldsOf(service);
     const missing = testMissing(service, { fields, source: this.sources[service], own: this.ownMode[service] });
     if (missing) { this.tested[service] = { ok: false, sentence: missing }; cx.notify(); return; }
-    this.state = next;
-    this.testing[service] = true;
-    this.tested[service] = null;
-    this.draftProblem[service] = "";
     const run = ++this.testRun[service];
-    const live = () => this.testRun[service] === run; // No pressed since: the answer does not count, its draft goes
+    this.state = next;
+    this.active = { kind: "test", service, run };
+    this.testing[service] = true; // shows as running while it waits its turn in the queue
+    this.tested[service] = null;
     cx.notify();
-    const task = (async () => {
-      try {
-        const made = await keys("draft", service);
-        if (!live()) return;
-        if (made?.ok === false) {
-          this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
-          return;
-        }
-        // The typed key goes straight into its private draft file: never into shared state or a command.
-        await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
-        if (!live()) return;
-        const r = await runPython([slash(`${appHome()}/mods/meoworc/${service}.py`), "test"], { timeout: 50_000 });
-        if (!live()) return;
-        const answer = JSON.parse(r.stdout);
-        this.tested[service] = answer.ok
-          ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
-          : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
-      } catch {
-        // A raw error's text may hold anything, even a typed key: never show it.
-        if (live()) this.tested[service] = { ok: false, sentence: testFailed(service) };
-      } finally {
-        if (!live()) {
-          // No came (or a newer Test started): remove this service's draft, also when it was written after
-          // No, and leave a newer Test's state alone. A saved key is never touched.
-          await this.dropDraft(service);
-          if (this.state.closed) await dropDrafts();
-          cx.notify();
-          return;
-        }
-        this.testing[service] = false;
-        this.state = setupStep(this.state, "end");
-        if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
-        cx.notify();
+    return this.enqueue(service, () => this.runTest(service, run, fields, cx));
+  }
+
+  async runTest(service, run, fields, cx) {
+    const live = () => this.testRun[service] === run;
+    let wroteDraft = false;
+    try {
+      if (!live()) return; // No came while it waited in the queue: no draft is made
+      this.draftProblem[service] = ""; // this Test starts clean after any older drop's failure sentence
+      const made = await keys("draft", service);
+      if (made?.ok !== false) wroteDraft = true;
+      if (!live()) return;
+      if (made?.ok === false) {
+        if (live()) this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
+        return;
       }
-    })();
-    this.task = task;
-    await task;
+      // The typed key goes straight into its private draft file: never into shared state or a command.
+      await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
+      if (!live()) return;
+      const r = await runPython([slash(`${appHome()}/mods/meoworc/${service}.py`), "test"], { timeout: 50_000 });
+      if (!live()) return;
+      const answer = JSON.parse(r.stdout);
+      this.tested[service] = answer.ok
+        ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
+        : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
+    } catch {
+      // A raw error's text may hold anything, even a typed key: never show it.
+      if (live()) this.tested[service] = { ok: false, sentence: testFailed(service) };
+    } finally {
+      if (!live()) {
+        // Cancelled by No or closing: remove only this run's own draft before the next queued step starts.
+        // The queued No drop (or closing's cleanup) says so if a removal fails.
+        if (wroteDraft) await this.dropDraft(service, { quiet: true });
+        try { cx.notify(); } catch { /* closed */ }
+        return;
+      }
+      this.testing[service] = false;
+      this.endOwned("test", service, run); // only this run may end its own activity
+      if (this.state.closed) await this.dropDraft(service, { quiet: true });
+      cx.notify();
+    }
   }
 
   async finish(cx) {
@@ -291,15 +357,16 @@ export class Setup {
       return;
     }
     this.state = next;
+    this.active = { kind: "finish" };
     this.error = "";
     cx.notify();
-    const task = this.runFinish(fields, choices, cx);
-    this.task = task;
-    await task;
+    await this.runFinish(fields, choices, cx);
   }
 
   async runFinish(fields, choices, cx) {
     try {
+      // Holding both service queues keeps Finish's draft -> write -> keep from meeting a pending drop.
+      await this.exclusive(["jira", "slack"], async () => {
       const io = {
         draft: (service) => keys("draft", service),
         write: (path, text) => writeTextFile(path, text, ""),
@@ -326,8 +393,10 @@ export class Setup {
       if (this.state.closed || after === "close") { closeOverlay(props().overlay); return; }
       this.after = after; // after the first setup: show how to start with C.A.T
       this.startError = "";
+      });
     } finally {
-      this.state = setupStep(this.state, "end");
+      this.endOwned("finish");
+      this.active = null;
       cx.notify();
     }
   }
@@ -461,7 +530,13 @@ export class Setup {
     return v_flex().flex_none().gap(8)
       .child(note(confirmed ? "Saved." : "The key file is there, but Meoworc could not confirm that only you can read it. Replace or Remove it."))
       .child(h_flex().gap(8)
-        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => { this.clearService(service); this.replace[service] = true; this.tested[service] = null; this.error = ""; cx.notify(); } }))
+        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => {
+          await this.enqueue(service, async () => {
+            this.clearService(service); this.replace[service] = true; this.tested[service] = null; this.error = "";
+            await this.dropDraft(service, { quiet: true }); // a draft left by an older Test goes first
+          });
+          cx.notify();
+        }) }))
         .child(pill(`${service}-remove`, "Remove", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)) })));
   }
 
