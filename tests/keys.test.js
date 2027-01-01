@@ -183,3 +183,46 @@ test("an unknown command or service is an error, and writes nothing", () => {
   }
   assert.ok(!existsSync(folder(home)));
 });
+
+test("a complete draft replaces a broken saved file", () => {
+  const home = root();
+  put(home, "jira.json", "{ nope", 0o600);
+  keys(["draft", "jira"], { home });
+  put(home, "jira.draft.json", { url: "https://team.atlassian.net", username: "mia@site.example", token: TOKEN });
+  assert.equal(keys(["keep", "jira"], { home }).ok, true);
+  assert.deepEqual(json(home, "jira.json"), { url: "https://team.atlassian.net", username: "mia@site.example", token: TOKEN });
+  put(home, "slack.json", "[1, 2]", 0o600);
+  keys(["draft", "slack"], { home });
+  put(home, "slack.draft.json", { token: SLACK_TOKEN, watch: { keywords: ["ui"] } });
+  assert.equal(keys(["keep", "slack"], { home }).ok, true);
+  assert.deepEqual(json(home, "slack.json"), { token: SLACK_TOKEN, watch: { keywords: ["ui"] } });
+});
+
+test("an incomplete draft over a broken saved file still asks for the key, and changes nothing", () => {
+  const home = root();
+  put(home, "jira.json", "{ nope", 0o600);
+  keys(["draft", "jira"], { home });
+  put(home, "jira.draft.json", { url: "https://team.atlassian.net", username: "mia@site.example" });
+  const r = keys(["keep", "jira"], { home });
+  assert.deepEqual([r.ok, r.problem], [false, "own-settings"]);
+  assert.equal(readFileSync(join(folder(home), "jira.json"), "utf8"), "{ nope");
+  assert.ok(existsSync(join(folder(home), "jira.draft.json")));
+  put(home, "slack.json", "{ nope", 0o600);
+  keys(["draft", "slack"], { home });
+  put(home, "slack.draft.json", { watch: { keywords: ["ui"] } });
+  const s = keys(["keep", "slack"], { home });
+  assert.deepEqual([s.ok, s.problem], [false, "own-settings"]);
+  assert.equal(readFileSync(join(folder(home), "slack.json"), "utf8"), "{ nope");
+});
+
+test("a saved file that cannot be read at all is not replaced by a draft", () => {
+  const home = root();
+  mkdirSync(folder(home), { recursive: true });
+  mkdirSync(join(folder(home), "jira.json")); // a folder in its place: reading it fails with an OSError
+  keys(["draft", "jira"], { home });
+  put(home, "jira.draft.json", { url: "https://team.atlassian.net", username: "mia", token: TOKEN });
+  const r = keys(["keep", "jira"], { home });
+  assert.deepEqual([r.ok, r.problem], [false, "unreadable"]);
+  assert.ok(statSync(join(folder(home), "jira.json")).isDirectory());
+  assert.ok(existsSync(join(folder(home), "jira.draft.json")));
+});

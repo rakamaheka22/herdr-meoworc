@@ -88,6 +88,7 @@ const SAYS = {
   auth: "Jira refused the token in your OpenCode settings. It may have expired.",
   time: "Jira did not answer in time.",
   "own-settings": "Jira's key file cannot be read. Add the key again in Setup.",
+  unreadable: "Jira's key file cannot be read now. Check its permissions.",
   token: "Jira's key file has no token. Add one in Setup.",
   private: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.",
   draft: "Jira's typed key could not be read. Type it again in Setup.",

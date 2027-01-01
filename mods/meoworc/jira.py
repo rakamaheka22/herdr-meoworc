@@ -37,34 +37,61 @@ def text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def filed(path, code):
-    """The JSON object in a key file, None when there is none. A Problem when it cannot be read."""
+URL = re.compile(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", re.I)
+
+
+def read_key(path):
+    """(value, broken): the JSON object, or broken when it is not one.
+    A file that cannot be read at all (an OSError) stays a problem: it is never replaced silently."""
     try:
         with open(path, encoding="utf-8") as f:
             value = json.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        raise Problem(code)
+    except OSError:
+        raise Problem("unreadable")
+    except ValueError:
+        return None, True
     if not isinstance(value, dict):
-        raise Problem(code)
-    return value
+        return None, True
+    return value, False
+
+
+def key_fields(value):
+    return text(value.get("url")).rstrip("/"), text(value.get("username")), text(value.get("token"))
+
+
+def complete(value):
+    """Whether a draft by itself holds all of Jira's key file: address, name and key."""
+    url, username, token = key_fields(value)
+    return bool(URL.fullmatch(url)) and bool(username) and bool(token)
 
 
 def own_key(typed):
     """The person's own key file as (url, username, token), or None when there is none.
-    With `typed`, a draft is laid over it first: what was typed now, over what was saved."""
-    if not os.path.exists(OWN) and not (typed and os.path.lexists(DRAFT)):
+    With `typed`, a draft is laid over it first: what was typed now, over what was saved.
+    A draft that is whole by itself takes the place of a saved file that is not valid JSON."""
+    exists, typed_file = os.path.exists(OWN), typed and os.path.lexists(DRAFT)
+    if not exists and not typed_file:
         return None
-    saved = {}
-    if os.path.exists(OWN):
+    saved, broken = {}, False
+    if exists:
         private(OWN)
-        saved = filed(OWN, "own-settings") or {}
-    if typed and os.path.lexists(DRAFT):
+        value, broken = read_key(OWN)
+        saved = value or {}
+    added = None
+    if typed_file:
         private(DRAFT)
-        saved = merge(saved, filed(DRAFT, "draft") or {})
-    url, username, token = text(saved.get("url")).rstrip("/"), text(saved.get("username")), text(saved.get("token"))
-    if not re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", url, re.I) or not username:
+        value, bad = read_key(DRAFT)
+        if bad:
+            raise Problem("draft")
+        added = value
+    if broken:
+        if added is None or not complete(added):
+            raise Problem("own-settings")
+        saved = added
+    elif added is not None:
+        saved = merge(saved, added)
+    url, username, token = key_fields(saved)
+    if not URL.fullmatch(url) or not username:
         raise Problem("own-settings")
     if not token:
         raise Problem("token", "own")

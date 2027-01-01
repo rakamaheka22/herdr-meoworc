@@ -35,30 +35,47 @@ OWN, DRAFT = os.path.join(MEOWORC, "slack.json"), os.path.join(MEOWORC, "slack.d
 ME = re.compile(r"[UW][A-Z0-9]{4,20}")
 
 
-def filed(path, code):
-    """The JSON object in a key file, or a Problem. None when it is not valid JSON of that shape."""
+def read_key(path):
+    """(value, broken): the JSON object, or broken when it is not one.
+    A file that cannot be read at all (an OSError) stays a problem: it is never replaced silently."""
     try:
         with open(path, encoding="utf-8") as f:
             value = json.load(f)
-    except (OSError, ValueError):
-        raise Problem(code)
+    except OSError:
+        raise Problem("unreadable")
+    except ValueError:
+        return None, True
     if not isinstance(value, dict):
-        raise Problem(code)
-    return value
+        return None, True
+    return value, False
 
 
 def read_own(typed):
     """(config, token) from the person's own slack.json, with a typed draft laid over it when `typed`.
-    None when there is no own file (and no draft, when `typed`)."""
-    if not os.path.exists(OWN) and not (typed and os.path.lexists(DRAFT)):
+    None when there is no own file (and no draft, when `typed`). A draft that is whole by itself
+    (it holds a token) takes the place of a saved file that is not valid JSON."""
+    exists, typed_file = os.path.exists(OWN), typed and os.path.lexists(DRAFT)
+    if not exists and not typed_file:
         return None
-    saved = {}
-    if os.path.exists(OWN):
+    saved, broken = {}, False
+    if exists:
         private(OWN)
-        saved = filed(OWN, "own-settings")
-    if typed and os.path.lexists(DRAFT):
+        value, broken = read_key(OWN)
+        saved = value or {}
+    added = None
+    if typed_file:
         private(DRAFT)
-        saved = merge(saved, filed(DRAFT, "draft"))
+        value, bad = read_key(DRAFT)
+        if bad:
+            raise Problem("draft")
+        added = value
+    if broken:
+        token = added.get("token") if added else None
+        if not isinstance(token, str) or not token.strip():
+            raise Problem("own-settings")
+        saved = added
+    elif added is not None:
+        saved = merge(saved, added)
     token = saved.get("token")
     token = token.strip() if isinstance(token, str) else ""
     if not token:

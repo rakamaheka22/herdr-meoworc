@@ -9,7 +9,7 @@
 
 Prints JSON. A token is never printed, kept in an argument or left readable by others.
 """
-import json, os, shutil, sys, tempfile
+import json, os, re, shutil, sys, tempfile
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
 from outside import CONFIG, Problem, merge, private, run
 
@@ -34,20 +34,33 @@ def make_folder():
         raise Problem("private")
 
 
-def read(path, code):
-    """The JSON object in a file, None when there is no file, a Problem when it cannot be read."""
+URL = re.compile(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", re.I)
+
+
+def read_key(path):
+    """(value, broken): the JSON object, or broken when it is not one.
+    A file that cannot be read at all (an OSError) stays a problem: it is never replaced silently."""
     try:
         with open(path, encoding="utf-8") as f:
             value = json.load(f)
-    except FileNotFoundError:
-        return None
     except OSError:
-        raise Problem(code)
+        raise Problem("unreadable")
     except ValueError:
-        raise Problem(code)
+        return None, True
     if not isinstance(value, dict):
-        raise Problem(code)
-    return value
+        return None, True
+    return value, False
+
+
+def complete(service, added):
+    """Whether the draft by itself is a whole key file: Jira's address, name and key, or Slack's key."""
+    token = added.get("token")
+    if not isinstance(token, str) or not token.strip():
+        return False
+    if service == "jira":
+        url, username = added.get("url"), added.get("username")
+        return isinstance(url, str) and bool(URL.fullmatch(url.strip().rstrip("/"))) and isinstance(username, str) and bool(username.strip())
+    return True
 
 
 def opencode_jira():
@@ -123,17 +136,22 @@ def keep(service):
     if not os.path.lexists(draft):
         raise Problem("draft")
     private(draft)
-    added = read(draft, "draft")
-    if added is None:
+    added, bad = read_key(draft)
+    if bad:
         raise Problem("draft")
     saved = saved_path(service)
-    old = {}
+    old, broken = {}, False
     if os.path.lexists(saved):
         private(saved)
-        old = read(saved, "settings")
-        if old is None:
-            raise Problem("settings")
-    merged = merge(old, added)
+        old, broken = read_key(saved)
+        old = old or {}
+    if broken:
+        # A broken file is no use: only a draft that is whole by itself may take its place.
+        if not complete(service, added):
+            raise Problem("own-settings")
+        merged = dict(added)
+    else:
+        merged = merge(old, added)
     token = merged.get("token")
     if isinstance(token, str):
         token = merged["token"] = token.strip()

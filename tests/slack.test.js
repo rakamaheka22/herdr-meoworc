@@ -303,3 +303,14 @@ test("a broken own file, a missing token and a refused token each have their sen
   assert.match(slackProblem(refused.answer), /refused the saved token/);
   assert.equal(slackProblem(refused.answer).includes(OWN_TOKEN), false);
 });
+
+test("a complete typed draft replaces a broken own key file, and an incomplete one asks for the key again", async () => {
+  const WHO = { "auth.test": () => ({ ok: true, url: `${SITE}/`, user_id: ME, user: "Mia R" }) };
+  const first = await slackOwn(["test"], { own: "{ nope", draft: { token: NEW_TOKEN }, answers: WHO });
+  assert.equal(first.answer.ok, true);
+  assert.equal(first.calls.at(-1).token, `Bearer ${NEW_TOKEN}`);
+  const stuck = await slackOwn(["test"], { home: first.home, draft: { watch: { keywords: ["ui"] } }, answers: WHO });
+  assert.equal(stuck.answer.problem, "own-settings");
+  assert.match(slackProblem(stuck.answer), /Add the key again in Setup/);
+  assert.equal((await import("node:fs")).readFileSync(join(first.dir, "slack.json"), "utf8"), "{ nope");
+});
