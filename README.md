@@ -45,14 +45,14 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | --- | --- |
 | [Herdr](https://herdr.dev) desktop app, opened once | everything |
 | `git` | cloning this repository, and the commits and branches of workers |
-| [Claude Code](https://claude.com/claude-code), signed in | C.A.T |
-| OpenCode, Codex or Antigravity | optional: workers that use them. OpenCode is the default for plans |
+| [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
+| OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |
 | `python3` | optional: Statistics, conversations, Jira and Slack |
-| [`uv`](https://docs.astral.sh/uv/) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) in your OpenCode settings | optional: Jira and Confluence |
-| A Slack user token | optional: Slack |
+| [`uv`](https://docs.astral.sh/uv/) (`uvx`) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) | optional: Jira and Confluence (chosen in Setup) |
+| A Slack user token | optional: Slack (chosen in Setup) |
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |
-| An Obsidian vault, or any folder | C.A.T's notes and the Inbox |
+| An Obsidian vault, or any folder | optional: C.A.T's notes and the Inbox; the default is `~/Meoworc` |
 
 Made and tested on macOS. It may work on Linux and Windows, but the layout does not draw window buttons there yet.
 
@@ -65,11 +65,15 @@ sh install.sh
 herdr-app do layout.switch '{"name":"meoworc"}'
 ```
 
-Then set up what you want to use:
+**Set up** happens in the app. The setup opens by itself the first time, and again from **Setup** in the sidebar:
 
-1. **C.A.T:** open **Inbox** and choose your vault or a folder. One folder, `AI Harness`, is made in it.
-2. **GitHub:** run `gh auth login`.
-3. **Jira and Slack:** see [Jira and Slack](docs/guide.md#jira-and-slack) in the guide.
+1. **Folder:** `~/Meoworc` by default, or a new folder in one of your Obsidian vaults or another folder you choose.
+2. **Agents:** C.A.T and the workers use any agent that Herdr knows and that is installed. Claude Code keeps today's limits for C.A.T; in another agent those limits are only instructions, and it follows your own permission settings for it.
+3. **Jira and Slack:** each No or Yes, with a Test button. With Yes they use OpenCode's Jira entry or `slack-watch` if you already have one, or a key of their own, kept in `~/.config/meoworc` ([Jira and Slack](docs/guide.md#jira-and-slack)).
+
+After the first setup the dialog shows the first steps with C.A.T, and you can send C.A.T your first goal from there.
+
+**GitHub** pages need `gh auth login`, once.
 
 The installer copies one layout, one mod and a folder for the preview's pictures into `~/.config/herdr-app` (or `HERDR_APP_HOME`). Your other layouts, keys and settings are not touched.
 
@@ -79,7 +83,7 @@ The installer copies one layout, one mod and a folder for the preview's pictures
 
 **Coming from `modern-bento`,** the earlier name? Run `sh install.sh`, show the new layout with the command above, then run `sh install.sh` once more to remove the old one. Your settings, notes and statistics come along.
 
-**Uninstall:** switch to another layout, then run `sh install.sh --uninstall`. Your notes stay.
+**Uninstall:** switch to another layout, then run `sh install.sh --uninstall`. Your notes stay. The saved Jira and Slack keys in `~/.config/meoworc` go too, unless `HERDR_APP_HOME` is another folder than the default; then it says where they were left.
 
 ## Guide
 

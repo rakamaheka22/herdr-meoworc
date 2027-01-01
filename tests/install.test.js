@@ -16,8 +16,14 @@ function herdrHome() {
   for (const f of ["layouts/main.json", "layouts/.state/main.json", "mods/files/main.js", "keys.json", "settings.json"]) writeFileSync(join(home, f), f);
   return home;
 }
-const run = (home, args = [], source = repo) =>
-  spawnSync("sh", [join(source, "install.sh"), ...args], { env: { ...process.env, HERDR_APP_HOME: home }, encoding: "utf8" });
+// Every run gets a temporary HOME and XDG_CONFIG_HOME, so nothing ever looks at the person's own config.
+const sandboxFor = () => mkdtempSync(join(tmpdir(), "bento home "));
+const runEnv = (home, args = [], source = repo, sandbox = sandboxFor(), env = {}) =>
+  spawnSync("sh", [join(source, "install.sh"), ...args], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: sandbox, XDG_CONFIG_HOME: join(sandbox, ".config"), ...(home === undefined ? {} : { HERDR_APP_HOME: home }), ...env },
+  });
+const run = (home, args = [], source = repo) => runEnv(home, args, source);
 const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
   .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
 const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line);
@@ -200,4 +206,58 @@ test("someone else's things with the old name stay", () => {
   mkdirSync(join(home, "mods/modern-bento")); writeFileSync(join(home, "mods/modern-bento/main.js"), "theirs"); writeFileSync(join(home, "layouts/modern-bento.json"), "theirs");
   assert.equal(run(home).status, 0);
   assert.equal(old(home).length, 2);
+});
+
+
+const putKeys = (dir, files = ["jira.json", "slack.json"]) => {
+  mkdirSync(dir, { recursive: true });
+  for (const f of files) writeFileSync(join(dir, f), "{}");
+};
+/** A Herdr folder at the default place of this temporary HOME. */
+function defaultHerdr(sandbox) {
+  const home = join(sandbox, ".config", "herdr-app");
+  for (const d of ["layouts/.state", "mods/files"]) mkdirSync(join(home, d), { recursive: true });
+  for (const f of ["layouts/main.json", "mods/files/main.js"]) writeFileSync(join(home, f), f);
+  return home;
+}
+
+test("uninstall deletes the saved keys and their drafts, and leaves other files", () => {
+  const sandbox = sandboxFor(), home = defaultHerdr(sandbox), dir = join(sandbox, ".config", "meoworc");
+  assert.equal(runEnv(undefined, [], repo, sandbox).status, 0);
+  putKeys(dir, ["jira.json", "slack.json", "jira.draft.json", "slack.draft.json"]);
+  const r = runEnv(undefined, ["--uninstall"], repo, sandbox);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(dir), "the keys folder is gone when it holds only ours");
+  assert.match(r.stdout, /saved Jira and Slack keys/i);
+  // a file of someone else keeps the folder, and stays
+  const other = sandboxFor(), home2 = defaultHerdr(other), dir2 = join(other, ".config", "meoworc");
+  assert.equal(runEnv(undefined, [], repo, other).status, 0);
+  putKeys(dir2, ["jira.json", "slack.json", "mine.txt"]);
+  const r2 = runEnv(undefined, ["--uninstall"], repo, other);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.deepEqual(readdirSync(dir2), ["mine.txt"]);
+  assert.match(r2.stdout, /saved Jira and Slack keys/i);
+});
+
+test("uninstall with another HERDR_APP_HOME leaves the keys and says where; installing never touches them", () => {
+  const home = herdrHome(), sandbox = sandboxFor(), dir = join(sandbox, ".config", "meoworc");
+  putKeys(dir);
+  assert.equal(runEnv(home, [], repo, sandbox).status, 0);
+  assert.deepEqual(readdirSync(dir).sort(), ["jira.json", "slack.json"]); // installing left them alone
+  const r = runEnv(home, ["--uninstall"], repo, sandbox);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(dir).sort(), ["jira.json", "slack.json"]); // another app home: the keys stay
+  assert.ok(r.stdout.includes(dir), r.stdout); // says where they are
+  assert.match(r.stdout, /keys/i);
+});
+
+test("the keys folder follows XDG_CONFIG_HOME", () => {
+  const sandbox = sandboxFor(), xdg = join(sandbox, "my config"), home = defaultHerdr(sandbox);
+  const env = { XDG_CONFIG_HOME: xdg }, dir = join(xdg, "meoworc");
+  assert.equal(runEnv(undefined, [], repo, sandbox, env).status, 0);
+  putKeys(dir);
+  const r = runEnv(undefined, ["--uninstall"], repo, sandbox, env);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(dir));
+  assert.ok(existsSync(join(home, "mods/files/main.js")));
 });
