@@ -31,7 +31,8 @@ export class IssuesPage extends Sized {
       filter: "assigned", choice: new Choice(),
     });
     this.sources = { github: source("github", "GitHub", github(issues, readIssues)), jira: source("jira", "Jira", tickets) };
-    this.source = shared(SOURCE) === "jira" ? "jira" : "github";
+    this.source = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", shownFor({ ...services() }).sources);
+    cx.timer.every(500, (cx) => this.syncSource(cx));
     this.asking = new Asking();
     this.box = new TextBox(`Tell ${LEAD} what to do with this issue`, (cx) => this.send(cx));
     this.rca = new Investigate(this.asking, () => this.box.value, (item, notice, words) => {
@@ -42,6 +43,12 @@ export class IssuesPage extends Sized {
   }
 
   get at() { return this.sources[this.source]; }
+
+  /** Jira off: GitHub shows without the switch; the saved choice stays for when Jira is back on (outside render). */
+  syncSource(cx) {
+    const want = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", shownFor({ ...services() }).sources);
+    if (want !== this.source) { this.source = want; cx.notify(); }
+  }
 
   turn(change) { turn(this.box, () => this.at.choice, change); }
 
@@ -92,9 +99,7 @@ export class IssuesPage extends Sized {
 
   render(_cx) {
     for (const b of [this.box, this.rca.space]) b.typing.begin();
-    const view = shownFor({ ...services() });
-    // Jira off: GitHub shows, without the switch; the saved choice stays for when Jira is back on.
-    this.source = sourceWhenOff(shared(SOURCE) === "jira" ? "jira" : "github", view.sources);
+    const view = shownFor({ ...services() }); // Jira off: GitHub shows, without the switch
     const at = this.at, { state } = at.feed, items = state.lists?.[at.filter]?.items ?? [], now = Date.now();
     // An issue of another filter stays open, with its newest text.
     const { choice } = at, open = choice.item && Object.values(state.lists ?? {}).flatMap((l) => l.items).find((i) => i.key === choice.item.key);

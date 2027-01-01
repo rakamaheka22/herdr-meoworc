@@ -68,12 +68,13 @@ export class InboxPage extends Sized {
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task, this.rca.space]);
     this.setupAgents = null; // whether any agent is installed, for the starting steps
+    this.setupAgentsError = false;
     cx.spawn(async (cx) => {
       if (checking()) return;
-      this.setupAgents = await knownAgents().catch(() => []);
+      this.setupAgents = await knownAgents().catch(() => { this.setupAgentsError = true; return []; });
       cx.notify();
     });
-    cx.timer.every(300, (cx) => this.look(cx));
+    cx.timer.every(300, (cx) => { this.look(cx); this.syncFilter(cx); });
     cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
 
@@ -93,6 +94,14 @@ export class InboxPage extends Sized {
     this.errors.set(item.key, HELD);
     cx.notify();
     return true;
+  }
+
+  /** A filter whose service was turned off becomes All, outside render. */
+  syncFilter(cx) {
+    const svc = services();
+    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items ?? []) });
+    const next = filterWhenOff(this.filter, view.filters);
+    if (next !== this.filter) { this.filter = next; cx.notify(); }
   }
 
   /** Loads what was said before about the open item, once somebody sees it. */
@@ -430,11 +439,12 @@ export class InboxPage extends Sized {
     this.sent();
     const now = Date.now();
     const svc = services();
-    // Filters and feeds name only the services that are on; a filter that disappeared goes back to All.
+    // Filters and feeds name only the services that are on; a filter that disappeared is taken as All
+    // (derived here, and written by syncFilter outside render).
     const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items) });
-    this.filter = filterWhenOff(this.filter, view.filters);
-    const pool = this.filter === "watched" ? others : this.items;
-    const shown = pool.filter((i) => this.filter === "all" || kindOf(i) === this.filter);
+    const filter = filterWhenOff(this.filter, view.filters);
+    const pool = filter === "watched" ? others : this.items;
+    const shown = pool.filter((i) => filter === "all" || kindOf(i) === filter);
     const { choice } = this, open = choice.item && [...this.items, ...others].find((i) => i.key === choice.item.key);
     this.keep();
     const before = choice.item?.key;
@@ -442,18 +452,18 @@ export class InboxPage extends Sized {
     if (choice.gone && open) { choice.item = open; choice.gone = false; } // another filter hides it
     if (choice.item?.key !== before && this.box.value !== choice.text) this.box.value = choice.text;
     const pills = Object.entries(FILTERS).filter(([key]) => view.filters.includes(key)).map(([key, label]) => {
-      const on = key === this.filter;
+      const on = key === filter;
       const n = key === "all" ? this.items.length : key === "watched" ? others.length : this.items.filter((i) => kindOf(i) === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.turn(() => { this.filter = key; if (!this.holds(key)) this.choice.item = null; this.choice.listing = true; }); cx.notify(); });
     });
     const feeds = {
       all: [svc.jira !== false && this.tickets, svc.slack !== false && this.slack].filter(Boolean),
       jira: svc.jira !== false ? [this.tickets] : [], slack: svc.slack !== false ? [this.slack] : [], watched: svc.slack !== false ? [this.slack] : [],
-    }[this.filter] ?? [];
-    const from = this.filter === "all" ? null : feeds[0]?.state;
-    const outside = outsideState(feeds.map((f) => f.state), this.filter !== "all");
+    }[filter] ?? [];
+    const from = filter === "all" ? null : feeds[0]?.state;
+    const outside = outsideState(feeds.map((f) => f.state), filter !== "all");
     const age = outside.loading ? "Loading…" : outside.asOf ? `as of ${clock(outside.asOf)}` : "";
-    const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[this.filter])
+    const quiet = from ? this.quiet(from, { jira: "Tickets that are new for you, or that moved, show up here.", slack: "Mentions of you that wait for an answer show up here.", watched: "Messages in your watched channels that match your keywords and that nobody answered show up here." }[filter])
       : [this.items.length ? "Nothing here" : "Nothing needs you", "Plans, questions and finished work show up here."];
     const needsSetup = this.cards.state === "unset" || this.cards.state === "missing";
     return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))
@@ -475,7 +485,7 @@ export class InboxPage extends Sized {
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
           .when(!needsSetup && Boolean(harness()) && !harness().met && this.setupAgents !== null, (el) => el.child(startSteps({
             mode: "inbox",
-            install: !this.setupAgents.some((a) => a.installed),
+            install: !this.setupAgentsError && !this.setupAgents.some((a) => a.installed), // an unreadable list is not "none installed"
             onOpen: () => openCoordinator(),
           })))
           .when(needsSetup || !harness() || harness().met || this.setupAgents === null, (el) => el
