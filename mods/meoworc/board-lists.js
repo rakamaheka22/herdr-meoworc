@@ -41,7 +41,7 @@ const linkRow = (item, label) => {
 const PHASE = { todo: C.canvas, doing: C.lavender, done: C.lime };
 
 export class SprintCard extends Sized {
-  constructor(cx) { super(); this.feed = new Feed(cx, sprint, () => page() === "board" && jiraOn()); }
+  constructor(cx) { super(); this.feed = new Feed(cx, sprint, () => page() === "board", () => jiraOn()); }
 
   row(t) {
     return linkRow(t, `${t.key}, ${t.title}, ${t.status}`)

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { feedStep, filesUrl, issues, MINE, problem, pullQuery, PULLS, readPull, readIssues, readMine, readPulls, readWaiting, WAITING } from "../mods/meoworc/github-model.js";
+import { feedLook, feedStep, filesUrl, issues, MINE, problem, pullQuery, PULLS, readPull, readIssues, readMine, readPulls, readWaiting, WAITING } from "../mods/meoworc/github-model.js";
 
 const DAY = 86_400_000, NOW = Date.parse("2026-12-30T12:00:00Z");
 const at = (days) => new Date(NOW - days * DAY).toISOString();
@@ -138,4 +138,31 @@ test("approved is said also where a repository asks for no review", () => {
   const said = (reviewDecision, ...states) => readMine({ mine: { nodes: [pull({ reviewDecision, latestReviews: { nodes: states.map((state) => ({ state })) } })] } }).mine.items[0].review;
   assert.deepEqual([said("APPROVED"), said("CHANGES_REQUESTED", "APPROVED"), said("REVIEW_REQUIRED", "APPROVED"), said(null, "APPROVED", "COMMENTED"), said(null, "APPROVED", "CHANGES_REQUESTED"), said(null, "COMMENTED"), said(null)],
     ["approved", "changes", "waiting", "approved", "changes", "waiting", "waiting"]);
+});
+
+
+test("a feed keeps its wait across pages, never asks a service that is off, and loads at once when it comes on", () => {
+  const T = 1_000_000;
+  const first = feedLook(undefined, { now: T, service: true, ready: true, visible: true });
+  assert.deepEqual(first, { state: { tried: T, on: true }, load: true });
+  // the page goes away and comes back within five minutes: no load
+  const away = feedLook(first.state, { now: T + 1000, service: true, ready: false, visible: true });
+  assert.deepEqual(away, { state: first.state, load: false });
+  assert.deepEqual(feedLook(away.state, { now: T + 2000, service: true, ready: true, visible: true }), { state: first.state, load: false });
+  assert.deepEqual(feedLook(first.state, { now: T + 299_999, service: true, ready: true, visible: true }).load, false);
+  assert.deepEqual(feedLook(first.state, { now: T + 300_000, service: true, ready: true, visible: true }), { state: { tried: T + 300_000, on: true }, load: true });
+  // a hidden window waits too
+  assert.equal(feedLook(first.state, { now: T + 400_000, service: true, ready: true, visible: false }).load, false);
+  // a service that is off never loads, even when asked to refresh
+  const off = feedLook(first.state, { now: T + 1000, service: false, ready: true, visible: true });
+  assert.deepEqual(off, { state: { tried: T, on: false }, load: false });
+  assert.equal(feedLook(off.state, { now: T + 2000, service: false, ready: true, visible: true, force: true }).load, false);
+  // when it comes on, it loads at once, whatever the wait
+  assert.deepEqual(feedLook(off.state, { now: T + 3000, service: true, ready: true, visible: true }), { state: { tried: T + 3000, on: true }, load: true });
+  // off from the start: the first load waits until the service is on
+  const startOff = feedLook(undefined, { now: T, service: false, ready: true, visible: true });
+  assert.deepEqual(startOff, { state: { tried: 0, on: false }, load: false });
+  assert.deepEqual(feedLook(startOff.state, { now: T + 1000, service: true, ready: true, visible: true }), { state: { tried: T + 1000, on: true }, load: true });
+  // a manual refresh works while the service is on, even from a page that is not showing
+  assert.deepEqual(feedLook(first.state, { now: T + 1000, service: true, ready: false, visible: true, force: true }), { state: { tried: T + 1000, on: true }, load: true });
 });

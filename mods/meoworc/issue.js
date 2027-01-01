@@ -27,7 +27,7 @@ export class IssuesPage extends Sized {
   constructor(cx) {
     super();
     // Each source keeps its own place, and loads when it is first shown.
-    const source = (name, label, load) => ({ name, label, feed: new Feed(cx, load, () => this.source === name && (name !== "jira" || services().jira !== false)),
+    const source = (name, label, load) => ({ name, label, feed: new Feed(cx, load, () => this.source === name, () => name !== "jira" || services().jira !== false),
       filter: "assigned", choice: new Choice(),
     });
     this.sources = { github: source("github", "GitHub", github(issues, readIssues)), jira: source("jira", "Jira", tickets) };

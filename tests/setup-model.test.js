@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenAgent, draftOf, filterWhenOff, isFirst, isOff, offSentence, serviceOn, shownFor, siteAddress, sourceWhenOff, sprintStep } from "../mods/meoworc/setup-model.js";
+import { chosenAgent, draftButtonsOff, draftOf, filterWhenOff, isFirst, isOff, offSentence, pageButtonsOff, sendingIn, serviceOn, shownFor, siteAddress, sourceWhenOff, sprintStep } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -130,4 +130,21 @@ test("the sentence of a service that is off, and when a service counts as off", 
   assert.equal(offSentence("slack"), "Slack is off. Turn it on in Setup to send this.");
   assert.equal(isOff({ jira: false }, "jira"), true);
   for (const services of [{ jira: true }, { jira: null }, {}, undefined]) assert.equal(isOff(services, "jira"), false);
+});
+
+
+test("the To send filter stays while any unanswered comment or reply card is in the Inbox", () => {
+  assert.equal(sendingIn([{ kind: "question" }, { kind: "comment", key: "b" }]), true);
+  assert.equal(sendingIn([{ kind: "reply" }]), true);
+  assert.equal(sendingIn([{ kind: "question" }, { kind: "done" }]), false);
+  assert.deepEqual([sendingIn([]), sendingIn(undefined)], [false, false]);
+});
+
+test("the buttons of a text or page that is off: never Send again; It arrived stays while sending is unclear", () => {
+  assert.deepEqual(draftButtonsOff({ sending: 5000 }), ["arrived"]);
+  assert.deepEqual(draftButtonsOff({ sending: null }), ["dismiss"]);
+  assert.deepEqual(draftButtonsOff({}), ["dismiss"]);
+  assert.deepEqual(pageButtonsOff({ sending: 5000 }), ["arrived"]);
+  assert.deepEqual(pageButtonsOff({ sending: null }), []);
+  assert.deepEqual(pageButtonsOff({}), []);
 });

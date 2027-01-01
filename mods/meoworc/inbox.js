@@ -26,7 +26,7 @@ import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
-import { filterWhenOff, isOff, offSentence, shownFor } from "./setup-model.js";
+import { draftButtonsOff, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
@@ -43,8 +43,8 @@ export class InboxPage extends Sized {
   constructor(cx) {
     super();
     this.cards = new Cards(cx);
-    this.tickets = new Feed(cx, ticketNews, () => services().jira !== false);
-    this.slack = new Feed(cx, messages, () => services().slack !== false);
+    this.tickets = new Feed(cx, ticketNews, () => true, () => services().jira !== false);
+    this.slack = new Feed(cx, messages, () => true, () => services().slack !== false);
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -270,7 +270,11 @@ export class InboxPage extends Sized {
     const dismiss = (label) => b("dismiss", label, alone((cx) => this.act(item, cx, (a) => a.dismiss(item))));
     const off = this.offOf(item);
     if (off) {
-      if (kindOf(item) === "draft") return [b("dismiss", "Do not send", alone((cx) => this.act(item, cx, (a) => a.dismiss(item))))];
+      if (kindOf(item) === "draft") {
+        // While its sending ended unclear only It arrived can close it: Do not send is refused then.
+        if (draftButtonsOff(item).includes("arrived")) return [b("arrived", "It arrived", alone((cx) => this.act(item, cx, (a) => a.arrived(item))))];
+        return [b("dismiss", "Do not send", alone((cx) => this.act(item, cx, (a) => a.dismiss(item))))];
+      }
       return [b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     }
     if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true), this.rca.button(item.ticket, `${item.key}-rca`),
@@ -299,15 +303,21 @@ export class InboxPage extends Sized {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
     const open = b("report", "Open report", (_e, cx) => cx.spawn(async (cx) => { try { await openReport(a); this.errors.delete(item.key); } catch (e) { this.errors.set(item.key, e.message); } cx.notify(); }), a.output === "html");
     const jiraOff = services().jira === false;
+    if (jiraOff) {
+      if (pageButtonsOff(item).includes("arrived")) return [open, b("arrived", "The page is there", act((x) => x.arrived(item)))];
+      return [open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
+    }
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Creating the page…", null)];
     if (item.sending) return [open, b("arrived", "The page is there", act((x) => x.arrived(item))), b("again", "Create it again", act((x) => x.again(item)))];
-    return [...(a.output === "confluence" && !jiraOff ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
+    return [...(a.output === "confluence" ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
   }
 
   /** The buttons of a text to send. */
   sending(item, b, dismiss) {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
-    if (this.offOf(item)) return [dismiss("Do not send")]; // off: its text stays readable, and cannot be sent
+    if (this.offOf(item)) { // off: its text stays readable, and Send again stays away
+      return draftButtonsOff(item).includes("arrived") ? [b("arrived", "It arrived", act((a) => a.arrived(item)))] : [dismiss("Do not send")];
+    }
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
     const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
@@ -412,7 +422,7 @@ export class InboxPage extends Sized {
     const now = Date.now();
     const svc = services();
     // Filters and feeds name only the services that are on; a filter that disappeared goes back to All.
-    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: kindOf(this.choice.item) === "draft" });
+    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: sendingIn(this.items) });
     this.filter = filterWhenOff(this.filter, view.filters);
     const pool = this.filter === "watched" ? others : this.items;
     const shown = pool.filter((i) => this.filter === "all" || kindOf(i) === this.filter);

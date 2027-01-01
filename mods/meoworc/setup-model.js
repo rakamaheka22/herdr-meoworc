@@ -94,3 +94,13 @@ export const isOff = (services, name) => services?.[name] === false;
 
 /** The sentence beside a card of a service that is off. */
 export const offSentence = (service) => `${service === "jira" ? "Jira" : "Slack"} is off. Turn it on in Setup to send this.`;
+
+
+/** Whether any unanswered comment or reply card is in the Inbox, so the To send filter stays. */
+export const sendingIn = (items) => (items ?? []).some((i) => i.kind === "comment" || i.kind === "reply");
+
+/** The buttons of a text to send whose service is off: never Send again; It arrived stays while sending is unclear. */
+export const draftButtonsOff = (item) => (item?.sending ? ["arrived"] : ["dismiss"]);
+
+/** The same for an investigation's page: only It arrived while sending is unclear, else none. */
+export const pageButtonsOff = (item) => (item?.sending ? ["arrived"] : []);

@@ -64,6 +64,9 @@ test("status names a slack-watch without a token, and its words", () => {
   assert.deepEqual([a.slack, a.words], ["watch", true]);
   writeFileSync(join(home, "slack-watch", "config.json"), JSON.stringify({ watch: { keywords: [] } }));
   assert.deepEqual([keys(["status"], { home }).slack, keys(["status"], { home }).words], ["watch", false]);
+  // a watcher that finds messages by group has words too
+  writeFileSync(join(home, "slack-watch", "config.json"), JSON.stringify({ watch: { mentionGroups: ["fe"] } }));
+  assert.deepEqual([keys(["status"], { home }).slack, keys(["status"], { home }).words], ["watch", true]);
   writeFileSync(join(home, "slack-watch", "config.json"), "{ nope");
   assert.equal(keys(["status"], { home }).slack, "watch"); // broken, but there: the page says why
 });
@@ -79,6 +82,8 @@ test("status: the person's own files come first, even when they are broken", () 
   put(home, "slack.json", JSON.stringify({ watch: { keywords: ["bug"] } }), 0o600);
   const a = keys(["status"], { home });
   assert.deepEqual([a.jira, a.slack, a.words], ["own", "own", true]);
+  put(home, "slack.json", JSON.stringify({ watch: { keywords: [], mentionGroups: ["fe"] } }), 0o600);
+  assert.equal(keys(["status"], { home }).words, true);
 });
 
 test("draft makes a private folder and an empty draft, replacing an old one", () => {

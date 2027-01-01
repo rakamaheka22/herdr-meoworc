@@ -27,6 +27,7 @@ export class TopBar {
     cx.spawn(async () => { await findServices(); }); // once at the start: where Jira and Slack come from
     followCoordinator(cx);
     this.cards = new Cards(cx); // here, as this part is always on screen
+    cx.timer.every(2000, () => syncSprint()); // outside render: only applies when Jira was turned on or off
     cx.timer.every(2000, () => { startApproved(this.cards.list); });
     const tidy = () => { if (!checking()) tidyPicked().catch(() => {}); }; // the next one tries again
     cx.timer.after(5000, tidy);
@@ -85,7 +86,6 @@ export class TopBar {
   render(cx) {
     this.cards.watch(cx);
     this.watch.update();
-    syncSprint(); // only does anything when Jira was turned on or off
     const alone = findNode(layout(), "sidebar")?.hidden === true;
     const w = window();
     const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here

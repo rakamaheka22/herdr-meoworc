@@ -85,9 +85,11 @@ def opencode_jira():
 
 
 def keywords(c):
+    """Whether a watcher has something to watch for: keywords, or groups in mentionGroups."""
     watch = c.get("watch") if isinstance(c, dict) else None
-    words = watch.get("keywords") if isinstance(watch, dict) else None
-    return isinstance(words, list) and any(isinstance(w, str) and w.strip() for w in words)
+    if not isinstance(watch, dict):
+        return False
+    return any(isinstance(watch.get(key), list) and any(isinstance(w, str) and w.strip() for w in watch[key]) for key in ("keywords", "mentionGroups"))
 
 
 def status_json():

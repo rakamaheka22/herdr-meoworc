@@ -27,8 +27,8 @@ export class Sidebar {
     this.progress = new Progress(cx);
     this.cards = new Cards(cx);
     this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
-    this.tickets = new Feed(cx, ticketNews, () => jiraOn());
-    this.slack = new Feed(cx, messages, () => slackOn());
+    this.tickets = new Feed(cx, ticketNews, () => true, () => jiraOn());
+    this.slack = new Feed(cx, messages, () => true, () => slackOn());
   }
 
   row(r) {

@@ -28,9 +28,10 @@ export async function findServices() {
     if (r.code !== 0) return;
     answer = JSON.parse(r.stdout);
   } catch { return; }
-  if (!answer || answer.ok !== true) return;
+  if (!answer || answer.ok !== true) { syncSprint(); return; }
   const next = { jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true } };
   if (JSON.stringify(shared(FOUND)) !== JSON.stringify(next)) setShared(FOUND, next);
+  syncSprint();
 }
 
 /** Shows or hides the Board's sprint card. */
