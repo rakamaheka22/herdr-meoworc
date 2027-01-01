@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Sidebar footer card: **New worker** and **New space** stand side by side, equal width, both dark with the same plus icon; **Setup** is an icon button in the heading row beside Settings. The heading no longer runs under the icons, also with a long heading at 240 px.
+- Worker faces are drawn initials on a calm fixed background from the worker's id, everywhere a face is drawn; C.A.T keeps its picture and the logo stays. Screen readers get the full name.
 - Sidebar: each space folds shut with its `-` button or by pressing its heading and opens with `+`. A folded heading shows its worker count, a needs-you mark and a mark when one of its workers is open on Work; the folded state is kept across restarts by space id, and ids of spaces that are gone are cleaned. **New space** at the bottom of the sidebar picks a folder and starts a space there on this computer.
 - When Jira is off, the Board shows a card in the sprint card's place with two tabs: what waits for you in the Inbox (the five newest items, newest first) and the pull requests that ask for your review (the first five), each with See more; a row opens the item on its own page. It shares the lists of the sidebar and the pages, and the sprint card comes back when Jira is on again.
 - Setup: with No chosen for Jira or Slack, each step can open a new public issue on GitHub with what you use instead, the version of Meoworc and your system. Nothing is saved or sent until you submit it there.

@@ -46,7 +46,7 @@ export class KanbanPage {
     let row = rows.find((r) => r.address === a.address) ?? { address: a.address, name: a.title || a.address, status: a.status, since: a.since };
     const lead = a.address === coordinator()?.address, far = this.progress.of(a);
     if (lead) row = { ...row, name: LEAD };
-    return this.box(entry, row.name, [face(a.address, row, 48), div().flex_1(), statusBadge(a.status)], (far ? [ago(a.since, now)] : [row.task, ago(a.since, now)]).filter(Boolean).join(" · "),
+    return this.box(entry, row.name, [face(a.address, row, 48, { name: row.name }), div().flex_1(), statusBadge(a.status)], (far ? [ago(a.since, now)] : [row.task, ago(a.since, now)]).filter(Boolean).join(" · "),
       (_e, cx) => { this.panel.open({ ...row, status: a.status, lead }, cx); }, this.panel.shows(row), far && progressMark(far), far ? row.task : "");
   }
 

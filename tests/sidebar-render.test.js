@@ -203,9 +203,14 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
   assert.equal(ids(tree).filter((id) => id.startsWith("tab-")).length, 0);
   // Simulate a restart: a fresh Sidebar reading the same shared state with the spaces loaded.
   w.state.spaces = away();
-  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  const side = new Sidebar(w.ctx.cx);
+  tree = draw(side, w.ctx);
   assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web is still folded");
-  assert.deepEqual(shared("meoworc.folded"), ["s1"], "the id that is gone is cleaned");
+  assert.deepEqual(shared("meoworc.folded"), ["s1", "gone"], "an id missing for a moment keeps its fold");
+  // Once it has been gone for a while, it is cleaned.
+  side.missingSince = { gone: Date.now() - 5000 };
+  tree = draw(side, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "the id that is gone is cleaned after a while");
   assert.equal(byId(tree, "space-open-s1"), null, "nothing of web's is open yet");
 
   // Someone opens a worker inside the folded space from elsewhere on Work: it stays folded, the heading marks it.
@@ -218,11 +223,15 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
   assert.equal(byId(tree, "space-open-s1")?.labels[0], "Open tab inside");
   assert.match(byId(tree, "space-s1").labels[0], /open inside/);
 
-  // A space that disappears takes its folded id with it.
+  // A space that disappears takes its folded id with it after the grace, not at once.
   w.state.spaces = [twoSpaces()[1]];
-  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  const side2 = new Sidebar(w.ctx.cx);
+  tree = draw(side2, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "a moment's absence keeps the fold");
+  side2.missingSince = { s1: Date.now() - 5000 };
+  tree = draw(side2, w.ctx);
   assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"]);
-  assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned on the next look");
+  assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned after a while");
 });
 
 test("the footer has New space below New worker with the same plus icon, it picks a folder on this computer, and Cancel does nothing", async () => {
@@ -245,4 +254,78 @@ test("the footer has New space below New worker with the same plus icon, it pick
   w.state.runs = [];
   await press(byId(draw(w.sidebar, w.ctx), "new-space"), w.ctx);
   assert.deepEqual(w.state.runs, [], "Cancel makes nothing");
+});
+
+test("the footer card: Setup is an icon button in the heading row beside Settings, and New worker / New space share one row", async () => {
+  const w = world();
+  const tree = draw(w.sidebar, w.ctx);
+  // Setup: an icon button in the heading row, same size as settings, own icon, label and tooltip.
+  const setup = byId(tree, "setup"), settings = byId(tree, "settings");
+  assert.equal(setup.labels[0], "Setup");
+  assert.equal(setup.attrs.tooltip, "Setup");
+  assert.equal(setup.attrs.size, settings.attrs.size);
+  assert.equal(setup.attrs.size, 28);
+  assert.equal(setup.attrs.rounded_full, settings.attrs.rounded_full);
+  const iconPath = (node) => { let path = null; const walkI = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.includes("/icons/")) path = n.attrs.path; for (const k of n.kids ?? []) walkI(k); }; walkI(node); return path; };
+  assert.match(iconPath(setup), /setup\.svg$/);
+  assert.doesNotMatch(iconPath(setup), /gear\.svg$/);
+  assert.equal(byId(tree, "setup-wide"), null);
+  // No wide Setup pill text in the footer any more (the word "Setup" appears only as the button's label/tooltip).
+  assert.equal(ids(tree).filter((id) => id === "setup").length, 1);
+  // New worker left, New space right, in one row, same height/colour/icon, equal flex.
+  const worker = byId(tree, "new-worker"), space = byId(tree, "new-space");
+  assert.equal(worker.attrs.bg, space.attrs.bg);
+  assert.equal(worker.attrs.text_color, space.attrs.text_color);
+  assert.equal(worker.attrs.h, space.attrs.h);
+  assert.equal(worker.attrs.icon, space.attrs.icon);
+  assert.ok(worker.attrs.h >= 34 && worker.attrs.text_size >= 12.5, "readable at 240 px, text not under 12.5 px");
+  const parents = (node, target) => { let found = null; const walkP = (n, p) => { if (!n || typeof n === "string") return; if (n.elId === target) found = p; for (const k of n.kids ?? []) walkP(k, n); }; walkP(node, null); return found; };
+  const pw = parents(tree, "new-worker"), ps = parents(tree, "new-space");
+  assert.ok(pw && "flex_1" in pw.attrs && ps && "flex_1" in ps.attrs, "both take equal width");
+  assert.equal((pw.kids ?? []).filter((k) => k.elId === "new-worker").length, 1);
+  assert.equal(ids(tree).filter((id) => id === "new-worker" || id === "new-space").length, 2);
+  // Setup button does what the old one did.
+  await press(byId(tree, "setup"), w.ctx);
+  assert.equal(w.state.overlays.at(-1)?.props?.part, "setup");
+});
+
+test("the footer heading does not run under its two icons, also with a long heading", async () => {
+  const w = world();
+  w.state.agents = Array.from({ length: 12 }, (_, i) => ({ address: `a${i}`, tab: "t1", pane: "p-t1", status: "blocked", since: Date.now(), program: { name: "claude", icon: "icons/agents.svg", tint: true } }));
+  const tree = draw(w.sidebar, w.ctx);
+  const all = text(tree);
+  assert.match(all, /12 agents need you/);
+  // The heading text is in a min_w(0) flex_1 box, truncated, and the two icon buttons come after it in the row.
+  const order = ids(tree).filter((id) => id === "settings" || id === "setup");
+  assert.deepEqual(order, ["settings", "setup"]);
+  let textBox = null;
+  const walkT = (n) => { if (!n || typeof n === "string") return; if (n.text === "12 agents need you") textBox = n; for (const k of n.kids ?? []) walkT(k); };
+  walkT(tree);
+  assert.ok(textBox && "truncate" in textBox.attrs, "the heading text truncates instead of running under the icons");
+  const parent = (node, target) => { let found = null; const walkP = (n, p) => { if (!n || typeof n === "string") return; if (n.elId === target) found = p; for (const k of n.kids ?? []) walkP(k, n); }; walkP(node, null); return found; };
+  assert.ok(textBox, "heading is drawn");
+});
+
+test("worker faces are drawn initials on a calm background, C.A.T keeps its picture, and screen readers get the full name", async () => {
+  const w = world();
+  w.state.spaces = [
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "herdr-meoworc", { active: true, status: "working" })] },
+  ];
+  w.state.panes = [pane("t1", "herdr-meoworc")];
+  const tree = draw(w.sidebar, w.ctx);
+  const row = byId(tree, "tab-t1");
+  assert.ok(row, "worker row drawn");
+  const all = text(row);
+  assert.match(all, /H M|HM|H/, "initials drawn");
+  const imgs = []; const walkImg = (n) => { if (!n || typeof n === "string") return; if (n.tag === "img") imgs.push(n.attrs?.path ?? ""); for (const k of n.kids ?? []) walkImg(k); };
+  walkImg(row);
+  assert.equal(imgs.length, 0, "no photo in the worker row");
+  const letters = []; const walkLet = (n) => { if (!n || typeof n === "string") return; if (n.labels?.some((l) => l === "herdr-meoworc")) letters.push(n); for (const k of n.kids ?? []) walkLet(k); };
+  walkLet(row);
+  assert.ok(letters.length, "screen readers get the full name");
+  // C.A.T keeps the cat picture: the only photo left in the sidebar.
+  const paths = []; const walkP = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path) paths.push(n.attrs.path); for (const k of n.kids ?? []) walkP(k); };
+  walkP(tree);
+  assert.ok(paths.some((p) => p.endsWith("/cat.jpg")), "C.A.T still has its picture");
+  assert.ok(!paths.some((p) => p.includes("/avatars/worker-")), "no worker photo is drawn");
 });

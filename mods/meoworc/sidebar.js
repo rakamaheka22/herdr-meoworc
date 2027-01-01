@@ -32,14 +32,37 @@ export class Sidebar {
     this.reviews = new SharedView(cx, sharedFeed("waiting", github(() => WAITING, readWaiting)));
     this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
+    this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
   }
 
-  /** The folded space ids now: the ones still there, in order. Gone ids are dropped and the list saved,
-   *  once Herdr has spaces to compare with (its first render, while starting, may have none yet). */
+  /** The folded space ids now: the ones still there, in order. An id missing from the list for a moment
+   *  (while spaces reload) keeps its fold; only after a few seconds is it dropped and the list saved.
+   *  Herdr's first render, while starting, may have no spaces yet: then nothing is cleaned. */
   foldedNow() {
-    const all = spaces(), saved = shared(FOLDED), list = foldedIds(saved, all);
-    if (Array.isArray(saved) && all.length > 0 && list.length !== saved.length) setShared(FOLDED, list); // cleaned up
-    return list;
+    const all = spaces(), saved = shared(FOLDED);
+    if (!Array.isArray(saved) || all.length === 0) return foldedIds(saved, all);
+    const now = Date.now(), there = new Set(all.map((s) => s.id));
+    const missing = {};
+    let dropped = false, kept = 0;
+    for (const id of saved) {
+      if (there.has(id)) { kept++; continue; }
+      const since = this.missingSince[id] ?? now;
+      if (now - since > 4000) { dropped = true; continue; }
+      missing[id] = since; kept++;
+    }
+    this.missingSince = missing;
+    const list = foldedIds(saved, all); // unique, in order, only those there
+    if (!dropped) {
+      // Keep the ids that are missing for a moment too (in their saved order).
+      const out = [];
+      for (const id of saved) if (!out.includes(id) && (there.has(id) || id in missing)) out.push(id);
+      return out;
+    }
+    const young = saved.filter((id) => !there.has(id) && id in missing);
+    const out = [...list];
+    for (const id of young) if (!out.includes(id)) out.push(id);
+    if (out.length !== saved.length) setShared(FOLDED, out);
+    return out;
   }
 
   /** Folds an open space's workers under its heading, or opens them again. */
@@ -107,7 +130,7 @@ export class Sidebar {
       .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
-      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE))
+      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE, { name: r.name }))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
@@ -150,18 +173,21 @@ export class Sidebar {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
-    return v_flex().flex_none().mx(4).mb(4).p(8).gap(12).rounded(22).bg(C.lime).text_color(C.charcoal)
+    const iconButton = (id, label, glyph, onClick) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+      .hover((s) => s.bg("#1E1E1E1f")).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.charcoal));
+    const action = (id, label, onClick) => h_flex().flex_1().min_w(0)
+      .child(pill(id, label, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", pad: 9, gap: 6, text: 12.5, height: 36, onClick }));
+    return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.lime).text_color(C.charcoal)
       .on_mouse_down("left", stop)
-      .child(h_flex().pl(8).pt(6).items_start()
+      .child(h_flex().pl(8).pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().child(text))
-          .child(div().text_size(12).opacity(0.75).child(detail)))
-        .child(h_flex().id("settings").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-          .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
-          .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
-      .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
-      .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }))
-      .child(pill("new-space", "New space", { bg: C.card, fg: C.charcoal, hover: C.soft, icon: "plus", onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
+          .child(div().flex_none().truncate().text_size(14.5).font_semibold().child(text))
+          .child(div().flex_none().truncate().text_size(12).opacity(0.75).child(detail)))
+        .child(iconButton("settings", "Settings", "gear", () => run("app.settings")))
+        .child(iconButton("setup", "Setup", "setup", openSetup)))
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(action("new-worker", "New worker", newWorker))
+        .child(action("new-space", "New space", (_e, cx) => cx.spawn(async () => this.newSpace()))));
   }
 
   render(cx) {

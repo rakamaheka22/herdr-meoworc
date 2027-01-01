@@ -82,7 +82,7 @@ herdr-app do layout.switch '{"name":"meoworc"}'
 
 Before installing, tell the person what the mod does: it runs programs, reads the records of coding agents, and reaches GitHub, Jira and Slack when they are set up. Never ask for or type tokens: the person enters those in Setup.
 
-**Set up** happens in the app. The setup opens by itself the first time, and again from **Setup** in the sidebar:
+**Set up** happens in the app. The setup opens by itself the first time, and again from the **Setup** icon button in the sidebar's footer card:
 
 1. **Folder:** `~/Meoworc` by default, or a new folder in one of your Obsidian vaults or another folder you choose.
 2. **Agents:** C.A.T and the workers use any agent that Herdr knows and that is installed. Claude Code keeps today's limits for C.A.T; in another agent those limits are only instructions, and it follows your own permission settings for it.

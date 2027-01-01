@@ -37,9 +37,9 @@ export function statusBadge(status, { dark } = {}) {
     .bg(quiet ? (dark ? C.charcoalRaised : C.soft) : color).text_color(quiet ? (dark ? "#C9CBD0" : C.label) : C.charcoal).child(label);
 }
 
-export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick }) {
-  return h_flex().id(id).h(height).px(14).gap(10).items_center().rounded_full().bg(bg).text_color(fg)
-    .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(hover ?? bg)).accessibility_label(label)
+export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick, pad = 14, gap = 10, text = 13.5 }) {
+  return h_flex().id(id).h(height).px(pad).gap(gap).items_center().rounded_full().bg(bg).text_color(fg)
+    .text_size(text).font_medium().cursor_pointer().hover((s) => s.bg(hover ?? bg)).accessibility_label(label)
     .on_mouse_down("left", stop).on_click(onClick)
     .when(Boolean(glyph), (el) => el.child(icon(glyph, 17, fg)))
     .child(div().flex_1().min_w(0).truncate().child(label))
