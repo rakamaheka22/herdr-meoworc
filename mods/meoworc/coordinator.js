@@ -2,8 +2,7 @@ import { agents, appHome, checking, knownAgents, notify, panes, run } from "herd
 import { leadTab } from "./coordinator-args.js";
 import { agentFor } from "./cards-model.js";
 import { folderExists, harness, leave, newLocalTab, noteAgents, nudge, refreshHarness, save, saveCoordinator, setup, unread } from "./harness.js";
-import { coordinatorPlan, mailStep } from "./model.js";
-import { chosenAgent } from "./setup-model.js";
+import { mailStep, openStep } from "./model.js";
 import { openSetup } from "./setup.js";
 import { LEAD } from "./names.js";
 import { showPage } from "./ui.js";
@@ -32,16 +31,20 @@ export async function openCoordinator() {
     if (!h) return openSetup();
     if (!(await folderExists(h.folder))) return showPage("inbox"); // it says what is wrong
     const pane = panes().find((p) => p.terminal && p.terminal === h.coordinator);
-    const known = await knownAgents().catch(() => []);
-    const lead = chosenAgent("lead", setup(), known);
-    if (!lead) throw new Error("Install an agent first, such as Claude Code, then open C.A.T from the top bar.");
     // One that has not reported a status may be at a question, such as whether to trust the folder.
-    const plan = coordinatorPlan(h, pane ? { shell: pane.program?.shell === true } : null, lead.key);
-    if (plan.show || coordinator()) {
+    const program = pane ? { shell: pane.program?.shell === true } : null;
+    // A running C.A.T is shown first: no agents are looked up for it.
+    const first = openStep({ h, program, running: coordinator() !== null, saved: setup(), known: null });
+    if (first.act === "focus") {
       showPage("work");
       return run("pane.focus", { terminal: h.coordinator });
     }
-    await start(h, plan.again, lead, known);
+    let known = null;
+    try { known = await knownAgents(); } catch { known = null; }
+    const step = openStep({ h, program, running: false, saved: setup(), known });
+    if (step.act === "fail") throw new Error("The agents on this computer could not be read, so C.A.T could not be started.");
+    if (step.act === "install") throw new Error("Install an agent first, such as Claude Code, then open C.A.T from the top bar.");
+    if (step.act === "start") await start(h, step.again, step.lead, known);
   } catch (e) {
     notify({ title: `${LEAD} could not be opened`, body: e.message });
   } finally {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withoutLead, covered, ownPage, Typing, coordinatorPlan, localSpace, mailStep,
+import { withoutLead, covered, ownPage, Typing, coordinatorPlan, openStep, localSpace, mailStep,
   counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, stamp, helpers, workers, taskText, ago, byUrgency,
   shortcut, shortFolder, inkOn,
 } from "../mods/meoworc/model.js";
@@ -367,4 +367,28 @@ test("only Claude Code continues an earlier conversation, and only the one it ra
   // Claude -> Codex (talked) -> Claude: the talk was cleared, so Claude starts fresh too
   assert.equal(coordinatorPlan({ ...h, agent: "codex", talked: false, seen: false }, null, "claude").again, false);
   assert.equal(coordinatorPlan({ ...h, agent: "claude", met: true }, null, "claude").again, true);
+});
+
+
+const AGENTS = [
+  { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
+  { key: "codex", name: "Codex", run: ["codex", "--no-daemon"], installed: true },
+  { key: "amp", name: "Amp", run: ["amp"], installed: false },
+];
+test("a running C.A.T is focused first, without looking for agents", () => {
+  assert.deepEqual(openStep({ h: {}, program: null, running: true, saved: {}, known: null }), { act: "focus" });
+  assert.deepEqual(openStep({ h: {}, program: { shell: false }, running: false, saved: {}, known: null }), { act: "focus" });
+});
+test("when C.A.T must start, agents that cannot be read are not the same as none installed", () => {
+  assert.deepEqual(openStep({ h: {}, program: null, running: false, saved: {}, known: null }), { act: "fail", problem: "agents" });
+  assert.deepEqual(openStep({ h: {}, program: { shell: true }, running: false, saved: {}, known: null }), { act: "fail", problem: "agents" });
+  const none = AGENTS.map((a) => ({ ...a, installed: false }));
+  assert.deepEqual(openStep({ h: {}, program: null, running: false, saved: {}, known: none }), { act: "install" });
+});
+test("starting C.A.T uses the chosen agent and knows whether Claude may continue", () => {
+  const h = { talked: true, seen: true };
+  const step = openStep({ h, program: null, running: false, saved: {}, known: AGENTS });
+  assert.deepEqual(step, { act: "start", lead: { key: "claude", name: "Claude Code", installed: true }, again: true });
+  const codex = openStep({ h, program: null, running: false, saved: { lead: "codex" }, known: AGENTS });
+  assert.deepEqual([codex.act, codex.lead.key, codex.again], ["start", "codex", false]);
 });
