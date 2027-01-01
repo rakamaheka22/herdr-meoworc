@@ -175,11 +175,17 @@ export class Sidebar {
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
     const iconButton = (id, label, glyph, onClick) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
       .hover((s) => s.bg("#1E1E1E1f")).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.charcoal));
+    // Both buttons take equal width; the plus and the text sit centred as one group with the same left and
+    // right padding. The row lines up with the heading's left edge and the right icon's edge.
     const action = (id, label, onClick) => h_flex().flex_1().min_w(0)
-      .child(pill(id, label, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", pad: 9, gap: 6, text: 12.5, height: 36, onClick }));
+      .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.charcoal).text_color(C.card)
+        .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.charcoalRaised)).accessibility_label(label)
+        .on_mouse_down("left", stop).on_click(onClick)
+        .child(icon("plus", 16, C.card))
+        .child(div().flex_none().child(label)));
     return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.lime).text_color(C.charcoal)
       .on_mouse_down("left", stop)
-      .child(h_flex().pl(8).pt(6).gap(6).items_start()
+      .child(h_flex().pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().flex_none().truncate().text_size(14.5).font_semibold().child(text))
           .child(div().flex_none().truncate().text_size(12).opacity(0.75).child(detail)))
