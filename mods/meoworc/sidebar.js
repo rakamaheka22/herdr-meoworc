@@ -3,10 +3,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { openOverlay, run, window } from "herdr";
 import { C } from "./palette.js";
 import { counts, withoutLead } from "./model.js";
-import { inboxItems } from "./cards-model.js";
+import { inboxWaiting } from "./board-todo-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
-import { Feed } from "./feed.js";
 import { github } from "./github.js";
 import { readWaiting, WAITING } from "./github-model.js";
 import { newTickets, ticketNews } from "./jira.js";
@@ -18,6 +17,7 @@ import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
+import { SharedView, sharedFeed } from "./shared-feed.js";
 
 const FACE = 48;
 
@@ -27,9 +27,10 @@ export class Sidebar {
     this.commits = new Commits(cx);
     this.progress = new Progress(cx);
     this.cards = new Cards(cx);
-    this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
-    this.tickets = new Feed(cx, ticketNews, () => true, () => jiraOn());
-    this.slack = new Feed(cx, messages, () => true, () => slackOn());
+    // The lists are shared with the pages and the Board's cards, so each is loaded once.
+    this.reviews = new SharedView(cx, sharedFeed("waiting", github(() => WAITING, readWaiting)));
+    this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
+    this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
   }
 
   row(r) {
@@ -125,7 +126,7 @@ export class Sidebar {
     const w = window();
     const waiting = {
       board: count.needs, pr: this.reviews.state.lists?.waiting ?? 0,
-      inbox: inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length + mentions(this.slack).length,
+      inbox: inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).length,
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)

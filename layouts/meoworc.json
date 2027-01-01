@@ -128,6 +128,22 @@
                               "part": "sprint"
                             }
                           }
+                        },
+                        {
+                          "id": "card-todo",
+                          "type": "block",
+                          "background": "#FFFFFF",
+                          "radius": 22,
+                          "size": {
+                            "weight": 1
+                          },
+                          "hidden": true,
+                          "content": {
+                            "mod": "meoworc",
+                            "props": {
+                              "part": "todo"
+                            }
+                          }
                         }
                       ]
                     },

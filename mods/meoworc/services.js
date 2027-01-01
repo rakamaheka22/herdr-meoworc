@@ -36,14 +36,19 @@ export async function findServices() {
   return ok; // false when the sources could not be read
 }
 
-/** Shows or hides the Board's sprint card. */
+/** Shows or hides the Board's sprint card (Jira on). */
 export const showSprint = (on) => run(on ? "layout.show" : "layout.hide", { id: "card-sprint" });
 
-/** Applies the sprint card only when the Jira on/off value differs from the one applied last. */
+/** Shows or hides the Board's Inbox and reviews card, in the sprint card's place (Jira off). */
+export const showTodo = (on) => run(on ? "layout.show" : "layout.hide", { id: "card-todo" });
+
+/** Applies the Board's left card only when the Jira on/off value differs from the one applied last.
+ *  Jira on shows the sprint; Jira off shows the Inbox and reviews card in its place. Not known yet: nothing changes. */
 export function syncSprint() {
   if (checking()) return;
   const step = sprintStep(services().jira, shared(SPRINT));
   if (!step.apply) return;
   showSprint(step.on);
+  showTodo(!step.on);
   setShared(SPRINT, step.on);
 }

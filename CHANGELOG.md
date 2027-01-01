@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- When Jira is off, the Board shows a card in the sprint card's place with two tabs: what waits for you in the Inbox (the five newest items, newest first) and the pull requests that ask for your review (the first five), each with See more; a row opens the item on its own page. It shares the lists of the sidebar and the pages, and the sprint card comes back when Jira is on again.
 - Setup: with No chosen for Jira or Slack, each step can open a new public issue on GitHub with what you use instead, the version of Meoworc and your system. Nothing is saved or sent until you submit it there.
 
 ### Fixed

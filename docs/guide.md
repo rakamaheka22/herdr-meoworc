@@ -133,7 +133,7 @@ Slack, check that its rules allow this.
   could read the same keys or settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
-**When one is off.** Jira off hides the Sprint card on the Board, the Jira filter in the Inbox, the Jira side of Issues
+**When one is off.** Jira off hides the Sprint card on the Board (the Inbox and reviews card takes its place) and the Jira filter in the Inbox, the Jira side of Issues
 and the Confluence page under Investigate; Slack off hides the Slack and Watched filters in the Inbox. With both off,
 To send hides too unless an unanswered comment or reply card is in the Inbox. Their loads stop, and a list loaded before does not count in
 badges or notices. Cards already in the Inbox stay, say that the service is off, and cannot be sent. Turning one on

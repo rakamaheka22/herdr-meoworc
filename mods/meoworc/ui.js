@@ -163,6 +163,13 @@ export function openInbox(key) {
   showPage("inbox");
 }
 
+/** Which pull request the Pull requests page shall open: { key, at }. */
+export const PR_AT = "meoworc.pr-at";
+export function openPull(key) {
+  setShared(PR_AT, { key, at: Date.now() });
+  showPage("pr");
+}
+
 /** Where links may lead. Jira and Slack add theirs once they are known; the setup's own links are here. */
 export const sites = new Set(["https://github.com", "https://id.atlassian.com", "https://docs.astral.sh", "https://www.python.org"]);
 export const canOpen = (url) => openable(url, [...sites]);
