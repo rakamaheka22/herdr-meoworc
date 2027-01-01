@@ -2,7 +2,7 @@ import { progressWords } from "./progress-model.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
-import { C } from "./palette.js";
+import { C, seriesOn } from "./palette.js";
 import { addresses, openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
 import { Typing } from "./model.js";
@@ -126,7 +126,7 @@ export const empty = (title, text) => v_flex().flex_1().items_center().justify_c
   .child(div().text_size(18).font_medium().child(title)).child(div().max_w(420).text_center().text_size(13).text_color(C.label).child(text));
 
 /** What stands where something is on its way. */
-export const spinner = (size = 64) => svg("mods/meoworc/icons/spinner.svg").size(size).flex_none().text_color(C.second).spin(900);
+export const spinner = (size = 64) => svg("mods/meoworc/icons/spinner.svg").size(size).flex_none().text_color(seriesOn(C.second, C.card)).spin(900);
 /** The same inside a detail, below what is already known. */
 export const waitingPart = () => h_flex().flex_none().py(24).justify_center().accessibility_label("Loading").child(spinner());
 export const waiting = (text = "Loading…") => v_flex().flex_1().min_h(0).items_center().justify_center().gap(14).rounded(22).bg(C.card)

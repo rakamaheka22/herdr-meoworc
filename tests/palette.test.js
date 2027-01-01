@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { C, DARK_PAGE, ORIGINAL, contrast, inkOnColour, isDark, ownColour, ownColours, setLook } from "../mods/meoworc/palette.js";
+import { C, DARK_PAGE, ORIGINAL, contrast, inkOnColour, isDark, ownColour, ownColours, seriesOn, setLook } from "../mods/meoworc/palette.js";
 
 const atLeast = (a, b, min = 4.5) => assert.ok(contrast(a, b) >= min, `${a} on ${b}: ${contrast(a, b).toFixed(2)} < ${min}`);
 
@@ -11,7 +11,7 @@ test("every text pair used in light and in dark has a contrast of at least 4.5:1
     [C.label, C.surface], [C.label, C.soft], [C.label, C.canvas],
     [C.link, C.surface], [C.link, C.soft], [C.link, C.linkBack], [C.link, C.canvas],
     [C.primaryFg, C.primary], [C.primaryFg, C.primaryHover],
-    [C.mainInk, C.main], [C.secondInk, C.second],
+    [C.mainInk, C.main], [C.secondInk, C.second], [C.ink, C.column],
   ];
   for (const [fg, bg] of light) atLeast(fg, bg, 4.5);
   for (const [fg, bg] of [[C.onChrome, C.chrome], [C.chromeMuted, C.chrome], [C.chromeRaised, C.onChrome], [C.chromeIdle, C.chromeRaised], [C.chromeLabel, C.onChrome]]) atLeast(fg, bg, 4.5);
@@ -22,7 +22,7 @@ test("every text pair used in light and in dark has a contrast of at least 4.5:1
     [C.label, C.surface], [C.label, C.soft], [C.label, C.canvas], [C.label, DARK_PAGE.canvas],
     [C.link, C.surface], [C.link, C.soft], [C.link, C.linkBack], [C.link, C.canvas], [C.link, DARK_PAGE.canvas],
     [C.primaryFg, C.primary], [C.primaryFg, C.primaryHover],
-    [C.mainInk, C.main], [C.secondInk, C.second],
+    [C.mainInk, C.main], [C.secondInk, C.second], [C.ink, C.column],
   ];
   for (const [fg, bg] of dark) atLeast(fg, bg, 4.5);
   setLook({ dark: false, colours: null });
@@ -52,4 +52,11 @@ test("only #RRGGBB is taken; anything else, also in stored values, falls back to
   assert.equal(C.surface, "#262627");
   setLook({ dark: false, colours: null });
   assert.equal(C.main, ORIGINAL.main);
+});
+
+test("a chart series colour keeps 3:1 against its background, for any own colour", () => {
+  const bgs = ["#FFFFFF", "#F1F2F4", "#262627", "#333336", "#1E1E1E"];
+  const colours = [ORIGINAL.main, ORIGINAL.second, "#2F4B7C", "#FFB020", "#000000", "#FFFFFF", "#777777"];
+  for (const bg of bgs) for (const colour of colours) assert.ok(contrast(seriesOn(colour, bg), bg) >= 3, `${colour} on ${bg}`);
+  assert.equal(seriesOn("#D4EE5B", "#1E1E1E"), "#D4EE5B", "an already readable series keeps its colour");
 });

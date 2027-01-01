@@ -99,7 +99,7 @@ export class ActivityCard extends Sized {
 export class TerminalHead {
   render() {
     const agent = agents().find((a) => a.address === focused()?.agent);
-    const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.card);
+    const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.onChrome);
     if (!agent) {
       const left = panes().find((p) => p.terminal === focused()?.agent); // the shell of an agent that ended
       return row.child(div().flex_1().min_w(0).child(cardHeader(paneName(left) ?? "No agent running", "terminal", { dark: true })))
@@ -119,6 +119,6 @@ export class TerminalHead {
       .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))
       .child(h_flex().id("open-work").size(32).flex_none().items_center().justify_center().rounded_full().bg(C.chromeRaised)
         .cursor_pointer().hover((s) => s.bg("#444448")).tooltip("Open full size").accessibility_label("Open full size")
-        .on_click(open).child(icon("arrow", 16, C.card)));
+        .on_click(open).child(icon("arrow", 16, C.onChrome)));
   }
 }

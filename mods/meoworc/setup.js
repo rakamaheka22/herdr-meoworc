@@ -506,7 +506,7 @@ export class Setup {
     return h_flex().id(id).flex_none().h(40).px(12).gap(10).items_center().rounded(14).bg(on ? C.main : C.soft).text_color(on ? C.mainInk : C.charcoal).cursor_pointer()
       .accessibility_label(`${text}${on ? ", chosen" : ""}`).on_click(onClick)
       .child(div().flex_none().text_size(13.5).font_medium().child(text))
-      .when(Boolean(sub), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.charcoal : C.label).child(sub)));
+      .when(Boolean(sub), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.mainInk : C.label).child(sub)));
   }
 
   link(id, text, url) {

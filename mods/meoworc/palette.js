@@ -44,14 +44,28 @@ export function inkOnColour(hex) {
   return "#000000";
 }
 
+/** A chart or progress mark's colour, at least 3:1 against its own background: the colour itself when it
+ *  already has that, else mixed step by step toward black on a light background or white on a dark one. */
+export function seriesOn(colour, bg) {
+  if (contrast(colour, bg) >= 3) return colour;
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const to = (list) => "#" + list.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+  const from = rgb(colour), target = luminance(bg) > 0.145 ? [0, 0, 0] : [255, 255, 255];
+  for (let i = 1; i <= 20; i++) {
+    const t = i / 20, mixed = to(from.map((v, j) => v + (target[j] - v) * t));
+    if (contrast(mixed, bg) >= 3) return mixed;
+  }
+  return to(target);
+}
+
 const LIGHT = {
   ink: "#1E1E1E", surface: "#FFFFFF", soft: "#F1F2F4", line: "#DADCE0", label: "#63666B",
-  canvas: "#E8E9EB", link: "#6B4FD8", linkBack: "#ECE9FD", primary: "#1E1E1E", primaryFg: "#FFFFFF", primaryHover: "#333336",
+  canvas: "#E8E9EB", column: "#D9DBDF", link: "#6B4FD8", linkBack: "#ECE9FD", primary: "#1E1E1E", primaryFg: "#FFFFFF", primaryHover: "#333336",
 };
 // Text pairs tested in tests/palette.test.js for at least 4.5:1 (canvas is the layout's page background behind cards).
 const DARK = {
   ink: "#F4F4F5", surface: "#262627", soft: "#333336", line: "#3A3A3D", label: "#B4B7BD",
-  canvas: "#333336", link: "#C9C4FF", linkBack: "#2E2B45", primary: "#F4F4F5", primaryFg: "#1E1E1E", primaryHover: "#E4E4E7",
+  canvas: "#333336", column: "#333336", link: "#C9C4FF", linkBack: "#2E2B45", primary: "#F4F4F5", primaryFg: "#1E1E1E", primaryHover: "#E4E4E7",
 };
 // The layout option dark_pages patches these node backgrounds to the same values.
 export const DARK_PAGE = { canvas: "#141416", surface: DARK.surface };
@@ -67,6 +81,7 @@ export const C = {
   get line() { return get("line"); },
   get label() { return get("label"); },
   get canvas() { return get("canvas"); },
+  get column() { return get("column"); },
   get link() { return get("link"); },
   get linkBack() { return get("linkBack"); },
   get primary() { return get("primary"); },
@@ -86,7 +101,6 @@ export const C = {
   get lime() { return C.main; },
   get lavender() { return C.second; },
   charcoalRaised: "#333336", // fixed dark raised surface (bars on dark cards, chrome); hover of a dark button is primaryHover
-  column: "#D9DBDF", // behind the cards of a column on light pages
   muted: "#8A8D93", // on the fixed dark chrome
 };
 export const S = { radius: 22, gap: 12, sidebar: 240 };

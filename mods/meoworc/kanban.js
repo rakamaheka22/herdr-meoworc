@@ -67,7 +67,7 @@ export class KanbanPage {
         .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()
           .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(174).min_h(0).p(8).gap(8).rounded(22).bg(C.column)
             .child(h_flex().flex_none().h(28).px(4).gap(8).items_center().child(div().text_size(14).font_semibold().child(title))
-              .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card })))
+              .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card, fg: C.charcoal })))
             .child(v_flex().id(`column-${key}`).flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(all[key].map((e) => this.entry(e, rows, now)))))))
         .when(open, (el) => el.child(open ? this.panel.render({
           close: (_e, cx) => { this.panel.close(); cx.notify(); },

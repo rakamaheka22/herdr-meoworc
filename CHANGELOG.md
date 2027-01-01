@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Dark pages and own colours: every text stays readable (at least 4.5:1) and every icon and chart series at least 3:1 against what it sits on. This covers the Setup choice subtitles on Main, the Kanban column and its count badges, the terminal header's text and arrow, the Cost card's Claude Code series and solid-day label, the worker panel's message author line, the spinner, and the chart series and bars in Statistics and the Activity card.
 - Board: an install from 1.1.0 whose Jira was already off now shows the new Inbox and reviews card; both cards are placed once after the update (meoworc.board-cards). The shared lists no longer stay loading when the part that started a load closes, another part redraws within 2 s instead of 10 s, and a load that never answers is forgotten after a while. The Board card polls the notes folder only while it shows with Jira off, and a tab takes the keyboard on click.
 - Setup: the feedback box counts 1000 characters (an emoji counts as one) and keeps one whole at the limit; Open on GitHub no longer stops on a stored half emoji, and with no window the note says unknown instead of macos.
 - Setup: a resting button no longer gets an `on_click` that is not a function (Herdr threw while drawing the saved-key step during a Finish); the Test button is locked while Finish runs, with a disabled look and a tooltip why. The drawing test's stand-in now refuses non-function handlers, bad children, colours and sizes as Herdr does.
