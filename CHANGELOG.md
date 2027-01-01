@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added

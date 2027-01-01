@@ -58,12 +58,29 @@ Made and tested on macOS. It may work on Linux and Windows, but the layout does 
 
 ## Installation
 
+**The easy way:** copy this prompt into your coding agent, such as Claude Code, Codex or OpenCode. Herdr must have been opened once first.
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/rakamaheka22/herdr-meoworc
+```
+
+**Or by hand:**
+
 ```sh
 git clone https://github.com/rakamaheka22/herdr-meoworc.git
 cd herdr-meoworc
 sh install.sh
 herdr-app do layout.switch '{"name":"meoworc"}'
 ```
+
+**For agents:** clone the repository into a folder that stays, and install with `sh install.sh` instead of copying the files, because updating and uninstalling only work for a copy that the script made. Then run:
+
+```sh
+herdr-app check ~/.config/herdr-app/mods/meoworc
+herdr-app do layout.switch '{"name":"meoworc"}'
+```
+
+Before installing, tell the person what the mod does: it runs programs, reads the records of coding agents, and reaches GitHub, Jira and Slack when they are set up. Never ask for or type tokens: the person enters those in Setup.
 
 **Set up** happens in the app. The setup opens by itself the first time, and again from **Setup** in the sidebar:
 
