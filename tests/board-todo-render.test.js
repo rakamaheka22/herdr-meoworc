@@ -399,7 +399,19 @@ test("Jira off hides the sprint card and shows this one; Jira on brings the spri
   syncSprint();
   assert.deepEqual(w.state.runs, []);
 
+  // A 1.1.0 install whose Jira was already off: meoworc.sprint is false and the new card was never placed.
+  w.state.shared = { "meoworc.setup": { jira: false }, "meoworc.sprint": false };
+  w.state.runs.length = 0;
+  syncSprint();
+  assert.deepEqual(w.state.runs, [["layout.hide", { id: "card-sprint" }], ["layout.show", { id: "card-todo" }]], "the new card is shown once for an older install");
+  assert.equal(w.state.shared["meoworc.board-cards"], true);
+  w.state.runs.length = 0;
+  syncSprint();
+  assert.deepEqual(w.state.runs, [], "and not again");
+
   // With Jira on the sprint card draws its tickets as before.
+  w.state.shared["meoworc.setup"] = { jira: true };
+  w.state.shared["meoworc.sprint"] = true;
   w.state.runs.length = 0;
   w.state.sprintAnswer = { ok: true, site: "https://site.example", lists: [{ issues: [
     { key: "ABC-1", browse_url: "https://site.example/browse/ABC-1", summary: "Fix login", status: { name: "In progress", category: "In Progress" }, updated: "2026-12-30 10:00:00 UTC" },
@@ -414,4 +426,46 @@ test("Jira off hides the sprint card and shows this one; Jira on brings the spri
   assert.ok(all.includes("Current sprint"), "the sprint card's title is back");
   assert.ok(all.includes("Fix login") && all.includes("Add tests"), "its tickets are drawn");
   assert.equal(byId(tree, "sprint-card") !== null, true);
+});
+
+test("the Board card only polls the notes folder while it is shown on the Board with Jira off", async () => {
+  const w = world({ cards: [] });
+  let ls = 0;
+  const orig = w.state.exec;
+  w.state.exec = async (...a) => { if (a[0] === "ls") ls++; return orig(...a); };
+  const { ctx, todo } = w;
+  const warm = async () => { for (let i = 0; i < 10; i++) await ctx.tick(1); };
+  await show(todo, ctx);
+  await warm();
+  assert.ok(ls >= 1, "it loads while the Board shows and Jira is off");
+  // Hidden page: its 10 s timer no longer lists the folder.
+  w.state.page = "inbox";
+  await ctx.tick();
+  ls = 0;
+  ctx.runTimers(10_000);
+  await warm();
+  assert.equal(ls, 0, "no ls while another page shows");
+  // Jira turned on: the card is hidden; no polling either.
+  w.state.page = "board";
+  w.state.shared["meoworc.setup"] = { jira: true, slack: false };
+  await ctx.tick();
+  ls = 0;
+  ctx.runTimers(10_000);
+  await warm();
+  assert.equal(ls, 0, "no ls while Jira is on");
+  // Shown again with Jira off: it polls again.
+  w.state.shared["meoworc.setup"] = { jira: false, slack: false };
+  await ctx.tick();
+  ls = 0;
+  ctx.runTimers(10_000);
+  await warm();
+  assert.ok(ls >= 1, "it polls again once shown");
+});
+
+test("a tab takes the keyboard when clicked, so Enter and Space work after a click", async () => {
+  const w = world({ cards: [] });
+  const { ctx, todo } = w;
+  const tree = await show(todo, ctx);
+  press(ctx, todo, tree, "todo-tab-pulls");
+  assert.equal(todo.focuses.pulls.focused, true, "the clicked tab is focused");
 });

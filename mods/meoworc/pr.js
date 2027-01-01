@@ -92,6 +92,8 @@ export class PullsPage extends Sized {
       this.wanted = null;
       return;
     }
+    // Not in any list after all (closed, or past the first page): stop looking once every list has loaded.
+    if (!this.feed.state.loading && Object.keys(FILTERS).every((f) => this.feed.state.lists?.[f])) this.wanted = null;
   }
 
   render(_cx) {

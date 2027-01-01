@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "../mods/meoworc/version.js";
 import { FEEDBACK_EMPTY, FEEDBACK_FAILED, FEEDBACK_TEXT_MAX, FEEDBACK_TOO_LONG, FEEDBACK_URL, FEEDBACK_URL_MAX, feedbackTitle, feedbackUrl } from "../mods/meoworc/setup-model.js";
-import { agentsFile, agentsState, agentsText, applyFound, autoOpen, switchState, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsState, agentsText, applyFound, autoOpen, boardCardStep, switchState, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -590,4 +590,18 @@ test("the switch, the step and Finish share one three-way rule: on, off, not kno
   assert.deepEqual(finishSwitches({}, { jira: true }, undefined), { jira: true, slack: null });
   assert.deepEqual(finishSwitches({ jira: { value: true, touched: true } }, {}, undefined), { jira: true, slack: null });
   assert.deepEqual(finishSwitches({ jira: { value: false, touched: true } }, {}, { jira: "opencode", slack: null }), { jira: false, slack: false });
+});
+
+test("the Board card is placed once for a 1.1.0 user whose Jira was already off, then only when Jira changes", () => {
+  // 1.1.0 saved only meoworc.sprint = false for Jira off; the new card was never shown: place both once.
+  assert.deepEqual(boardCardStep(false, false, undefined), { apply: true, on: false });
+  assert.equal(boardCardStep(true, true, undefined).apply, true);
+  // Unknown Jira: never touch the cards.
+  for (const unknown of [null, undefined]) assert.deepEqual(boardCardStep(unknown, false, undefined), { apply: false });
+  assert.deepEqual(boardCardStep(null, false, true), { apply: false });
+  // After the card was placed: only a change of Jira applies.
+  assert.deepEqual(boardCardStep(false, false, true), { apply: false });
+  assert.deepEqual(boardCardStep(true, true, true), { apply: false });
+  assert.deepEqual(boardCardStep(false, true, true), { apply: true, on: false });
+  assert.deepEqual(boardCardStep(true, false, true), { apply: true, on: true });
 });

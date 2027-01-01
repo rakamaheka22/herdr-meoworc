@@ -90,6 +90,18 @@ export function sprintStep(jira, last) {
   return on === was ? { apply: false } : { apply: true, on };
 }
 
+/** Which Board card shows for Jira: the sprint card when Jira is on, the Inbox card when Jira is known off.
+ *  `sprint`: the last applied Jira on/off (meoworc.sprint). `cards`: whether the Inbox card has ever been
+ *  placed (meoworc.board-cards). A 1.1.0 install already saved sprint=false (or true) without ever placing the
+ *  new card, so the first time `cards` is missing both cards are placed once; after that only a change of Jira
+ *  applies. Unknown Jira never touches them. */
+export function boardCardStep(jira, sprint, cards) {
+  if (jira === null || jira === undefined) return { apply: false };
+  const on = jira === true;
+  if (sprintStep(jira, sprint).apply) return { apply: true, on };
+  return cards === true ? { apply: false } : { apply: true, on };
+}
+
 /** An Inbox filter that disappears becomes "all"; an Issues source that disappears becomes GitHub. */
 export const filterWhenOff = (filter, filters) => (filters.includes(filter) ? filter : "all");
 export const sourceWhenOff = (source, sources) => (sources.includes(source) ? source : "github");
