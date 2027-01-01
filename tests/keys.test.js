@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -283,4 +283,25 @@ test("a saved file that cannot be read at all is not replaced by a draft", () =>
   assert.deepEqual([r.ok, r.problem], [false, "unreadable"]);
   assert.ok(statSync(join(folder(home), "jira.json")).isDirectory());
   assert.ok(existsSync(join(folder(home), "jira.draft.json")));
+});
+
+test("sweep removes only drafts older than the given age, never a fresh draft and never a saved key", () => {
+  const home = root();
+  const old = new Date(Date.now() - 10 * 60 * 1000);
+  keys(["draft", "jira"], { home }); put(home, "jira.draft.json", { token: "old" });
+  keys(["draft", "slack"], { home }); // fresh: just written
+  put(home, "jira.json", { token: TOKEN });
+  put(home, "slack.json", { token: SLACK_TOKEN });
+  utimesSync(join(folder(home), "jira.draft.json"), old, old);
+  utimesSync(join(folder(home), "jira.json"), old, old);
+  utimesSync(join(folder(home), "slack.json"), old, old);
+  const r = keys(["sweep", "300"], { home });
+  assert.equal(r.ok, true);
+  assert.ok(!existsSync(join(folder(home), "jira.draft.json")), "the old draft is removed");
+  assert.ok(existsSync(join(folder(home), "slack.draft.json")), "the fresh draft stays (a Setup may be open in another copy)");
+  assert.deepEqual(json(home, "jira.json"), { token: TOKEN }, "a saved key is never touched");
+  assert.deepEqual(json(home, "slack.json"), { token: SLACK_TOKEN }, "a saved key is never touched");
+  // Default age is 300 s; a bad age is refused quietly.
+  assert.equal(keys(["sweep"], { home }).ok, true);
+  assert.equal(keys(["sweep", "nope"], { home }).problem, "said");
 });

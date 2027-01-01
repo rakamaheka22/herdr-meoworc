@@ -5,11 +5,12 @@
   keys.py draft <jira|slack>        makes an empty private draft, replacing an old one
   keys.py keep <jira|slack>         merges the draft over the saved file, then deletes the draft
   keys.py drop [jira|slack]         deletes both drafts, or only that service's draft
+  keys.py sweep [seconds]           deletes drafts older than that (300 s by default): leftovers of a crash
   keys.py remove <jira|slack>       deletes that service's saved file and draft
 
 Prints JSON. A token is never printed, kept in an argument or left readable by others.
 """
-import json, os, re, shutil, sys, tempfile
+import json, os, re, shutil, sys, tempfile, time
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
 from outside import CONFIG, Problem, folder_private, merge, private, private_ok, run
 
@@ -198,6 +199,21 @@ def drop(service=None):
     return {}
 
 
+def sweep(seconds):
+    """Deletes drafts older than `seconds`: left behind by a crash or a power loss. A Setup open in another
+    copy has just written its draft, so a young draft stays. Never touches a saved key, and a failure
+    is silent at the start: it must not stop anything."""
+    cutoff = time.time() - seconds
+    for name in SERVICES:
+        path = draft_path(name)
+        try:
+            if os.lstat(path).st_mtime < cutoff:
+                os.remove(path)
+        except OSError:
+            pass
+    return {"swept": True}
+
+
 def remove(service):
     for path in (saved_path(service), draft_path(service)):
         if os.path.lexists(path):
@@ -215,13 +231,17 @@ def main(args):
         return make_draft(args[1])
     if len(args) == 2 and args[0] == "keep" and args[1] in SERVICES:
         return keep(args[1])
+    if args == ["sweep"]:
+        return sweep(300)
+    if len(args) == 2 and args[0] == "sweep" and args[1].isdigit() and int(args[1]) > 0:
+        return sweep(int(args[1]))
     if args == ["drop"]:
         return drop()
     if len(args) == 2 and args[0] == "drop" and args[1] in SERVICES:
         return drop(args[1])
     if len(args) == 2 and args[0] == "remove" and args[1] in SERVICES:
         return remove(args[1])
-    raise Problem("said", "Use: keys.py status | draft <jira|slack> | keep <jira|slack> | drop [jira|slack] | remove <jira|slack>")
+    raise Problem("said", "Use: keys.py status | draft <jira|slack> | keep <jira|slack> | drop [jira|slack] | sweep [seconds] | remove <jira|slack>")
 
 
 if __name__ == "__main__":
