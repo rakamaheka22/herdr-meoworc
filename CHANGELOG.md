@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Setup: a Test's private draft is removed on No through `keys.py` (only that service's draft, never a saved key), as a mod cannot write into `~/.config/meoworc` itself; when it cannot be removed the step says so in one sentence. No also lets a new Test start at once and a Test that ends after No leaves no draft. While the first lookup is still running the step says "Looking…".
 - Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
 
 ### Changed
