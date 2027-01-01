@@ -16,6 +16,7 @@ import { findNode, icon, page, stop } from "./ui.js";
 import { findServices, syncSprint } from "./services.js";
 import { autoOpen } from "./setup-model.js";
 import { openSetup } from "./setup.js";
+import { windowButtons } from "./window-model.js";
 
 const ACTIVITY_NEEDS = 1250; // px of canvas, below which the pull requests need the room more
 
@@ -112,6 +113,8 @@ export class TopBar {
           .when(Boolean(task), (el) => el.child(div().min_w(0).truncate().text_color(C.charcoal).child(task ?? "")))
           .when(Boolean(branch), (el) => el.child(icon("branch", 13, C.label)).child(div().min_w(0).truncate().child(branch ?? ""))))))
       .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")))
-      .child(this.search()).child(this.preview());
+      .child(this.search()).child(this.preview())
+      // Where the system draws no window buttons (Windows, Linux), the top bar draws them.
+      .children(windowButtons(w).map((b) => this.round(b.id, b.label, b.icon, { onClick: () => run(b.action) })));
   }
 }

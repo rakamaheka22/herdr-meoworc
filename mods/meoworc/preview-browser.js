@@ -1,7 +1,7 @@
 import { appHome, panes, spaces } from "herdr";
 import { WebSocket } from "websocket";
 import { extras, held, servers } from "./preview-model.js";
-import { runShell, slash } from "./platform.js";
+import { platformKind, runShell, slash } from "./platform.js";
 
 // One tab of a hidden browser, driven over its DevTools protocol. It sends the page as pictures whenever the page changes, and takes
 // the mouse and the keyboard back. Adapted from Over9k (MIT, see LICENSE-over9k.txt).
@@ -17,7 +17,9 @@ export async function devServers() {
 export class Tab {
   static async open() {
     const { code, stdout } = await script("start", profile());
+    if (code === 3 && platformKind() === "windows") throw new Error("The preview does not work on Windows yet.");
     if (code === 3) throw new Error("The preview needs Chrome, Chromium, Brave or Edge on this computer.");
+    if (code !== 0 && platformKind() === "windows") throw new Error("The preview does not work on Windows yet.");
     if (code !== 0) throw new Error("The preview's browser did not start.");
     const base = `http://127.0.0.1:${stdout.trim()}`;
     const tab = await (await fetch(`${base}/json/new?about:blank`, { method: "PUT" })).json();
