@@ -125,13 +125,13 @@ function context() {
     stop_propagation() {},
     focus_handle() { const h = { focused: false, focus() { h.focused = true; }, blur() { h.focused = false; }, is_focused: () => h.focused }; return h; },
     timer: {
-      after(ms, fn) { timers.push({ ms, fn, once: true }); },
-      every(ms, fn) { timers.push({ ms, fn, once: false }); },
+      after(ms, fn) { timers.push({ ms, fn, once: true }); return { cancel() {}, is_done: () => false }; },
+      every(ms, fn) { timers.push({ ms, fn, once: false }); return { cancel() {}, is_done: () => false }; },
     },
   };
   const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
   const settle = async () => { await tick(); for (let i = 0; i < 20 && pending.length; i++) { const now = pending.splice(0); await Promise.allSettled(now); await tick(1); } };
-  return { cx, tick, settle };
+  return { cx, timers, tick, settle };
 }
 
 const walk = (n, fn) => { if (!n || typeof n === "string") return; fn(n); for (const k of n.kids ?? []) walk(k, fn); };
@@ -401,10 +401,10 @@ test("the footer card: Setup is an icon button in the heading row beside Setting
     assert.equal(node.attrs.px, 6, `${id} has padding on both sides`);
     assert.ok("justify_center" in node.attrs, `${id} centres its icon and text as one group`);
     assert.ok("font_medium" in node.attrs);
-    const kids = node.kids ?? [];
-    assert.match(kids[0]?.attrs?.path ?? "", /plus-tight\.svg$/, `${id} starts with the tight plus icon`);
+    let plusPath = null; walk(node, (n) => { if (n.attrs?.path?.endsWith("/plus-tight.svg")) plusPath = n.attrs.path; });
+    assert.ok(plusPath, `${id} has the tight plus icon`);
     assert.ok(existsSync(join(modsDir, "icons", "plus-tight.svg")), "the tight plus glyph exists");
-    assert.equal(text(kids[1] ?? { text: "" }), id === "new-worker" ? "New worker" : "New space");
+    assert.equal(text(node), id === "new-worker" ? "New worker" : "New space");
   }
   // Both buttons' wrappers share one row whose gap is 8.
   let buttonsRow = null;
@@ -457,9 +457,21 @@ test("worker faces are drawn initials on a calm background, C.A.T keeps its pict
   const letters = []; const walkLet = (n) => { if (!n || typeof n === "string") return; if (n.labels?.some((l) => l === "herdr-meoworc")) letters.push(n); for (const k of n.kids ?? []) walkLet(k); };
   walkLet(row);
   assert.ok(letters.length, "screen readers get the full name");
-  // C.A.T keeps the cat picture: the only photo left in the sidebar.
+  // C.A.T keeps the cat picture: the only photo left in the sidebar, over a drawn "C" that stands in
+  // until Herdr has painted the picture.
+  const coord = byId(tree, "coordinator");
   const paths = []; const walkP = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path) paths.push(n.attrs.path); for (const k of n.kids ?? []) walkP(k); };
   walkP(tree);
   assert.ok(paths.some((p) => p.endsWith("/cat.jpg")), "C.A.T still has its picture");
   assert.ok(!paths.some((p) => p.includes("/avatars/worker-")), "no worker photo is drawn");
+  assert.ok(text(coord).startsWith("C"), "C.A.T's initial stands in behind its picture");
+  let fallbackLabel = false; walk(coord, (n) => { if (n.labels?.includes("C")) fallbackLabel = true; });
+  assert.ok(fallbackLabel, "the stand-in is named for screen readers");
+  // The sidebar redraws once a second at first so late-loaded pictures appear even on a quiet page.
+  const redraw = w.ctx.timers.find((t) => !t.once && t.ms === 1000);
+  assert.ok(redraw, "a redraw timer is scheduled at start");
+  let notified = 0; const fakeCx = { notify() { notified++; } };
+  for (let i = 0; i < 3; i++) redraw.fn(fakeCx);
+  assert.equal(notified, 3, "it redraws while it runs");
+  assert.ok(w.ctx.timers.some((t) => t.once && t.ms === 17000), "and stops after 17 s");
 });

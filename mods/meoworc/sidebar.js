@@ -16,7 +16,7 @@ import { mentions, messages } from "./slack.js";
 import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
-import { face } from "./avatar.js";
+import { coordinatorPicture, face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
 
@@ -34,6 +34,10 @@ export class Sidebar {
     this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
     this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
+    // Herdr paints PNG/JPEG pictures (the logo, C.A.T) some time after its first frame and only on a redraw:
+    // redraw once a second for the first 16 s so a quiet page shows them; then stop.
+    const redraw = cx.timer.every(1000, (cx) => cx.notify());
+    cx.timer.after(17000, () => redraw.cancel());
   }
 
   /** The folded space ids now: the ones still there, in order. An id missing from the list for a moment
@@ -171,7 +175,7 @@ export class Sidebar {
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.onChrome : C.chromeRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
-      .child(image("mods/meoworc/icons/avatars/cat.jpg").size(FACE).flex_none().rounded_full())
+      .child(coordinatorPicture(FACE))
       .child(div().flex_1().min_w(0).truncate().child(LEAD))
       .child(statusBadge(agent?.status, { dark: !on }));
   }
@@ -196,7 +200,7 @@ export class Sidebar {
       .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.chrome).text_color(C.onChrome)
         .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.chromeRaised)).accessibility_label(label)
         .on_mouse_down("left", stop).on_click(onClick)
-        .child(icon("plus-tight", 16, C.onChrome))
+        .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.onChrome)))
         .child(div().flex_none().child(label)));
     return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
