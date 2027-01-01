@@ -166,3 +166,23 @@ test("a feed keeps its wait across pages, never asks a service that is off, and 
   // a manual refresh works while the service is on, even from a page that is not showing
   assert.deepEqual(feedLook(first.state, { now: T + 1000, service: true, ready: false, visible: true, force: true }), { state: { tried: T + 1000, on: true }, load: true });
 });
+
+test("a service turned on while its page is away loads at once when the page shows; a first show loads at once too", () => {
+  const T = 1_000_000;
+  // off, then on while the page is away: the state still says off, so the first look on the page loads
+  const loaded = feedLook(undefined, { now: T, service: true, ready: true, visible: true });
+  const off = feedLook(loaded.state, { now: T + 1000, service: false, ready: true, visible: true });
+  assert.deepEqual(off.state, { tried: T, on: false });
+  const onAway = feedLook(off.state, { now: T + 2000, service: true, ready: false, visible: true });
+  assert.deepEqual(onAway, { state: { tried: T, on: false }, load: false });
+  const onHidden = feedLook(off.state, { now: T + 2500, service: true, ready: true, visible: false });
+  assert.deepEqual(onHidden, { state: { tried: T, on: false }, load: false });
+  assert.deepEqual(feedLook(onAway.state, { now: T + 3000, service: true, ready: true, visible: true }), { state: { tried: T + 3000, on: true }, load: true });
+  // the GitHub list of Issues: never shown yet, then shown, then hidden and shown again within five minutes
+  const unseen = feedLook(undefined, { now: T, service: true, ready: false, visible: true });
+  assert.deepEqual(unseen, { state: { tried: 0, on: true }, load: false });
+  const firstShow = feedLook(unseen.state, { now: T + 1000, service: true, ready: true, visible: true });
+  assert.deepEqual(firstShow, { state: { tried: T + 1000, on: true }, load: true });
+  const hidden = feedLook(firstShow.state, { now: T + 2000, service: true, ready: false, visible: true });
+  assert.deepEqual(feedLook(hidden.state, { now: T + 3000, service: true, ready: true, visible: true }), { state: { tried: T + 1000, on: true }, load: false });
+});

@@ -147,7 +147,9 @@ export function feedLook(state, { now, service = true, ready = true, visible = t
   const tried = state?.tried ?? 0, wasOn = state?.on !== false;
   if (service === false) return { state: { tried, on: false }, load: false };
   if (!force) {
-    if (!ready || !visible) return { state: { tried, on: true }, load: false };
+    // While its page is away or the window hidden, the service is not marked as seen on yet:
+    // the first look once it shows loads at once when it came on in between.
+    if (!ready || !visible) return { state: { tried, on: wasOn }, load: false };
     if (wasOn && now - tried < every) return { state: { tried, on: true }, load: false };
   }
   return { state: { tried: now, on: true }, load: true };

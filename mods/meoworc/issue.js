@@ -54,7 +54,7 @@ export class IssuesPage extends Sized {
     if (name === this.source) return;
     this.turn(() => { this.source = name; });
     setShared(SOURCE, name);
-    if (!this.at.feed.tried) this.at.feed.refresh(cx);
+    this.at.feed.look(cx); // the first show loads at once; a later one keeps the five minutes
     cx.notify();
   }
 
