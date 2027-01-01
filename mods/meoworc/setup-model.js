@@ -136,26 +136,38 @@ export function typedFields(service, fields = {}) {
 /** The folder shown when the dialog opens again: locked only while it is still there. */
 export const folderChoice = (harnessFolder, exists) => (harnessFolder && exists === true ? { folder: harnessFolder, locked: true } : { folder: harnessFolder ?? null, locked: false });
 
-/** What a Yes service still needs before Finish may go on, or null. `source`: where it gets its key already. */
+/** What a Yes service still needs before Finish may go on, or null. `source`: where it gets its key
+ *  already; `own`: the person chose a key of its own instead, so the old source fills no gaps. */
 export function setupMissing({ jira = {}, slack = {} }) {
   for (const [service, part] of [["jira", jira], ["slack", slack]]) {
-    if (!part.on || part.source) continue;
+    if (!part.on) continue;
+    if (part.source && !part.own) continue;
     const missing = missingFor(service, part.fields);
     if (missing) return { at: service, problem: missing };
   }
   return null;
 }
 
+/** What Test still needs, or null: the whole fields for a new key or one that replaces an outside
+ *  source; a saved key of its own fills the gaps of a draft. */
+export function testMissing(service, part = {}) {
+  if (part.source === "own" && !part.own) {
+    const text = (v) => String(v ?? "").trim();
+    if (service === "jira" && text(part.fields?.url) && !siteAddress(part.fields.url)) return "Jira needs the site address.";
+    return null;
+  }
+  return missingFor(service, part.fields);
+}
+
 /** Finishes the setup, in order: for each service on Yes with typed fields a draft is written from the
  *  fields as they are now and kept; for one on No its draft is dropped; then the folder is made;
  *  then the choices are saved. Stops at the first failure, names its step, and saves no choices. */
+const FAILED = { jira: "Jira's key could not be saved. Try again.", slack: "Slack's key could not be saved. Try again.", folder: "The folder could not be made.", agents: "The choices could not be saved." };
+
 export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }, io) {
   const fail = (problem, at) => ({ problem, at });
-  const sentence = (service, answer, e) => {
-    if (e) return e.message || "That did not work.";
-    if (answer && answer.ok === false) return service === "jira" ? jiraProblem(answer) : slackProblem(answer);
-    return "That did not work.";
-  };
+  // A raw error's text may hold anything, even a typed key: only a script's own answer is repeated.
+  const sentence = (service, answer) => (answer && answer.ok === false ? (service === "jira" ? jiraProblem(answer) : slackProblem(answer)) : FAILED[service] ?? "That did not work.");
   for (const [service, part] of [["jira", jira], ["slack", slack]]) {
     try {
       if (part.on) {
@@ -170,18 +182,86 @@ export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }
         const dropped = await io.drop();
         if (dropped?.ok === false) return fail(sentence(service, dropped), service);
       }
-    } catch (e) {
-      return fail(sentence(service, null, e), service);
+    } catch {
+      return fail(sentence(service, null), service);
     }
   }
   let made;
-  try { made = await io.makeFolder(folder.vault, folder.name); } catch (e) { return fail(e.message || "The folder could not be made.", "folder"); }
-  if (made?.ok === false) return fail(made.problem || "The folder could not be made.", "folder");
+  try { made = await io.makeFolder(folder.vault, folder.name); } catch { return fail(FAILED.folder, "folder"); }
+  if (made?.ok === false) return fail(made.problem || FAILED.folder, "folder");
   try {
     await io.saveChoices({ lead: agents.lead ?? null, worker: agents.worker ?? null, jira: jira.on === true, slack: slack.on === true, closed: true });
-  } catch (e) {
-    return fail(e.message || "The choices could not be saved.", "agents");
+  } catch {
+    return fail(FAILED.agents, "agents");
   }
   try { await io.noteAgents?.(made.folder ?? ""); } catch { /* C.A.T writes it again before it starts */ }
   return { problem: null, at: null };
 }
+
+
+/** The three things the person may ask C.A.T first: [label, text]. Only fills the box; nothing is sent. */
+export const EXAMPLES = [
+  ["Get to know a project", "Get to know my project in ~/code/shop: how to run and test it"],
+  ["Fix a bug", "Fix this bug in ~/code/shop: "],
+  ["Build something", "Build this in ~/code/shop: "],
+];
+
+export const FIRST_START = "The first time, your agent may ask in its terminal whether to trust this folder, or to sign in. Answer it there.";
+export const INSTALL = "Install an agent first, such as Claude Code, then open C.A.T from the top bar.";
+
+/** What comes after Finish: the starting screen after the first setup only; install when there is no
+ *  agent to start; otherwise close (a later change just saves). `hadFolder` is from when the dialog opened. */
+export function endsWith(hadFolder, agent) {
+  if (hadFolder) return "close";
+  return agent ? "start" : "install";
+}
+
+/** Saves what the person wrote as the first message to C.A.T, before C.A.T opens; an empty box
+ *  only opens it. When saving fails the message is not sent and the reason comes back. */
+export async function sendStart(text, io) {
+  const words = String(text ?? "").trim();
+  if (words) {
+    try { await io.ask(words); } catch (e) { return { sent: false, problem: e.message || "The message could not be saved." }; }
+  }
+  return { sent: true, problem: null };
+}
+
+
+/** The sentence when a Test gave no answer from the script: never a raw error, which may hold a key. */
+export const testFailed = (service) => `${service === "jira" ? "Jira" : "Slack"} could not be checked. Try again.`;
+
+/** The setup runs one thing at a time: one activity, and whether it was closed or finished.
+ *  "test" and "finish" start only when idle; "cancel" is refused while Finish runs;
+ *  "close" (Escape, the window closing) is never refused and waits for what runs. */
+export function setupStep(state, action) {
+  const s = { activity: null, closed: false, finished: false, ...state };
+  if (action === "test" || action === "finish") return s.closed || s.finished || s.activity ? null : { ...s, activity: action };
+  if (action === "end") return { ...s, activity: null };
+  if (action === "done") return { ...s, activity: null, finished: true };
+  if (action === "cancel") return s.activity === "finish" ? null : { ...s, closed: true };
+  if (action === "close") return { ...s, closed: true };
+  return s;
+}
+
+/** Closing writes the choices as they are now, with closed set; it never writes an older copy. */
+export const closedChoices = (saved) => ({ ...(saved ?? {}), closed: true });
+
+/** The folder Finish makes: a locked current folder as it is (never moved or renamed), or the chosen vault and name. */
+export function folderToMake({ folderLocked, currentFolder, vault, name }) {
+  const trimmed = String(name ?? "").trim();
+  if (folderLocked && typeof currentFolder === "string" && currentFolder) {
+    const cut = currentFolder.lastIndexOf("/");
+    return cut > 0 ? { vault: currentFolder.slice(0, cut), name: currentFolder.slice(cut + 1) } : { vault: "/", name: currentFolder };
+  }
+  return { vault, name: trimmed || "Meoworc" };
+}
+
+/** What createHarness saves: nothing when this is the folder already set up (its coordinator,
+ *  workers and talk state stay), else a fresh harness state with the folder. */
+export function harnessChange(current, folder) {
+  if (typeof current?.folder === "string" && current.folder === folder) return null;
+  return { folder, workers: Array.isArray(current?.workers) ? current.workers : [] };
+}
+
+/** After Remove: the service turns off only when no other source is left. */
+export const removeStep = (sources, service) => ({ sources, on: sources[service] !== null });

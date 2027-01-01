@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { chosenAgent, draftOf, finishSteps, folderChoice, missingFor, serviceOn, setupMissing } from "./setup-model.js";
+import { chosenAgent, closedChoices, draftOf, finishSteps, folderChoice, folderToMake, missingFor, removeStep, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -41,8 +41,8 @@ export class Setup {
   constructor(cx) {
     this.step = 0;
     this.error = "";
-    this.busy = false;
-    this.done = false;
+    this.state = { activity: null, closed: false, finished: false };
+    this.task = null;
     this.hadFolder = Boolean(harness()?.folder); // taken when the dialog opens
     this.currentFolder = harness()?.folder ?? null;
     this.folderLocked = false;
@@ -89,20 +89,37 @@ export class Setup {
     });
   }
 
-  /** Closing without Finish: drafts go, and the setup does not open by itself again. */
-  cancel() {
-    this.done = true;
-    dropDrafts();
-    setShared("meoworc.setup", { ...setup(), closed: true });
+  clearInputs() {
+    for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords]) state.set_value("");
+  }
+
+  /** Empties what was typed for one service: its token never stays in an input after it is done with. */
+  clearService(service) {
+    const states = service === "jira" ? [this.jiraUrl, this.jiraUser, this.jiraToken] : [this.slackToken, this.slackWords];
+    for (const state of states) state.set_value("");
+  }
+
+  /** Cancel: refused while Finish runs; waits for a Test; drops drafts; remembers it was closed. */
+  async cancel() {
+    const next = setupStep(this.state, "cancel");
+    if (!next) return; // a Finish is running
+    this.state = next;
+    this.clearInputs();
+    setShared("meoworc.setup", closedChoices(setup())); // as the choices are now, never an old copy
+    if (this.state.activity === "test" && this.task) await this.task.catch(() => {});
+    await dropDrafts();
     closeOverlay(props().overlay);
   }
 
-  /** Esc or a click outside closes it as Cancel does. */
+  /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one.
+   *  Drafts go, but it never counts as the person closing the setup, so a new user still sees it. */
   async close() {
-    if (this.done) return;
-    this.done = true;
+    if (this.state.closed && !this.state.activity) return;
+    this.state = setupStep(this.state, "close");
+    this.clearInputs();
+    if (this.state.activity === "finish" && this.task) { await this.task.catch(() => {}); return; }
+    if (this.state.activity === "test" && this.task) await this.task.catch(() => {});
     await dropDrafts();
-    setShared("meoworc.setup", { ...setup(), closed: true });
   }
 
   fieldsOf(service) {
@@ -123,79 +140,101 @@ export class Setup {
     this.replace[service] = false;
     this.ownMode[service] = false;
     this.tested[service] = null;
-    await findServices(); // refresh where each source is
-    this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
-    if (this.sources[service] === null) this.on[service] = false; // no other source is left
+    this.clearService(service);
+    await findServices(); // where the sources are now, after the key is gone
+    const step = removeStep({ jira: found()?.jira ?? null, slack: found()?.slack ?? null }, service);
+    this.sources = step.sources;
+    this.on[service] = step.on; // No only when no other source is left
     cx.notify();
   }
 
   async test(service, cx) {
-    if (this.testing[service]) return;
+    const next = setupStep(this.state, "test");
+    if (!next) return; // busy or closed
     const fields = this.fieldsOf(service);
-    const missing = missingFor(service, fields);
+    const missing = testMissing(service, { fields, source: this.sources[service], own: this.ownMode[service] });
     if (missing) { this.tested[service] = { ok: false, sentence: missing }; cx.notify(); return; }
-    this.testing[service] = true;
+    this.state = next;
     this.tested[service] = null;
     cx.notify();
-    try {
-      const made = await keys("draft", service);
-      if (made?.ok === false) throw { answer: made };
-      // The typed key goes straight into its private draft file: never into shared state or a command.
-      await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
-      const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
-      const answer = JSON.parse(r.stdout);
-      this.tested[service] = answer.ok
-        ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
-        : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(e?.answer ? (service === "jira" ? jiraProblem(e.answer) : slackProblem(e.answer)) : String(e));
-      this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(err) : slackProblem(err) };
-    } finally {
-      this.testing[service] = false;
-      cx.notify();
-    }
+    const task = (async () => {
+      try {
+        const made = await keys("draft", service);
+        if (made?.ok === false) {
+          this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
+          return;
+        }
+        // The typed key goes straight into its private draft file: never into shared state or a command.
+        await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
+        const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
+        const answer = JSON.parse(r.stdout);
+        this.tested[service] = answer.ok
+          ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
+          : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
+      } catch {
+        // A raw error's text may hold anything, even a typed key: never show it.
+        this.tested[service] = { ok: false, sentence: testFailed(service) };
+      } finally {
+        this.state = setupStep(this.state, "end");
+        if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
+        cx.notify();
+      }
+    })();
+    this.task = task;
+    await task;
   }
 
   async finish(cx) {
-    if (this.busy) return;
+    const next = setupStep(this.state, "finish");
+    if (!next) return; // already finishing, or closed
     const fields = { jira: this.fieldsOf("jira"), slack: this.fieldsOf("slack") };
-    const source = { jira: this.ownMode.jira ? null : this.sources.jira, slack: this.ownMode.slack ? null : this.sources.slack };
-    const missing = setupMissing({ jira: { on: this.on.jira, fields: fields.jira, source: source.jira }, slack: { on: this.on.slack, fields: fields.slack, source: source.slack } });
+    const missing = setupMissing({
+      jira: { on: this.on.jira, fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
+      slack: { on: this.on.slack, fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
+    });
     if (missing) {
       this.step = STEPS.indexOf(missing.at);
       this.error = missing.problem;
       cx.notify();
       return;
     }
-    this.busy = true;
+    this.state = next;
     this.error = "";
     cx.notify();
-    const io = {
-      draft: (service) => keys("draft", service),
-      write: (path, text) => writeTextFile(path, text, ""),
-      keep: (service) => keys("keep", service),
-      drop: () => keys("drop"),
-      makeFolder: async (vault, name) => {
-        try { return { ok: true, folder: await createHarness(vault, name) }; } catch (e) { return { ok: false, problem: e.message }; }
-      },
-      saveChoices: async (choices) => { setShared("meoworc.setup", choices); },
-      noteAgents: (folder) => noteAgents(folder),
-    };
-    const r = await finishSteps({ folder: { vault: this.vault, name: this.folderName.value() }, agents: { lead: this.lead, worker: this.worker }, jira: { on: this.on.jira, fields: fields.jira }, slack: { on: this.on.slack, fields: fields.slack } }, io);
-    if (r.problem) {
-      await dropDrafts(); // no draft is left behind by a Finish that failed
-      this.step = STEPS.indexOf(r.at);
-      this.error = r.problem;
-      this.busy = false;
+    const task = this.runFinish(fields, cx);
+    this.task = task;
+    await task;
+  }
+
+  async runFinish(fields, cx) {
+    try {
+      const io = {
+        draft: (service) => keys("draft", service),
+        write: (path, text) => writeTextFile(path, text, ""),
+        keep: (service) => keys("keep", service),
+        drop: () => keys("drop"),
+        makeFolder: async (vault, name) => {
+          try { return { ok: true, folder: await createHarness(vault, name) }; } catch (e) { return { ok: false, problem: e.message }; }
+        },
+        saveChoices: async (choices) => { setShared("meoworc.setup", choices); },
+        noteAgents: (folder) => noteAgents(folder),
+      };
+      const folder = folderToMake({ folderLocked: this.folderLocked, currentFolder: this.currentFolder, vault: this.vault, name: this.folderName.value() });
+      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: this.on.jira, fields: fields.jira }, slack: { on: this.on.slack, fields: fields.slack } }, io);
+      if (r.problem) {
+        await dropDrafts(); // no draft is left behind by a Finish that failed
+        this.step = STEPS.indexOf(r.at);
+        this.error = r.problem;
+        return;
+      }
+      this.clearInputs(); // the typed keys are no longer needed in the inputs
+      await findServices(); // nothing waits for a restart
+      this.state = setupStep(this.state, "done");
+      closeOverlay(props().overlay);
+    } finally {
+      this.state = setupStep(this.state, "end");
       cx.notify();
-      return;
     }
-    // The typed keys are no longer needed in the inputs.
-    for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords]) state.set_value("");
-    await findServices(); // nothing waits for a restart
-    this.busy = false;
-    this.done = true;
-    closeOverlay(props().overlay);
   }
 
   choice(id, text, sub, on, onClick) {
@@ -276,7 +315,7 @@ export class Setup {
 
   switchRow(service) {
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
-      .text_size(13).font_medium().cursor_pointer().accessibility_label(text).on_click((_e, cx) => { this.on[service] = value; this.error = ""; cx.notify(); }).child(text);
+      .text_size(13).font_medium().cursor_pointer().accessibility_label(text).on_click((_e, cx) => { this.on[service] = value; if (!value) this.clearService(service); this.error = ""; cx.notify(); }).child(text);
     return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft).child(seg("No", this.on[service] === false, false)).child(seg("Yes", this.on[service] === true, true));
   }
 
@@ -297,7 +336,7 @@ export class Setup {
     return v_flex().flex_none().gap(8)
       .child(note("Saved."))
       .child(h_flex().gap(8)
-        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => { this.replace[service] = true; this.tested[service] = null; this.error = ""; cx.notify(); } }))
+        .child(pill(`${service}-replace`, "Replace", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => { this.clearService(service); this.replace[service] = true; this.tested[service] = null; this.error = ""; cx.notify(); } }))
         .child(pill(`${service}-remove`, "Remove", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)) })));
   }
 
@@ -359,7 +398,7 @@ export class Setup {
         .child(pill("setup-cancel", "Cancel", { bg: C.soft, fg: C.charcoal, onClick: () => this.cancel() }))
         .child(h_flex().flex_none().gap(8)
           .when(this.step > 0, (el) => el.child(pill("setup-back", "Back", { bg: C.soft, fg: C.charcoal, onClick: (_e, cx) => { this.step -= 1; this.error = ""; cx.notify(); } })))
-          .child(pill("setup-next", last ? (this.busy ? "Finishing…" : "Finish") : "Next", {
+          .child(pill("setup-next", last ? (this.state.activity === "finish" ? "Finishing…" : "Finish") : "Next", {
             bg: C.charcoal, fg: C.card, hover: C.charcoalRaised,
             onClick: (_e, cx) => { if (last) cx.spawn(async (cx) => this.finish(cx)); else { this.step += 1; this.error = ""; cx.notify(); } },
           }))));

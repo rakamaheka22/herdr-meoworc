@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenAgent, draftButtonsOff, draftOf, filterWhenOff, finishSteps, folderChoice, isFirst, isOff, missingFor, offSentence, pageButtonsOff, sendingIn, serviceOn, setupMissing, shownFor, siteAddress, sourceWhenOff, sprintStep, typedFields } from "../mods/meoworc/setup-model.js";
+import { chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -222,8 +222,9 @@ test("each failure stops at its step, names it, and nothing is saved after it", 
   let t = await run({ draft: async () => ({ ok: false, problem: "private" }) });
   assert.deepEqual(t.r, { problem: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.", at: "jira" });
   assert.deepEqual([t.io.saved, t.io.log.length], [undefined, 0]);
-  t = await run({ write: async () => { throw new Error("disk full"); } });
-  assert.deepEqual(t.r, { problem: "disk full", at: "jira" });
+  t = await run({ write: async () => { throw new Error("wrote tok-very-secret-1 somewhere"); } });
+  assert.deepEqual(t.r, { problem: "Jira's key could not be saved. Try again.", at: "jira" }); // never the raw error: it may hold the key
+  assert.equal(t.r.problem.includes("tok-very-secret-1"), false);
   assert.equal(t.io.saved, undefined);
   t = await run({ keep: async (s) => (s === "jira" ? { ok: false, problem: "token" } : { ok: true }) });
   assert.deepEqual(t.r, { problem: "Jira's key file has no token. Add one in Setup.", at: "jira" });
@@ -237,7 +238,9 @@ test("each failure stops at its step, names it, and nothing is saved after it", 
   assert.deepEqual(t.r, { problem: "Meoworc already exists in this vault and was not made by Meoworc.", at: "folder" });
   assert.equal(t.io.saved, undefined);
   t = await run({ saveChoices: async () => { throw new Error("no shared state"); } });
-  assert.deepEqual(t.r, { problem: "no shared state", at: "agents" });
+  assert.deepEqual(t.r, { problem: "The choices could not be saved.", at: "agents" });
+  t = await run({ makeFolder: async () => { throw new Error("disk full"); } });
+  assert.deepEqual(t.r, { problem: "The folder could not be made.", at: "folder" });
   t = await run({ drop: async () => ({ ok: false, problem: "private" }) }, setup({ jira: { on: false, fields: {} }, slack: { on: false, fields: {} } }));
   assert.deepEqual(t.r, { problem: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.", at: "jira" });
 });
@@ -260,4 +263,104 @@ test("the folder is locked only while it is still there", () => {
   assert.deepEqual(folderChoice("/v/Harness", true), { folder: "/v/Harness", locked: true });
   assert.deepEqual(folderChoice("/v/Harness", false), { folder: "/v/Harness", locked: false });
   assert.deepEqual(folderChoice(null, false), { folder: null, locked: false });
+});
+
+
+test("after Finish: the starting screen comes after the first setup only; no agent means install", () => {
+  assert.equal(endsWith(false, "claude"), "start");
+  assert.equal(endsWith(false, "codex"), "start");
+  assert.equal(endsWith(true, "claude"), "close"); // a later change just saves and closes
+  assert.equal(endsWith(true, null), "close");
+  assert.equal(endsWith(false, null), "install");
+  assert.equal(endsWith(false, ""), "install");
+});
+
+test("the examples only fill the box, and nothing is sent until the person sends it", async () => {
+  assert.deepEqual(EXAMPLES, [
+    ["Get to know a project", "Get to know my project in ~/code/shop: how to run and test it"],
+    ["Fix a bug", "Fix this bug in ~/code/shop: "],
+    ["Build something", "Build this in ~/code/shop: "],
+  ]);
+  assert.equal(FIRST_START, "The first time, your agent may ask in its terminal whether to trust this folder, or to sign in. Answer it there.");
+  assert.equal(INSTALL, "Install an agent first, such as Claude Code, then open C.A.T from the top bar.");
+  const asked = [];
+  const io = { ask: async (t) => { asked.push(t); } };
+  // an empty box only opens C.A.T: nothing is asked
+  assert.deepEqual(await sendStart("", io), { sent: true, problem: null });
+  assert.deepEqual(await sendStart("   ", io), { sent: true, problem: null });
+  assert.deepEqual(asked, []);
+  // what the person wrote goes as one message
+  assert.deepEqual(await sendStart(`${EXAMPLES[1][1]}fails on Safari`, io), { sent: true, problem: null });
+  assert.deepEqual(asked, [`${EXAMPLES[1][1]}fails on Safari`]);
+  // a message that cannot be saved is not opened, and says why
+  const bad = { ask: async () => { throw new Error("The notes folder is not where it was."); } };
+  assert.deepEqual(await sendStart("Do this", bad), { sent: false, problem: "The notes folder is not where it was." });
+});
+
+
+test("a key of its own instead of OpenCode or slack-watch needs every field, for Finish and for Test", () => {
+  // "Use a key of its own instead": a source being replaced cannot fill the gaps
+  assert.deepEqual(setupMissing({ jira: { on: true, fields: { token: "tok-very-secret-1" }, source: "opencode", own: true } }),
+    { at: "jira", problem: "Jira needs the site address and the email." });
+  assert.equal(setupMissing({ jira: { on: true, fields: { url: "team.atlassian.net", username: "mia", token: "tok-very-secret-1" }, source: "opencode", own: true } }), null);
+  // a saved own key being kept (no typing) or replaced with only a new token may lean on the saved rest
+  assert.equal(setupMissing({ jira: { on: true, fields: {}, source: "own", own: false } }), null);
+  assert.equal(setupMissing({ jira: { on: true, fields: { token: "tok-very-secret-1" }, source: "own", own: false } }), null);
+  // Test: the same rule
+  assert.equal(testMissing("jira", { fields: { token: "tok-very-secret-1" }, source: "opencode", own: true }), "Jira needs the site address and the email.");
+  assert.equal(testMissing("jira", { fields: { token: "tok-very-secret-1" }, source: "own", own: false }), null);
+  assert.equal(testMissing("jira", { fields: { url: "http://bad", token: "t" }, source: "own", own: false }), "Jira needs the site address.");
+  assert.equal(testMissing("slack", { fields: {}, source: "watch", own: true }), "Slack needs its user token.");
+  assert.equal(testMissing("slack", { fields: { token: "t" }, source: "watch", own: true }), null);
+});
+
+test("the setup runs one thing at a time, and closing waits for it or is refused", () => {
+  const idle = setupStep({}, "finish");
+  assert.deepEqual(idle, { activity: "finish", closed: false, finished: false });
+  assert.equal(setupStep(idle, "finish"), null); // a second Finish is refused
+  assert.equal(setupStep(idle, "test"), null); // Test and Finish never run together
+  assert.equal(setupStep(idle, "cancel"), null); // Cancel is refused while Finish runs
+  const closing = setupStep(idle, "close");
+  assert.deepEqual(closing, { activity: "finish", closed: true, finished: false }); // Escape waits for Finish
+  assert.equal(setupStep(idle, "end").activity, null);
+  const done = setupStep(idle, "done");
+  assert.deepEqual(done, { activity: null, closed: false, finished: true });
+  assert.equal(setupStep(done, "test"), null);
+  const testing = setupStep({}, "test");
+  assert.deepEqual(testing, { activity: "test", closed: false, finished: false });
+  assert.equal(setupStep(testing, "test"), null);
+  assert.equal(setupStep(testing, "finish"), null);
+  assert.equal(setupStep(testing, "cancel").closed, true); // Cancel waits for Test to end, then drops
+  assert.equal(setupStep(setupStep(testing, "end"), "finish").activity, "finish");
+  const closed = setupStep({}, "cancel");
+  assert.equal(setupStep(closed, "test"), null); // after closing nothing starts again
+});
+
+test("closing keeps the choices it has now, and a finished setup is not written again", () => {
+  assert.deepEqual(closedChoices({ lead: "codex", worker: "opencode", jira: true, slack: false }), { lead: "codex", worker: "opencode", jira: true, slack: false, closed: true });
+  assert.deepEqual(closedChoices(null), { closed: true });
+});
+
+test("a locked folder is made again as itself, never as a new folder, and keeps its harness state", () => {
+  assert.deepEqual(folderToMake({ folderLocked: true, currentFolder: "/v/AI Harness", vault: "/home/mia", name: "Meoworc" }), { vault: "/v", name: "AI Harness" });
+  assert.deepEqual(folderToMake({ folderLocked: false, currentFolder: "/v/AI Harness", vault: "/home/mia", name: " Meoworc " }), { vault: "/home/mia", name: "Meoworc" });
+  assert.deepEqual(folderToMake({ folderLocked: false, currentFolder: null, vault: "/home/mia", name: "  " }), { vault: "/home/mia", name: "Meoworc" });
+  assert.deepEqual(folderToMake({ folderLocked: false, currentFolder: null, vault: "/v", name: "Notes" }), { vault: "/v", name: "Notes" });
+  // createHarness saves nothing when the folder is the one already set up: its coordinator and workers stay
+  const current = { folder: "/v/AI Harness", coordinator: "t1", workers: [{ terminal: "t1", at: 1 }], talked: true, met: true };
+  assert.equal(harnessChange(current, "/v/AI Harness"), null);
+  assert.deepEqual(harnessChange(current, "/home/mia/Meoworc"), { folder: "/home/mia/Meoworc", workers: [{ terminal: "t1", at: 1 }] });
+  assert.deepEqual(harnessChange(undefined, "/x"), { folder: "/x", workers: [] });
+});
+
+test("Remove turns the service off only when no other source is left", () => {
+  assert.deepEqual(removeStep({ jira: null, slack: null }, "jira"), { sources: { jira: null, slack: null }, on: false });
+  assert.deepEqual(removeStep({ jira: "opencode", slack: null }, "jira"), { sources: { jira: "opencode", slack: null }, on: true });
+  assert.deepEqual(removeStep({ jira: null, slack: "own" }, "jira"), { sources: { jira: null, slack: "own" }, on: false });
+});
+
+test("sentences for failures that gave no answer never show a raw error text", () => {
+  assert.equal(testFailed("jira"), "Jira could not be checked. Try again.");
+  assert.equal(testFailed("slack"), "Slack could not be checked. Try again.");
+  assert.equal(testFailed("jira").includes("tok-very-secret-1"), false);
 });

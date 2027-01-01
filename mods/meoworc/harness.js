@@ -1,5 +1,6 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { DEFAULT_AGENT, parseCard, sendText } from "./cards-model.js";
+import { harnessChange } from "./setup-model.js";
 import { makeActions } from "./actions.js";
 import { approvalOf, prepared, reportPath } from "./investigation-model.js";
 import { postComment, postPage } from "./jira.js";
@@ -46,7 +47,8 @@ async function sh(...args) {
 /** Makes the folder, or takes up one made earlier. Throws with a sentence for the person. */
 export async function createHarness(vault, name) {
   const folder = await sh("init", vault, name.trim(), pickedFolder());
-  if (harness()?.folder !== folder) setShared(KEY, { folder, workers: shared(KEY)?.workers ?? [] });
+  const change = harnessChange(shared(KEY), folder);
+  if (change) setShared(KEY, change); // the same folder keeps its coordinator, workers and talk state
 }
 /** Brings the scripts in the folder up to date. */
 export function refreshHarness(folder) {
