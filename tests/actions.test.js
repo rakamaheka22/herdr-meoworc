@@ -302,3 +302,26 @@ test("a text of a service that is off is refused by send too", async () => {
   await unknown.do.send(unknown.card);
   assert.equal(parseCard("c.md", unknown.files["c.md"]).answer, "sent");
 });
+
+test("Windows: a worker is told both shell forms, and a name with a quote is quoted for each", async () => {
+  const win = { folder: "C:/v/app's & % ^ notes", windows: { sh: "C:/Program Files/Git/bin/sh.exe" } };
+  const w = world(planText("web"), win);
+  await w.do.start(w.card);
+  const task = w.tabs[0].task;
+  // Git Bash: single quotes with '\'' inside. PowerShell: single quotes with '' inside.
+  assert.ok(task.includes("Git Bash: sh 'C:/v/app'\\''s & % ^ notes/report.sh' done 'c.md' 1 <<'REPORT'"), task);
+  assert.ok(task.includes("& 'C:/Program Files/Git/bin/sh.exe' 'C:/v/app''s & % ^ notes/report.sh' done 'c.md' 1 --file 'report.txt'"), task);
+  assert.ok(task.includes("PowerShell: & 'C:/Program Files/Git/bin/sh.exe' 'C:/v/app''s & % ^ notes/progress.sh' <steps done> <steps in all>"), task);
+  assert.ok(task.includes("Git Bash: sh 'C:/v/app'\\''s & % ^ notes/progress.sh' <steps done> <steps in all>"), task);
+  assert.ok(task.includes("& 'C:/Program Files/Git/bin/sh.exe' 'C:/v/app''s & % ^ notes/report.sh' --file 'report.txt'"), task);
+  // The note and the project stay with slashes.
+  assert.ok(task.includes("- C:/v/app's & % ^ notes/Projects/web.md (this project)"), task);
+});
+
+test("on macOS the worker's message is the same to the letter", async () => {
+  const w = world(planText("web"));
+  await w.do.start(w.card);
+  const task = w.tabs[0].task;
+  assert.ok(!task.includes("PowerShell") && !task.includes("Git Bash") && !task.includes("--file"), task);
+  assert.ok(task.includes(`sh '/v/AI Harness/report.sh' done 'c.md' 1 <<'REPORT'\n`), task);
+});

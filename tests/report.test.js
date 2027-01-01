@@ -61,6 +61,32 @@ test("two reports in one second are both kept", () => {
 });
 test("an empty report is refused", () => assert.notEqual(setup("idle").run("report.sh", " ").status, 0));
 
+test("a report can be read from a file, for PowerShell that has no heredoc, and the file goes once kept", () => {
+  const s = setup("idle"), file = join(s.dir, "..", "report.txt");
+  writeFileSync(file, `${text}\n`);
+  const r = s.run("report.sh", "done", "c.md", "2", "--file", file);
+  // The card is made first so that "done" has one to note.
+  writeFileSync(join(s.dir, "Inbox", "c.md"), "---\nkind: plan\ntitle: \"x\"\n---\n");
+  const kept = s.run("report.sh", "done", "c.md", "2", "--file", file);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.deepEqual(s.kept(), [`Report from t5: ${text}\n`]);
+  assert.ok(!existsSync(file), "the file is removed once kept");
+  for (const args of [["--file"], ["--file", join(s.dir, "nope.txt")], ["--file", file, "more"]]) assert.notEqual(s.run("report.sh", ...args).status, 0, args.join(" "));
+  writeFileSync(file, "  \n");
+  assert.notEqual(s.run("report.sh", "--file", file).status, 0); // empty text is refused as before
+  writeFileSync(file, "kept when not empty\n");
+  assert.equal(s.run("report.sh", "--file", file).status, 0);
+});
+test("a message can be read from a file too", () => {
+  const s = setup("idle"), file = join(s.dir, "..", "message.txt");
+  writeFileSync(file, `${text}\n`);
+  const r = s.run("tell.sh", "t7", "--file", file);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(s.sent(), text); // the newline at the end of the file is not part of the message
+  assert.ok(existsSync(file), "the message file is left as the person wrote it");
+  for (const args of [["t7", "--file"], ["t7", "--file", join(s.dir, "nope.txt")], ["t7", "--file", file, "more"]]) assert.notEqual(s.run("tell.sh", ...args).status, 0, args.join(" "));
+});
+
 test("tell says plainly when nothing was typed", () => {
   const s = setup("silent"), r = s.run("tell.sh", "t7", "hello");
   assert.notEqual(r.status, 0); assert.match(r.stderr, /not sent/i); assert.equal(s.sent(), null);

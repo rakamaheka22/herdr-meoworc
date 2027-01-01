@@ -118,6 +118,17 @@ test("C.A.T's tab: Claude continues as before, another agent gets its own comman
   // The place the app lives may have spaces and quotes in it.
   const odd = leadTab({ agent: codex, instructions: "/Users/mia/herdr app's/mods/meoworc/coordinator.md", waiting: false });
   assert.match(odd.task, /^Read '\/Users\/mia\/herdr app'\\''s\/mods\/meoworc\/coordinator\.md' and follow it as your rules/);
+  // Windows: the other agent is given Git Bash's and PowerShell's form of unread.sh, and PowerShell's quotes.
+  const win = leadTab({ agent: codex, instructions: "C:/Users/mia/herdr app's/mods/meoworc/coordinator.md", waiting: true, windows: { sh: "C:/Program Files/Git/bin/sh.exe" } });
+  assert.equal(win.task, "Read 'C:/Users/mia/herdr app''s/mods/meoworc/coordinator.md' and follow it as your rules for this whole conversation. Then run sh unread.sh in Git Bash, or & 'C:/Program Files/Git/bin/sh.exe' './unread.sh' in PowerShell, and carry on from there.");
+  // Claude keeps its command; on Windows its Bash tool runs in Git Bash, and its PowerShell tool is denied.
+  const sameWin = { agent: claude, again: true, instructions: "C:/cfg/coordinator.md", programs: ["codex"], waiting: true, windows: { sh: "C:/Program Files/Git/bin/sh.exe" } };
+  assert.deepEqual(leadTab(sameWin).task, "Run sh unread.sh and carry on from there.");
+  const macSettings = JSON.parse(leadTab({ ...sameWin, windows: null }).argv[7]);
+  const winSettings = JSON.parse(leadTab(sameWin).argv[7]);
+  assert.deepEqual([macSettings.permissions.deny.includes("PowerShell"), macSettings.permissions.deny.includes("Bash(py *)")], [false, false]);
+  assert.deepEqual([winSettings.permissions.deny.includes("PowerShell"), winSettings.permissions.deny.includes("Bash(py)"), winSettings.permissions.deny.includes("Bash(py *)")], [true, true, true]);
+  assert.deepEqual(winSettings.permissions.allow, macSettings.permissions.allow);
   const argv = leadTab({ agent: claude, again: false, instructions: "/Users/mia/herdr app's/coordinator.md", programs: [], waiting: false }).argv;
   assert.equal(argv[argv.indexOf("--append-system-prompt-file") + 1], "/Users/mia/herdr app's/coordinator.md");
 });

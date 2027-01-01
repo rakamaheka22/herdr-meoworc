@@ -4,11 +4,12 @@ import { agentsFile, agentsText, harnessChange } from "./setup-model.js";
 import { makeActions } from "./actions.js";
 import { approvalOf, prepared, reportPath } from "./investigation-model.js";
 import { postComment, postPage } from "./jira.js";
-import { pickedFolder } from "./picked.js";
+import { pickedFolder, tidyPicked } from "./picked.js";
 import { localSpace } from "./model.js";
 import { postReply } from "./slack.js";
 import { services } from "./services.js";
-import { base, isFolder as folderAt, listFolder, obsidianList, openPath, parent, runShell, slash } from "./platform.js";
+import { base, isFolder as folderAt, listFolder, obsidianList, openPath, parent, platformKind, runShell, slash, windowsTools } from "./platform.js";
+import { briefLine, briefName, BRIEF_REFUSED, plainLine } from "./brief-model.js";
 
 const KEY = "meoworc.harness";
 const script = () => slash(`${appHome()}/mods/meoworc/harness.sh`);
@@ -91,11 +92,24 @@ export async function noteAgents(folder) {
   return known.map((a) => a.run[0]);
 }
 
+/** On Windows the first message goes through PowerShell, and through cmd.exe for an npm agent: it is
+ *  written to a file in the picked folder (private, removed after 7 days), and the tab gets one plain line. */
+async function withBrief(tab) {
+  if (platformKind() !== "windows" || !tab.task) return tab;
+  await tidyPicked(); // makes the folder private before the first file is made in it
+  const path = `${pickedFolder()}/${briefName(Date.now(), Math.random().toString(36).slice(2))}`;
+  await writeTextFile(path, `${tab.task}\n`, await readTextFile(path));
+  const line = briefLine(path);
+  if (!plainLine(line)) throw new Error(BRIEF_REFUSED);
+  return { ...tab, task: line };
+}
+
 /** Opens a tab on this computer and gives its terminal. Through the command, because run() does not say which it made. */
 export async function newLocalTab(tab) {
+  const ready = await withBrief(tab);
   const space = localSpace(spaces());
   const [action, where] = space ? ["tab.new", { space }] : ["space.new", { machine: "" }];
-  return JSON.parse(await command("herdr-app", ["do", action, JSON.stringify({ ...tab, ...where })])).terminal;
+  return JSON.parse(await command("herdr-app", ["do", action, JSON.stringify({ ...ready, ...where })])).terminal;
 }
 
 const archiveCard = (folder, card) => sh("archive", slash(folder), card);
@@ -205,6 +219,7 @@ export function cardActions() {
       save({ workers: [...running(at), ...Array.from({ length: n }, () => ({ place, at }))] });
       return Object.assign(() => save({ workers: running(Date.now()).filter((w) => w.place !== place) }), { place });
     },
+    windows: () => windowsTools(),
     newTab: async (tab, { place }) => {
       const terminal = await newLocalTab(tab);
       const list = running(Date.now()), taken = list.findIndex((w) => w.place === place);

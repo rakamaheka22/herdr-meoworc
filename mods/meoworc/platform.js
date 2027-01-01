@@ -15,6 +15,16 @@ function system() {
   return /^\/Users\//.test(h) ? "macos" : "linux";
 }
 
+/** "windows", "macos" or "linux". */
+export const platformKind = () => system();
+
+/** The shell the scripts run in, once looked for: Git for Windows' bin/sh.exe on Windows. */
+export const foundShell = () => shellPath || "sh";
+
+/** What a Windows message needs to write the commands an agent can run: the shell that was found.
+ *  Null elsewhere, so what is said on macOS stays as it was. */
+export const windowsTools = () => (system() === "windows" ? { sh: foundShell() } : null);
+
 /** A path as Git's sh and our checks read it on this system. */
 export const slash = (path) => slashed(path, system());
 export const parent = (path) => parentOf(path, system());
