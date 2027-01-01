@@ -8,7 +8,7 @@ import { pickedFolder, tidyPicked } from "./picked.js";
 import { localSpace } from "./model.js";
 import { postReply } from "./slack.js";
 import { services } from "./services.js";
-import { base, isFolder as folderAt, listFolder, obsidianList, openPath, parent, platformKind, runShell, slash, windowsTools } from "./platform.js";
+import { base, isFolder as folderAt, listFolder, obsidianList, openPath, parent, platformKind, preparePlatform, runShell, slash, windowsTools } from "./platform.js";
 import { briefLine, briefName, BRIEF_REFUSED, plainLine } from "./brief-model.js";
 
 const KEY = "meoworc.harness";
@@ -96,11 +96,11 @@ export async function noteAgents(folder) {
  *  written to a file in the picked folder (private, removed after 7 days), and the tab gets one plain line. */
 async function withBrief(tab) {
   if (platformKind() !== "windows" || !tab.task) return tab;
-  await tidyPicked(); // makes the folder private before the first file is made in it
   const path = `${pickedFolder()}/${briefName(Date.now(), Math.random().toString(36).slice(2))}`;
-  await writeTextFile(path, `${tab.task}\n`, await readTextFile(path));
   const line = briefLine(path);
-  if (!plainLine(line)) throw new Error(BRIEF_REFUSED);
+  if (!plainLine(line)) throw new Error(BRIEF_REFUSED); // a folder with &, %, ^ or a quote: nothing is written
+  await tidyPicked(); // makes the folder private before the first file is made in it
+  await writeTextFile(path, `${tab.task}\n`, await readTextFile(path));
   return { ...tab, task: line };
 }
 
@@ -219,7 +219,7 @@ export function cardActions() {
       save({ workers: [...running(at), ...Array.from({ length: n }, () => ({ place, at }))] });
       return Object.assign(() => save({ workers: running(Date.now()).filter((w) => w.place !== place) }), { place });
     },
-    windows: () => windowsTools(),
+    windows: async () => { await preparePlatform(); return windowsTools(); }, // the shell is named, so look for it first
     newTab: async (tab, { place }) => {
       const terminal = await newLocalTab(tab);
       const list = running(Date.now()), taken = list.findIndex((w) => w.place === place);

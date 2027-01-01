@@ -111,6 +111,15 @@ test("the brief is a private file, the tab gets one plain line, and the commands
   }
   const kept = readdirSync(join(harness, "Inbox", "Reports")).map((f) => readFileSync(join(harness, "Inbox", "Reports", f), "utf8"));
   assert.deepEqual(kept, ['Report from t5: web: done & "checked" 100% ^\nsecond line\n']);
-  assert.ok(!existsSync(join(workerFolder, "report.txt")), "the report file is removed once kept");
+  assert.equal(readFileSync(join(workerFolder, "report.txt"), "utf8"), 'web: done & "checked" 100% ^\nsecond line\n', "the report file is left as the worker wrote it");
   assert.match(readFileSync(join(harness, ".done"), "utf8"), new RegExp(` t5 ${card.replaceAll(".", "\\.")}\\n$`));
+});
+
+test("the Windows brief names the project folder for the report file, where the shell starts", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bento brief words "));
+  const message = await workerMessage(folder, { sh: BENTO });
+  assert.match(message, /write your report in a file of its own, such as report\.txt in your project folder \(where your shell starts\), then run:/);
+  assert.match(message, /write your question in a file of its own, such as report\.txt in your project folder \(where your shell starts\), then run:/);
+  assert.ok(!/in this folder/.test(message), "no second folder that could be read as the notes folder");
+  assert.ok(!/removed once kept/.test(message), "the file is not removed");
 });

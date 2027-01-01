@@ -52,13 +52,13 @@ You work for a coordinator. When all of your task is finished, tell it with:
   Git Bash: sh ${quoted(report)} done ${quoted(card.name)} ${card.workers.length} <<'REPORT'
 ${worker.name}: what you did and how you checked it
 REPORT
-  PowerShell: write your report in a file of its own, such as report.txt in this folder, then run (it is removed once kept):
+  PowerShell: write your report in a file of its own, such as report.txt in your project folder (where your shell starts), then run:
   & ${psQuoted(sh)} ${psQuoted(report)} done ${psQuoted(card.name)} ${card.workers.length} --file 'report.txt'
 When something stops you, or you need a decision you should not make alone, ask it with:
   Git Bash: sh ${quoted(report)} <<'REPORT'
 ${worker.name}: what you need
 REPORT
-  PowerShell: write your question in a file of its own, such as report.txt in this folder, then run (it is removed once kept):
+  PowerShell: write your question in a file of its own, such as report.txt in your project folder (where your shell starts), then run:
   & ${psQuoted(sh)} ${psQuoted(report)} --file 'report.txt'
 Then wait. Do not write in ${folder} yourself${worker.writes ? ", except for that report" : ""}.`;
 }
@@ -156,7 +156,7 @@ export function makeActions(io) {
       check(); // again, and with nothing awaited before the places are taken: another plan may have started
       const release = io.reserve(card.workers.length);
       const opened = [], failed = [];
-      const windows = typeof io.windows === "function" ? io.windows() : (io.windows ?? null);
+      const windows = typeof io.windows === "function" ? await io.windows() : (io.windows ?? null);
       let reason = "", marked;
       try {
         await close(shown, (t) => (marked = withStarted(t, io.now())));

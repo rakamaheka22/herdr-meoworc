@@ -2,8 +2,8 @@
 // npm through cmd.exe, which reads &, % and ^ as commands. So the brief is written to a file and the
 // agent gets one plain line that says to read it. No imports, so Node can test it.
 
-/** Plain enough for PowerShell and for cmd.exe: no command signs, no quotes, one line. */
-export const plainLine = (text) => typeof text === "string" && text.length > 0 && !/[&%^"<>\r\n]/.test(text);
+/** Plain enough for PowerShell and for cmd.exe: no command signs, no quotes (also '), one line. */
+export const plainLine = (text) => typeof text === "string" && text.length > 0 && !/[&%^"'<>\r\n]/.test(text);
 
 export const briefLine = (path) => `Read the brief at ${path} and follow it.`;
 

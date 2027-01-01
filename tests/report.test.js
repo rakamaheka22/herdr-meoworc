@@ -61,21 +61,32 @@ test("two reports in one second are both kept", () => {
 });
 test("an empty report is refused", () => assert.notEqual(setup("idle").run("report.sh", " ").status, 0));
 
-test("a report can be read from a file, for PowerShell that has no heredoc, and the file goes once kept", () => {
+test("a report can be read from a file, for PowerShell that has no heredoc, and the file is left as written", () => {
   const s = setup("idle"), file = join(s.dir, "..", "report.txt");
   writeFileSync(file, `${text}\n`);
   const r = s.run("report.sh", "done", "c.md", "2", "--file", file);
+  assert.notEqual(r.status, 0); // no such card yet
+  assert.ok(existsSync(file), "a refused report leaves the file alone");
   // The card is made first so that "done" has one to note.
   writeFileSync(join(s.dir, "Inbox", "c.md"), "---\nkind: plan\ntitle: \"x\"\n---\n");
   const kept = s.run("report.sh", "done", "c.md", "2", "--file", file);
   assert.equal(kept.status, 0, kept.stderr);
   assert.deepEqual(s.kept(), [`Report from t5: ${text}\n`]);
-  assert.ok(!existsSync(file), "the file is removed once kept");
+  assert.equal(readFileSync(file, "utf8"), `${text}\n`, "the file is never deleted: a wrong path in the vault would lose a note");
   for (const args of [["--file"], ["--file", join(s.dir, "nope.txt")], ["--file", file, "more"]]) assert.notEqual(s.run("report.sh", ...args).status, 0, args.join(" "));
   writeFileSync(file, "  \n");
   assert.notEqual(s.run("report.sh", "--file", file).status, 0); // empty text is refused as before
   writeFileSync(file, "kept when not empty\n");
   assert.equal(s.run("report.sh", "--file", file).status, 0);
+  assert.ok(existsSync(file));
+});
+
+test("words after done are ignored as they were before, not taken as the report", () => {
+  const s = setup("idle");
+  writeFileSync(join(s.dir, "Inbox", "c.md"), "---\nkind: plan\ntitle: \"x\"\n---\n");
+  const r = s.run("report.sh", "done", "c.md", "2", "extra");
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(s.kept(), []);
 });
 test("a message can be read from a file too", () => {
   const s = setup("idle"), file = join(s.dir, "..", "message.txt");

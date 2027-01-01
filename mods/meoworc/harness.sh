@@ -24,7 +24,7 @@ full_path() {
 
 # Git Bash's chmod does not stop another user; on Windows only the person, SYSTEM and Administrators may read it.
 private_folder() {
-  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) chmod 700 "$1"; return ;; esac
+  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) chmod 700 "$1" 2> /dev/null || true; return ;; esac
   # Windows' own programs: Git's whoami knows no /user and would be found first on PATH.
   sys=$(cygpath -u "${SystemRoot:-C:/Windows}" 2> /dev/null || printf '%s' /c/Windows)
   sid=$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$sys/System32/whoami.exe" /user /fo csv /nh 2> /dev/null | sed -n 's/.*\(S-[0-9][0-9-]*\).*/\1/p')
@@ -84,7 +84,7 @@ tidy)
     *//* | */../* | */.. | */./* | */.) fail 1 "That is not the folder for picked entries." ;;
   esac
   mkdir -p "$dir"
-  private_folder "$dir" || fail 1 "That is not the folder for picked entries."
+  private_folder "$dir" || fail 1 "The folder for picked entries could not be given rights for you only. Check the folder and its disk."
   find "$dir" -maxdepth 1 -type f -name '*.md' -mtime +7 -exec rm -f {} +
   ;;
 coordinator)
