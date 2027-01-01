@@ -37,7 +37,7 @@ export class AgentsCard {
       .hover((s) => s.bg(C.soft)).on_click(() => openWorker(r))
       .accessibility_label([r.name, STATUS[r.status]?.[0], r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
-      .child(r.address ?? r.terminal ? face(r.address ?? r.terminal, r, 48)
+      .child(r.address ?? r.terminal ? face(r.address ?? r.terminal, r, 48, { name: r.name })
         : h_flex().size(48).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 20, C.card)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).text_size(13).font_medium().truncate().child(r.name)).child(statusBadge(r.status)))
@@ -113,7 +113,7 @@ export class TerminalHead {
       run("agent.focus", { terminal: agent.address });
     };
     return row
-      .child(face(agent.address, agent.program, 40))
+      .child(face(agent.address, agent.program, 40, { name: agent.pane_name ?? agent.program?.name, agent: agent.program?.name }))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(known?.task ?? agent.space_name))
       .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))

@@ -10,7 +10,7 @@ opens for each project in the plan. Workers use OpenCode by default unless you a
 as Claude Code, Codex or Antigravity: any agent that Herdr knows and that is installed works, and one plan
 can mix them. Workers report back to it, and it puts what only you can decide into the Inbox.
 
-The setup opens by itself the first time, and again from **Setup** in the sidebar. It asks where the notes
+The setup opens by itself the first time, and again from the **Setup** icon button in the footer card of the sidebar. It asks where the notes
 go: `~/Meoworc` unless you pick a vault or another folder. (Earlier versions used a vault and `AI Harness`;
 a folder that is already set up is shown as the current one and is never moved or renamed.) The folder holds:
 
@@ -207,7 +207,7 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
   lavender, with six swatches each, a hex box and a live example; Back to the original colours, Cancel and Save.
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
-  folded state is kept across restarts. **New space** at the bottom opens Herdr's folder picker and starts a space in
+  folded state is kept across restarts. **New space** (beside **New worker**) opens Herdr's folder picker and starts a space in
   that folder on this computer; Cancel makes nothing.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
 - Made and tested on macOS. On Linux and Windows the layout does not draw window buttons yet.

@@ -176,7 +176,7 @@ export class WorkerPanel {
     const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.main : C.soft).text_color(this.to === to ? C.mainInk : C.charcoal).text_size(12).font_medium().cursor_pointer()
       .accessibility_label(`Write to ${label}`).on_click((_e, cx) => this.address(to, cx)).child(label);
     return v_flex().w(360).flex_none().min_h(0).p(16).gap(12).rounded(22).bg(C.card)
-      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48))
+      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48, { name: row.name }))
         .child(v_flex().flex_1().min_w(0).gap(1).child(div().truncate().text_size(16).font_semibold().child(row.name))
           .when(Boolean(row.task), (el) => el.child(div().id("panel-task").truncate().text_size(12.5).text_color(C.label).tooltip(row.task ?? "").child(row.task ?? ""))))
         .child(statusBadge(row.status))
