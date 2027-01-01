@@ -108,7 +108,8 @@ export function privateRights(path, posixMode) {
   const sid = currentSid(), trustees = windowsTrustees(path);
   if (!sid || !trustees || !trustees.length) return false;
   const me = sid.toUpperCase(), mine = me.endsWith("-500") ? [me, "LA"] : [me]; // the built-in Administrator is LA in SDDL
-  const allowed = new Set([...mine, "SY", "S-1-5-18", "BA", "S-1-5-32-544"]);
+  // OW (Owner Rights) only ever applies to the owner, which is the person.
+  const allowed = new Set([...mine, "SY", "S-1-5-18", "BA", "S-1-5-32-544", "OW", "S-1-3-4"]);
   if (!trustees.every((t) => allowed.has(t))) return false;
   const has = (...names) => names.some((n) => trustees.includes(n));
   return has(...mine) && has("SY", "S-1-5-18") && has("BA", "S-1-5-32-544");

@@ -105,9 +105,10 @@ def _windows_private(path, folder):
     if not trustees:
         return False
     # In SDDL the built-in Administrator (-500) is written LA, not its SID.
+    # OW (Owner Rights) is no one else: it only ever applies to whoever owns the file, which is the person.
     me = sid.upper()
     aliases = [me] + (["LA"] if me.endswith("-500") else [])
-    allowed = {*aliases, "S-1-5-18", "SY", "S-1-5-32-544", "BA"}
+    allowed = {*aliases, "S-1-5-18", "SY", "S-1-5-32-544", "BA", "OW", "S-1-3-4"}
     if any(t not in allowed for t in trustees):
         return False
     has = lambda *names: any(n in trustees for n in names)
