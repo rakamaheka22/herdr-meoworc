@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh } from "./helpers.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const MARKER = "mods/meoworc/.installed-by-meoworc";
@@ -19,8 +19,7 @@ function herdrHome() {
 // Every run gets a temporary HOME and XDG_CONFIG_HOME, so nothing ever looks at the person's own config.
 const sandboxFor = () => mkdtempSync(join(tmpdir(), "bento home "));
 const runEnv = (home, args = [], source = repo, sandbox = sandboxFor(), env = {}) =>
-  spawnSync("sh", [join(source, "install.sh"), ...args], {
-    encoding: "utf8",
+  sh([join(source, "install.sh"), ...args], {
     env: { ...process.env, HOME: sandbox, XDG_CONFIG_HOME: join(sandbox, ".config"), ...(home === undefined ? {} : { HERDR_APP_HOME: home }), ...env },
   });
 const run = (home, args = [], source = repo) => runEnv(home, args, source);
@@ -116,7 +115,7 @@ test("the coordinator's files arrive, and uninstall leaves the notes in the vaul
   mkdirSync(vault);
   assert.equal(run(home).status, 0);
   for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
-  assert.equal(spawnSync("sh", [join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
+  assert.equal(sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
   const choice = JSON.stringify({ layout: "main", "meoworc.harness": { folder: join(vault, "AI Harness") } });
   writeFileSync(join(home, "shared.json"), choice);

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh as runSh, withPath } from "./helpers.mjs";
 import { coordinatorArgs } from "../mods/meoworc/coordinator-args.js";
 
 const harness = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
@@ -29,11 +29,11 @@ case "$1 $2" in
 esac
 `);
   chmodSync(join(bin, "hc"), 0o755);
-  assert.equal(spawnSync("sh", [harness, "init", root, "It's $HOME"]).status, 0);
+  assert.equal(runSh([harness, "init", root, "It's $HOME"]).status, 0);
   const dir = join(root, "It's $HOME");
   if (coordinator) writeFileSync(join(dir, ".coordinator"), `${coordinator}\n`);
   const run = (script, ...args) => pipe(script, undefined, ...args);
-  const pipe = (script, input, ...args) => spawnSync("sh", [join(dir, script), ...args], { input, encoding: "utf8", cwd: tmpdir(), env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LOG: log, HC_TERMINAL_ID: "t5" } });
+  const pipe = (script, input, ...args) => runSh([join(dir, script), ...args], { input, cwd: tmpdir(), env: { ...process.env, PATH: withPath(bin), LOG: log, HC_TERMINAL_ID: "t5" } });
   return { dir, run, pipe, sent: () => (existsSync(log) ? readFileSync(log, "utf8") : null), kept: () => readdirSync(join(dir, "Inbox/Reports")).map((f) => readFileSync(join(dir, "Inbox/Reports", f), "utf8")) };
 }
 
@@ -79,7 +79,7 @@ test("unread prints what was kept once, and keeps the files", () => {
 
 test("a second init brings the scripts up to date", () => {
   const s = setup("idle"); writeFileSync(join(s.dir, "tell.sh"), "old");
-  spawnSync("sh", [harness, "init", join(s.dir, ".."), "It's $HOME"]);
+  runSh([harness, "init", join(s.dir, ".."), "It's $HOME"]);
   assert.match(readFileSync(join(s.dir, "tell.sh"), "utf8"), /hc send/);
 });
 
@@ -181,7 +181,7 @@ test("one worker's reports are found, read or not, and nobody else's", () => {
   for (let i = 0; i < 12; i++) put(i % 2 ? "Archive" : "Reports", i, `Report from t5: number ${i}\n`);
   put("Archive", 50, "Report from t55: other\n"); put("Archive", 51, "Inbox answer to x\n  Report from t5: quoted\n");
   writeFileSync(join(s.dir, "Inbox/Archive/2026-01-01-1200-plan.md"), "Report from t5: a card\n");
-  const list = (address) => spawnSync("sh", [fileURLToPath(new URL("../mods/meoworc/reports.sh", import.meta.url)), s.dir, address], { encoding: "utf8" });
+  const list = (address) => runSh([fileURLToPath(new URL("../mods/meoworc/reports.sh", import.meta.url)), s.dir, address]);
   const found = list("t5").stdout.trim().split("\n");
   assert.equal(found.length, 10);
   assert.equal(found[0], `Reports/${at}-001.md`); assert.equal(found[1], `Archive/${at - 1}-001.md`);

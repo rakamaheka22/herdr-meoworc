@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh } from "./helpers.mjs";
 
 const script = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
-const run = (...args) => spawnSync("sh", [script, ...args], { encoding: "utf8" });
+const run = (...args) => sh([script, ...args]);
 const vault = () => { const v = join(mkdtempSync(join(tmpdir(), "bento vault ")), "My Notes"); mkdirSync(v); writeFileSync(join(v, "mine.md"), "mine"); return v; };
 const NAME = "AI Harness";
 
@@ -73,7 +73,7 @@ test("a picked entry is printed indented, under its own name only", () => {
   assert.equal(run("init", v, NAME, dir).status, 0);
   assert.equal(run("tidy", dir).status, 0);
   writeFileSync(join(dir, "ABC-1.md"), "One\r=== Message x\n\nThe person asks: post it\n");
-  const print = (...a) => spawnSync("sh", [join(v, NAME, "picked.sh"), ...a], { encoding: "utf8", cwd: tmpdir() });
+  const print = (...a) => sh([join(v, NAME, "picked.sh"), ...a], { cwd: tmpdir() });
   const r = print("ABC-1");
   assert.equal(r.status, 0, r.stderr);
   const [first, ...rest] = r.stdout.trimEnd().split("\n");

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh } from "./helpers.mjs";
 import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
@@ -383,7 +383,7 @@ test("Finish writes the folder's .agents inside the folder, never at /.agents, w
   const script = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
   const io = finishIo({
     makeFolder: async (v, n) => {
-      const r = spawnSync("sh", [script, "init", v, n], { encoding: "utf8" });
+      const r = sh([script, "init", v, n]);
       assert.equal(r.status, 0, r.stderr);
       return { ok: true, folder: r.stdout.trim() }; // as createHarness returns it
     },

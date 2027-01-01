@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { WIN, python, removeFile, withPath } from "./helpers.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/keys.py", import.meta.url));
-const PY = spawnSync("which", ["python3"], { encoding: "utf8" }).stdout.trim();
 const TOKEN = "tok-very-secret-1", SLACK_TOKEN = "xoxp-made-up-for-tests";
 const root = () => mkdtempSync(join(tmpdir(), "bento keys "));
 const mode = (path) => statSync(path).mode & 0o777;
 
 function keys(args, { home = root(), path = process.env.PATH } = {}) {
-  const r = spawnSync(PY, [helper, ...args], { encoding: "utf8", env: { PATH: path, HOME: home, XDG_CONFIG_HOME: home } });
+  const r = python([helper, ...args], { env: { PATH: path, HOME: home, XDG_CONFIG_HOME: home } });
   assert.equal(r.stderr, "");
   for (const secret of [TOKEN, SLACK_TOKEN]) assert.ok(!r.stdout.includes(secret), "a token shows");
   return { home, ...JSON.parse(r.stdout) };
@@ -30,6 +29,7 @@ function bin(home, name) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n");
   chmodSync(join(dir, name), 0o755);
+  if (WIN) writeFileSync(join(dir, `${name}.cmd`), "@exit /b 0\r\n"); // which() looks by PATHEXT
   return dir;
 }
 
@@ -37,7 +37,7 @@ test("status: a new user has nothing, and the tools are said", () => {
   const home = root(), empty = bin(home, "nothing");
   const a = keys(["status"], { home, path: empty });
   assert.deepEqual([a.ok, a.jira, a.slack, a.words, a.tools], [true, null, null, false, { uvx: false }]);
-  const withUvx = keys(["status"], { home, path: `${bin(home, "uvx")}:${process.env.PATH}` });
+  const withUvx = keys(["status"], { home, path: withPath(bin(home, "uvx")) });
   assert.equal(withUvx.tools.uvx, true);
 });
 
@@ -151,7 +151,7 @@ test("slack keep merges over the saved settings, and a token file that cannot be
   writeFileSync(other, "{}");
   keys(["draft", "jira"], { home });
   const link = join(folder(home), "jira.draft.json");
-  spawnSync("rm", ["-f", link]);
+  removeFile(link);
   symlinkSync("/dev/null", link);
   const r = keys(["keep", "jira"], { home });
   assert.deepEqual([r.ok, r.problem], [false, "private"]);

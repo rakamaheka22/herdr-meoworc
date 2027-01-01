@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { pythonSpawn, removeFile } from "./helpers.mjs";
 import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/meoworc/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
 
@@ -24,7 +24,7 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
   mkdirSync(dir);
   if (config !== null) writeFileSync(join(dir, "config.json"), typeof config === "string" ? config : JSON.stringify(config));
   if (env !== null) writeFileSync(join(dir, ".env"), env);
-  const child = spawn("python3", [helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: address ?? fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+  const child = pythonSpawn([helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: address ?? fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
@@ -33,7 +33,6 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
   assert.equal(err, "");
   return { answer: JSON.parse(out), calls: fake.calls, home };
 }
-const PY = spawnSync("which", ["python3"], { encoding: "utf8" }).stdout.trim();
 const OWN_TOKEN = "xoxp-own-made-up-3", NEW_TOKEN = "xoxp-new-made-up-4";
 
 /** Runs slack.py with the person's own slack.json (and maybe a draft) instead of slack-watch. */
@@ -54,7 +53,7 @@ async function slackOwn(args, { home: given, own, draft, draftMode = 0o600, answ
     chmodSync(join(dir, "slack.draft.json"), draftMode);
   }
   try {
-    const child = spawn(PY, [helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+    const child = pythonSpawn([helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
     let out = "", err = "";
     child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
     await new Promise((done) => child.on("close", done));
@@ -273,7 +272,7 @@ test("test reads the draft over the saved file, keeps the saved token, and makes
   assert.equal(statSync(join(r.dir, "slack.draft.json")).mode & 0o777, 0o600);
   // A draft that cannot be made private is removed and named.
   const link = join(r.dir, "slack.draft.json");
-  spawnSync("rm", ["-f", link]);
+  removeFile(link);
   symlinkSync("/dev/null", link);
   const bad = await slackOwn(["test"], { home: r.home, answers: WHO });
   assert.equal(bad.answer.problem, "private");

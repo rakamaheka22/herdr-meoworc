@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sh as runSh } from "./helpers.mjs";
 import { address, extras, keyFields, pageSize, ring, servers, shortAddress, steady } from "../mods/meoworc/preview-model.js";
 
 const key = (k, m = {}, char) => ({ key: k, key_char: char, modifiers: { alt: false, control: false, platform: false, shift: false, ...m } });
@@ -101,7 +101,7 @@ s.listen(0, "127.0.0.1", () => writeFileSync(dir + "/DevToolsActivePort", s.addr
 setTimeout(() => process.exit(), 20000);`);
   writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${join(home, "browser.mjs")}" "$@"\n`);
   chmodSync(bin, 0o755);
-  return { dir, run: (...a) => spawnSync("sh", [sh, ...a], { encoding: "utf8", env: { ...process.env, PREVIEW_BROWSER: bin } }) };
+  return { dir, run: (...a) => runSh([sh, ...a], { env: { ...process.env, PREVIEW_BROWSER: bin } }) };
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
