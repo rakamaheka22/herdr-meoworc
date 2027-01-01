@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, home, shared, window } from "herdr";
+import { checking, home, knownAgents, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
 import { byAge, inboxItems, sendText, withWords } from "./cards-model.js";
@@ -22,7 +22,7 @@ import { newest, readSummary, summaryName, summaryState } from "./summary-model.
 import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slack.js";
 import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
-import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, tag, TextBox, waiting, waitingPart } from "./ui.js";
+import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, startSteps, tag, TextBox, waiting, waitingPart } from "./ui.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
@@ -67,6 +67,12 @@ export class InboxPage extends Sized {
     this.task = new TextBox(`Give ${LEAD} a task`, (cx) => this.give(cx));
     cx.timer.every(5000, (cx) => { if (this.items?.some((i) => i.sending)) cx.notify(); }); // its buttons come back after a while
     this.hold = new Hold(cx, () => page() === "inbox", [this.box, this.task, this.rca.space]);
+    this.setupAgents = null; // whether any agent is installed, for the starting steps
+    cx.spawn(async (cx) => {
+      if (checking()) return;
+      this.setupAgents = await knownAgents().catch(() => []);
+      cx.notify();
+    });
     cx.timer.every(300, (cx) => this.look(cx));
     cx.timer.every(2000, (cx) => this.readSummary(cx));
   }
@@ -464,8 +470,14 @@ export class InboxPage extends Sized {
         : shown.length || choice.item
         ? splitView({ id: "inbox", choice, width: this.size?.width, items: shown, row: (i, on) => this.row(i, on, now), open: (i) => this.detail(i, now) })
         : v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)
-          .child(div().text_size(18).font_medium().child(quiet[0]))
-          .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
-          .when(!needsSetup, (el) => el.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() })))));
+          .when(!needsSetup && Boolean(harness()) && !harness().met && this.setupAgents !== null, (el) => el.child(startSteps({
+            mode: "inbox",
+            install: !this.setupAgents.some((a) => a.installed),
+            onOpen: () => openCoordinator(),
+          })))
+          .when(needsSetup || !harness() || harness().met || this.setupAgents === null, (el) => el
+            .child(div().text_size(18).font_medium().child(quiet[0]))
+            .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
+            .when(!needsSetup, (el2) => el2.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() }))))));
   }
 }

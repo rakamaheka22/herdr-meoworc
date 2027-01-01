@@ -4,11 +4,12 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { chosenAgent, closedChoices, draftOf, finishSteps, folderChoice, folderToMake, missingFor, removeStep, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { chosenAgent, closedChoices, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, serviceOn, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
-import { openLink, pill } from "./ui.js";
+import { openLink, pill, startSteps, TextBox } from "./ui.js";
+import { ask, openCoordinator } from "./coordinator.js";
 
 const STEPS = ["folder", "agents", "jira", "slack"];
 const TITLES = { folder: "Folder", agents: "Agents", jira: "Jira", slack: "Slack" };
@@ -43,6 +44,9 @@ export class Setup {
     this.error = "";
     this.state = { activity: null, closed: false, finished: false };
     this.task = null;
+    this.after = null; // "start" | "install" after the first Finish; null before
+    this.startError = "";
+    this.busySend = false;
     this.hadFolder = Boolean(harness()?.folder); // taken when the dialog opens
     this.currentFolder = harness()?.folder ?? null;
     this.folderLocked = false;
@@ -66,6 +70,7 @@ export class Setup {
     this.slackToken = InputState.new({ value: "", placeholder: "xoxp-…" });
     this.slackToken.set_masked(true);
     this.slackWords = InputState.new({ value: "", placeholder: "Words to watch for, separated by commas" });
+    this.firstBox = new TextBox("What should C.A.T do first?", (cx) => this.sendFirst(cx));
     for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords, this.folderName]) state.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
     if (checking()) return;
     cx.spawn(async (cx) => {
@@ -230,11 +235,38 @@ export class Setup {
       this.clearInputs(); // the typed keys are no longer needed in the inputs
       await findServices(); // nothing waits for a restart
       this.state = setupStep(this.state, "done");
-      closeOverlay(props().overlay);
+      const anyInstalled = this.known.some((a) => a.installed);
+      const after = endsWith(this.hadFolder, anyInstalled ? (this.lead ?? "agent") : null);
+      if (this.state.closed || after === "close") { closeOverlay(props().overlay); return; }
+      this.after = after; // after the first setup: show how to start with C.A.T
+      this.startError = "";
     } finally {
       this.state = setupStep(this.state, "end");
       cx.notify();
     }
+  }
+
+  /** "Send and open C.A.T": saves what the person wrote first, then opens C.A.T; an empty box only opens it. */
+  sendFirst(cx) {
+    if (this.busySend) return;
+    this.busySend = true;
+    this.startError = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await sendStart(this.firstBox.value, { ask });
+      if (!r.sent) { this.startError = r.problem; this.busySend = false; cx.notify(); return; } // the text stays
+      this.firstBox.value = "";
+      this.busySend = false;
+      this.later();
+      await openCoordinator();
+    });
+  }
+
+  /** Closes the closing screen without opening C.A.T. */
+  later() {
+    this.state = setupStep(this.state, "close");
+    this.clearInputs();
+    closeOverlay(props().overlay);
   }
 
   choice(id, text, sub, on, onClick) {
@@ -385,6 +417,16 @@ export class Setup {
   }
 
   render(cx) {
+    if (this.after) {
+      this.firstBox.typing.begin();
+      return v_flex().size_full().min_h(0).p(22).gap(12).rounded(22).bg(C.card).text_color(C.charcoal)
+        .child(v_flex().id("setup-body").flex_1().min_h(0).overflow_y_scrollbar().mode("hover")
+          .child(startSteps({
+            mode: "after", box: this.firstBox, error: this.startError, busy: this.busySend, install: this.after === "install",
+            onSend: (_e, cx) => cx.spawn(async (cx) => this.sendFirst(cx)),
+            onLater: () => this.later(),
+          })));
+    }
     const step = STEPS[this.step];
     const body = step === "folder" ? this.folderStep(cx) : step === "agents" ? this.agentsStep(cx) : step === "jira" ? this.jiraStep(cx) : this.slackStep(cx);
     const last = this.step === STEPS.length - 1;
