@@ -591,11 +591,17 @@ export class Setup {
       .child(seg("No", state === "off", false)).child(seg("Yes", state === "on", true));
   }
 
-  /** The Test button: while the other service is being tested it looks disabled, says why in a tooltip, and a
-   *  press is answered with that sentence (never silently ignored). */
+  /** The Test button: while a Finish runs it is locked (no on_click, looks disabled, a tooltip why); while the
+   *  other service is being tested it looks disabled, says why in a tooltip, and a press is answered with that
+   *  sentence (never silently ignored). */
   testButton(service) {
+    const label = this.testing[service] ? "Testing…" : "Test";
+    if (this.finishing()) {
+      return pill(`${service}-test`, label, { bg: C.soft, fg: C.charcoal, height: 34 })
+        .opacity(0.45).tooltip("Finish is running. Wait for it to finish.");
+    }
     const other = this.otherTesting(service);
-    const el = pill(`${service}-test`, this.testing[service] ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test(service, cx)) });
+    const el = pill(`${service}-test`, label, { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test(service, cx)) });
     return other ? el.opacity(0.45).tooltip(`${TITLES[this.active.service]} is being tested. Wait for it to finish.`) : el;
   }
 

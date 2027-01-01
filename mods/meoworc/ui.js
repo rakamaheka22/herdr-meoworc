@@ -38,12 +38,14 @@ export function statusBadge(status, { dark } = {}) {
 }
 
 export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick, pad = 14, gap = 10, text = 13.5 }) {
-  return h_flex().id(id).h(height).px(pad).gap(gap).items_center().rounded_full().bg(bg).text_color(fg)
-    .text_size(text).font_medium().cursor_pointer().hover((s) => s.bg(hover ?? bg)).accessibility_label(label)
-    .on_mouse_down("left", stop).on_click(onClick)
-    .when(Boolean(glyph), (el) => el.child(icon(glyph, 17, fg)))
+  const el = h_flex().id(id).h(height).px(pad).gap(gap).items_center().rounded_full().bg(bg).text_color(fg)
+    .text_size(text).font_medium().accessibility_label(label)
+    .on_mouse_down("left", stop)
+    .when(Boolean(glyph), (el2) => el2.child(icon(glyph, 17, fg)))
     .child(div().flex_1().min_w(0).truncate().child(label))
-    .when(count > 0, (el) => el.child(badge(count)));
+    .when(count > 0, (el2) => el2.child(badge(count)));
+  // Herdr throws when on_click gets anything but a function: a resting pill gets no on_click at all.
+  return typeof onClick === "function" ? el.cursor_pointer().hover((s) => s.bg(hover ?? bg)).on_click(onClick) : el;
 }
 
 export const iconCircle = (name, { dark } = {}) =>
@@ -87,7 +89,8 @@ export function newWorker() {
 /** One choice of a row of filters. */
 export const filterPill = (id, label, count, on, onClick) =>
   h_flex().id(id).h(34).px(14).flex_none().items_center().rounded_full().bg(on ? C.charcoal : C.card).text_color(on ? C.card : C.charcoal)
-    .text_size(13).font_medium().cursor_pointer().accessibility_label(count === null ? label : `${label}, ${count}`).on_click(onClick).gap(7).child(label)
+    .text_size(13).font_medium().accessibility_label(count === null ? label : `${label}, ${count}`).gap(7).child(label)
+    .when(typeof onClick === "function", (el) => el.cursor_pointer().on_click(onClick))
     .when(Boolean(count), (el) => el.mr(0).pr(8).child(badge(count)));
 
 /** A small button on a card. Without `onClick` it rests. `whole`: a long label takes more lines, for words that
