@@ -54,11 +54,11 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |
 | An Obsidian vault, or any folder | optional: C.A.T's notes and the Inbox; the default is `~/Meoworc` |
 
-Made and tested on macOS. It may work on Linux and Windows, but the layout does not draw window buttons there yet.
+Made and tested on macOS. It may work on Linux, but the layout does not draw window buttons there yet. Windows is not supported yet.
 
 ## Installation
 
-**The easy way:** copy this prompt into your coding agent, such as Claude Code, Codex or OpenCode. Herdr must have been opened once first.
+**The easy way (macOS):** copy this prompt into your coding agent, such as Claude Code, Codex or OpenCode. Herdr must have been opened once first.
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/rakamaheka22/herdr-meoworc
