@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Setup: the feedback box counts 1000 characters (an emoji counts as one) and keeps one whole at the limit; Open on GitHub no longer stops on a stored half emoji, and with no window the note says unknown instead of macos.
 - Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
 
 ### Changed

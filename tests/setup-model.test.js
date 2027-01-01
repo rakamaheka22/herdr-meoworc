@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { VERSION } from "../mods/meoworc/version.js";
+import { FEEDBACK_EMPTY, FEEDBACK_FAILED, FEEDBACK_TEXT_MAX, FEEDBACK_TOO_LONG, FEEDBACK_URL, FEEDBACK_URL_MAX, feedbackTitle, feedbackUrl } from "../mods/meoworc/setup-model.js";
 import { agentsFile, agentsState, agentsText, applyFound, autoOpen, switchState, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
@@ -511,6 +513,67 @@ test("finishSteps leaves an unknown service unknown: not dropped, and not saved 
   const two = finishIo();
   await finishSteps({ folder: { vault: "/home/mia", name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: true, fields: {} }, slack: { on: null, fields: {} } }, two);
   assert.deepEqual(two.saved, { lead: "claude", worker: "opencode", jira: true, closed: true });
+});
+
+test("feedback for a service someone does not use opens a new GitHub issue, with nothing else in it", () => {
+  assert.equal(VERSION, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version); // the mod and package agree
+  assert.equal(FEEDBACK_URL, "https://github.com/rakamaheka22/herdr-meoworc/issues/new");
+  assert.deepEqual([feedbackTitle("jira"), feedbackTitle("slack")], ["Feedback: another service than Jira", "Feedback: another service than Slack"]);
+  const text = 'Linear & Trello #1 100% "quoted" and \'single\' é 語\nsecond line &body=evil&title=x';
+  const { url } = feedbackUrl({ service: "jira", text, version: "1.1.0", system: "macos", folder: "/Users/mia/code/shop", name: "mia", agent: "claude", account: "me@example.com" });
+  assert.ok(url.startsWith(`${FEEDBACK_URL}?`));
+  // Exactly two parameters, whatever the text holds: it cannot add or change one.
+  assert.equal(url.split("&").length, 2);
+  assert.ok(!url.includes("#"));
+  assert.deepEqual([...new URL(url).searchParams.keys()], ["title", "body"]);
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("title"), "Feedback: another service than Jira");
+  assert.equal(parsed.searchParams.get("body"), `${text}\n\nMeoworc 1.1.0 on macos`);
+  // The special signs are encoded, so they arrive as written.
+  for (const enc of ["%26", "%23", "%25", "%22", "%27", "%C3%A9", "%E8%AA%9E", "%0A"]) assert.ok(url.includes(enc), enc);
+  // No folder, name, agent, account or key goes along, even when handed in.
+  for (const extra of ["/Users/mia", "www.example.com", "claude", "shop"]) assert.ok(!url.includes(extra), extra);
+  assert.equal(new URL(feedbackUrl({ service: "slack", text: "Teams", version: "1.1.0", system: "windows" }).url).searchParams.get("title"), "Feedback: another service than Slack");
+  assert.match(new URL(feedbackUrl({ service: "slack", text: "Teams", version: "1.1.0", system: "windows" }).url).searchParams.get("body"), /Meoworc 1\.1\.0 on windows$/);
+  assert.match(new URL(feedbackUrl({ service: "jira", text: "x", version: "1.1.0", system: "linux" }).url).searchParams.get("body"), /on linux$/);
+  assert.match(new URL(feedbackUrl({ service: "jira", text: "x", version: "1.1.0", system: "beos" }).url).searchParams.get("body"), /on unknown$/);
+});
+
+test("feedback is refused when empty or too long, and never cut to fit", () => {
+  for (const none of ["", "   ", "\n\t", null, undefined]) {
+    const r = feedbackUrl({ service: "jira", text: none, version: "1.1.0", system: "macos" });
+    assert.deepEqual(r, { problem: FEEDBACK_EMPTY });
+    assert.equal(FEEDBACK_EMPTY, "Write what you use first.");
+  }
+  // 1000 characters fit; 1001 do not, and no address with a silently cut text comes back.
+  const most = "a".repeat(FEEDBACK_TEXT_MAX);
+  const ok = feedbackUrl({ service: "jira", text: most, version: "1.1.0", system: "macos" });
+  assert.ok(ok.url.length <= FEEDBACK_URL_MAX, `${ok.url.length}`);
+  assert.equal(new URL(ok.url).searchParams.get("body"), `${most}\n\nMeoworc 1.1.0 on macos`);
+  const over = feedbackUrl({ service: "jira", text: "a".repeat(FEEDBACK_TEXT_MAX + 1), version: "1.1.0", system: "macos" });
+  assert.deepEqual(over, { problem: FEEDBACK_TOO_LONG });
+  // Letters that grow when encoded can push the whole address past 6000 before the text box's limit.
+  const wide = "語".repeat(700);
+  assert.ok(wide.length < FEEDBACK_TEXT_MAX);
+  assert.equal(encodeURIComponent(wide).length > FEEDBACK_URL_MAX, true);
+  assert.deepEqual(feedbackUrl({ service: "slack", text: wide, version: "1.1.0", system: "linux" }), { problem: FEEDBACK_TOO_LONG });
+  assert.match(FEEDBACK_TOO_LONG, /too long/);
+  assert.match(FEEDBACK_FAILED, /could not be opened/);
+});
+
+test("feedback counts characters, not UTF-16 units, and never throws on a lone surrogate", () => {
+  // 999 ASCII letters and one emoji: 1000 characters (1001 UTF-16 units) — accepted whole, not cut in half.
+  const emoji = "😀", exact = "a".repeat(FEEDBACK_TEXT_MAX - 1) + emoji;
+  const r = feedbackUrl({ service: "jira", text: exact, version: "1.1.0", system: "macos" });
+  assert.ok(r.url, JSON.stringify(r));
+  assert.equal(new URL(r.url).searchParams.get("body"), `${exact}\n\nMeoworc 1.1.0 on macos`);
+  assert.ok(exact.length > FEEDBACK_TEXT_MAX, "it is over 1000 UTF-16 units and still fits");
+  // 1001 characters do not fit.
+  assert.deepEqual(feedbackUrl({ service: "jira", text: `${exact}x`, version: "1.1.0", system: "macos" }), { problem: FEEDBACK_TOO_LONG });
+  // A stored value with half an emoji does not crash the button: it is made whole for the address.
+  const broken = feedbackUrl({ service: "slack", text: `Teams\ud83d`, version: "1.1.0", system: "windows" });
+  assert.ok(broken.url, JSON.stringify(broken));
+  assert.ok(new URL(broken.url).searchParams.get("body").startsWith("Teams\uFFFD"), "the lone half becomes a replacement character");
 });
 
 test("the switch, the step and Finish share one three-way rule: on, off, not known", () => {
