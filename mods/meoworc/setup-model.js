@@ -265,3 +265,15 @@ export function harnessChange(current, folder) {
 
 /** After Remove: the service turns off only when no other source is left. */
 export const removeStep = (sources, service) => ({ sources, on: sources[service] !== null });
+
+
+/** Where the folder's list of agents is. An empty or relative folder is refused: never "/.agents". */
+export function agentsFile(folder) {
+  if (typeof folder !== "string" || !folder.startsWith("/")) throw new Error("The notes folder is not known.");
+  return `${folder}/.agents`;
+}
+
+/** The text of the folder's .agents: the workers' default agent first, then the agents found. */
+export function agentsText(defaultAgent, known = []) {
+  return `Default for workers: ${defaultAgent}\nAgents a plan can use, by name:\n${(known ?? []).filter((a) => a?.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
+}

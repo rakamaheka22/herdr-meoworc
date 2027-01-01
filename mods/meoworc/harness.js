@@ -1,6 +1,6 @@
 import { appHome, checking, exec, home, knownAgents, panes, pickFolder, readTextFile, setShared, shared, spaces, watchFolder, window, writeTextFile } from "herdr";
 import { DEFAULT_AGENT, parseCard, sendText } from "./cards-model.js";
-import { harnessChange } from "./setup-model.js";
+import { agentsFile, agentsText, harnessChange } from "./setup-model.js";
 import { makeActions } from "./actions.js";
 import { approvalOf, prepared, reportPath } from "./investigation-model.js";
 import { postComment, postPage } from "./jira.js";
@@ -49,6 +49,7 @@ export async function createHarness(vault, name) {
   const folder = await sh("init", vault, name.trim(), pickedFolder());
   const change = harnessChange(shared(KEY), folder);
   if (change) setShared(KEY, change); // the same folder keeps its coordinator, workers and talk state
+  return folder;
 }
 /** Brings the scripts in the folder up to date. */
 export function refreshHarness(folder) {
@@ -81,8 +82,9 @@ export async function nudge() {
 
 /** Lists the installed agents where the coordinator can read them. Gives the commands of all known ones. */
 export async function noteAgents(folder) {
-  const known = await knownAgents().catch(() => []), path = `${folder}/.agents`;
-  const text = `Default for workers: ${workerDefault()}\nAgents a plan can use, by name:\n${known.filter((a) => a.installed).map((a) => `- ${a.key} (${a.name})\n`).join("")}`;
+  const path = agentsFile(folder); // refuses an empty or relative folder, so nothing is written to "/.agents"
+  const known = await knownAgents().catch(() => []);
+  const text = agentsText(workerDefault(), known);
   const before = await readTextFile(path);
   if (before !== text) await writeTextFile(path, text, before);
   return known.map((a) => a.run[0]);

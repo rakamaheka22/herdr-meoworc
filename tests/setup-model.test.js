@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { agentsFile, agentsText, chosenAgent, closedChoices, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -363,4 +368,33 @@ test("sentences for failures that gave no answer never show a raw error text", (
   assert.equal(testFailed("jira"), "Jira could not be checked. Try again.");
   assert.equal(testFailed("slack"), "Slack could not be checked. Try again.");
   assert.equal(testFailed("jira").includes("tok-very-secret-1"), false);
+});
+
+
+test("Finish writes the folder's .agents inside the folder, never at /.agents, with the real harness.sh", async () => {
+  const base = mkdtempSync(join(tmpdir(), "bento finish ")), vault = join(base, "My Vault");
+  mkdirSync(vault);
+  const script = fileURLToPath(new URL("../mods/meoworc/harness.sh", import.meta.url));
+  const io = finishIo({
+    makeFolder: async (v, n) => {
+      const r = spawnSync("sh", [script, "init", v, n], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return { ok: true, folder: r.stdout.trim() }; // as createHarness returns it
+    },
+    noteAgents: async (folder) => {
+      io.noted = folder;
+      writeFileSync(agentsFile(folder), agentsText("opencode", [
+        { key: "claude", name: "Claude Code", installed: true },
+        { key: "amp", name: "Amp", installed: false },
+      ]));
+    },
+  });
+  const r = await finishSteps({ folder: { vault, name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: false }, slack: { on: false } }, io);
+  assert.deepEqual(r, { problem: null, at: null });
+  const folder = join(vault, "Meoworc");
+  assert.equal(io.noted, folder); // the folder from makeFolder, not ""
+  assert.equal(readFileSync(join(folder, ".agents"), "utf8"), "Default for workers: opencode\nAgents a plan can use, by name:\n- claude (Claude Code)\n");
+  // an empty or relative folder is refused: never "/.agents"
+  for (const bad of ["", undefined, "relative/notes", "notes"]) assert.throws(() => agentsFile(bad), /not known/, String(bad));
+  assert.equal(agentsFile("/v/My Notes"), "/v/My Notes/.agents");
 });
