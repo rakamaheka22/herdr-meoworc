@@ -381,12 +381,28 @@ export class Setup {
       .child(this.agentList("worker"));
   }
 
+  /** What the switch shows: whether the service is on, or null while neither is chosen (the lookup failed
+   *  and the person did not press it). */
+  switchShown(service) {
+    const sw = this.switches[service];
+    if (sw?.touched) return sw.value === true;
+    const saved = setup();
+    if (typeof saved?.[service] === "boolean") return saved[service];
+    return found() !== undefined ? Boolean(found()[service]) : null;
+  }
+
   switchRow(service) {
+    const shown = this.switchShown(service);
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
       .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
-      .on_click((_e, cx) => { this.switches[service] = { value, touched: true }; if (!value) this.clearService(service); this.error = ""; cx.notify(); }).child(text);
+      .on_click((_e, cx) => {
+        this.switches[service] = { value, touched: true };
+        this.tested[service] = null; // an answer was about the fields as they were
+        if (!value) { this.clearService(service); this.replace[service] = false; this.ownMode[service] = false; }
+        this.error = ""; cx.notify();
+      }).child(text);
     return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
-      .child(seg("No", this.on(service) === false, false)).child(seg("Yes", this.on(service) === true, true));
+      .child(seg("No", shown === false, false)).child(seg("Yes", shown === true, true));
   }
 
   testedLine(service) {
@@ -410,19 +426,21 @@ export class Setup {
         .child(pill(`${service}-remove`, "Remove", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.remove(service, cx)) })));
   }
 
-  toolNotes() {
-    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child("python3 is not installed. Meoworc needs it for Jira and Slack."), this.link("jira-py-link", "Where to get python3", PY_URL)];
-    if (tools()?.uvx === false) return [div().flex_none().text_size(12.5).font_medium().child("uvx is not installed. Jira needs it to start its helper."), this.link("jira-uvx-link", "Where to get uvx", UV_URL)];
+  /** What Jira or Slack needs on this computer, shown on the step whether it is off or on. */
+  toolNotes(service) {
+    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child("python3 is not installed. Meoworc needs it for Jira and Slack."), this.link(`${service}-py-link`, "Where to get python3", PY_URL)];
+    if (service === "jira" && tools()?.uvx === false) return [div().flex_none().text_size(12.5).font_medium().child("uvx is not installed. Jira needs it to start its helper."), this.link("jira-uvx-link", "Where to get uvx", UV_URL)];
     return [];
   }
 
   jiraStep(cx) {
-    if (!this.on("jira")) return v_flex().flex_none().gap(8).child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off."));
-    const mode = this.mode("jira");
+    const on = this.on("jira"), mode = this.mode("jira");
     return v_flex().gap(10)
-      .when(mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
-      .when(mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
-      .when(mode === "fields", (el) => el.child(v_flex().gap(8)
+      .child(this.switchRow("jira"))
+      .when(!on, (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
+      .when(on && mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
+      .when(on && mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
+      .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
         .child(label("Site address"))
         .child(field(this.jiraUrl))
         .child(label("Email"))
@@ -433,16 +451,17 @@ export class Setup {
         .child(h_flex().flex_none().gap(10).items_center()
           .child(pill("jira-test", this.testing.jira ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("jira", cx)) }))
           .when(Boolean(this.testedLine("jira")), (el) => el.child(this.testedLine("jira") ?? div())))))
-      .children(this.toolNotes());
+      .children(this.toolNotes("jira"));
   }
 
   slackStep(cx) {
-    if (!this.on("slack")) return v_flex().flex_none().gap(8).child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off."));
-    const mode = this.mode("slack");
+    const on = this.on("slack"), mode = this.mode("slack");
     return v_flex().gap(10)
-      .when(mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
-      .when(mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
-      .when(mode === "fields", (el) => el.child(v_flex().gap(8)
+      .child(this.switchRow("slack"))
+      .when(!on, (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
+      .when(on && mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
+      .when(on && mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
+      .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
         .child(label("User token"))
         .child(field(this.slackToken))
         .child(label("Words to watch for (optional)"))
@@ -451,7 +470,8 @@ export class Setup {
         .child(note("If this is a work Slack, check that its rules allow this."))
         .child(h_flex().flex_none().gap(10).items_center()
           .child(pill("slack-test", this.testing.slack ? "Testing…" : "Test", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => cx.spawn(async (cx) => this.test("slack", cx)) }))
-          .when(Boolean(this.testedLine("slack")), (el) => el.child(this.testedLine("slack") ?? div())))));
+          .when(Boolean(this.testedLine("slack")), (el) => el.child(this.testedLine("slack") ?? div())))))
+      .children(this.toolNotes("slack"));
   }
 
   render(cx) {

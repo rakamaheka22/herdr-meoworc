@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
+
 ### Changed
 
 - The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.

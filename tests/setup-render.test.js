@@ -1,0 +1,419 @@
+// Draws the setup's steps with small stand-ins for gpui-kit, gpui-base and herdr, and looks at what
+// is on screen and what each control does: the switches of Jira and Slack, the parts they open,
+// every button, field, link, note and error, and the closing screen.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "bento setup draw "));
+mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+const pkg = (name, src) => {
+  mkdirSync(join(temp, "node_modules", name), { recursive: true });
+  writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
+  writeFileSync(join(temp, "node_modules", name, "index.js"), src);
+};
+pkg("gpui-kit", `
+export function __el(tag) {
+  const node = { tag, elId: null, kids: [], text: "", attrs: {}, handlers: {}, labels: [], inputState: null };
+  const api = new Proxy(node, {
+    get(t, p) {
+      if (p in t) return t[p];
+      if (p === "child") return (c) => { if (c == null) return api; if (typeof c === "string") t.text += c; else if (Array.isArray(c)) c.forEach((x) => x != null && t.kids.push(x)); else t.kids.push(c); return api; };
+      if (p === "children") return (list) => { for (const c of list ?? []) { if (c == null) continue; if (typeof c === "string") t.text += c; else t.kids.push(c); } return api; };
+      if (p === "when") return (cond, fn) => (cond ? (fn(api) ?? api) : api);
+      if (p === "id") return (v) => { t.elId = v; return api; };
+      if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
+      if (p === "on_mouse_down") return (btn, fn) => { t.handlers.mouseDown = fn; return api; };
+      if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
+      if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
+      if (p === "hover") return () => api;
+      return (...args) => { t.attrs[p] = args[0]; return api; };
+    },
+  });
+  return api;
+}
+export const div = () => __el("div");
+export const svg = () => __el("svg");
+export const image = () => __el("img");
+`);
+pkg("gpui-base", `
+import { __el } from "gpui-kit";
+export const h_flex = () => __el("h_flex");
+export const v_flex = () => __el("v_flex");
+export class InputState {
+  constructor(opts = {}) { this._value = opts.value ?? ""; this.placeholder = opts.placeholder ?? ""; this.listeners = {}; this.masked = false; }
+  static new(opts) { return new InputState(opts); }
+  value() { return this._value; }
+  set_value(v) { this._value = v; }
+  set_masked(v) { this.masked = v; }
+  on(event, cb) { (this.listeners[event] ??= []).push(cb); }
+  focus() {}
+}
+export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
+export const TextView = { markdown: () => __el("textview") };
+`);
+pkg("herdr", `
+let s = {};
+export const __set = (next) => { s = next; };
+export const __get = () => s;
+export const appHome = () => s.appHome ?? "/app";
+export const home = () => s.home ?? "/home/mia";
+export const checking = () => s.checking === true;
+export const exec = (...args) => (s.exec ? s.exec(...args) : Promise.resolve({ code: 0, stdout: "", stderr: "" }));
+export const shared = (k) => (s.shared && Object.prototype.hasOwnProperty.call(s.shared, k) ? s.shared[k] : null);
+export const setShared = (k, v) => { (s.shared ??= {})[k] = v; return null; };
+export const props = () => ({ overlay: "setup-overlay" });
+export const openOverlay = (spec) => { (s.log ??= []).push(["openOverlay", spec]); return null; };
+export const closeOverlay = (id) => { (s.log ??= []).push(["closeOverlay", id]); return null; };
+export const knownAgents = () => (s.knownAgents instanceof Error ? Promise.reject(s.knownAgents) : Promise.resolve(s.knownAgents ?? []));
+export const readTextFile = (p) => (s.readTextFile ? s.readTextFile(p) : Promise.resolve(null));
+export const writeTextFile = (p, t, e) => (s.writeTextFile ? s.writeTextFile(p, t, e) : Promise.resolve());
+export const run = (...a) => { (s.log ??= []).push(["run", ...a]); return null; };
+export const notify = () => {};
+export const settings = () => s.settings ?? {};
+export const window = () => s.window ?? { platform: "macos", visible: true };
+export const layout = () => s.layout ?? null;
+export const panes = () => [];
+export const spaces = () => [];
+export const pickFolder = () => Promise.resolve(null);
+export const watchFolder = () => Promise.resolve();
+export const agents = () => [];
+`);
+
+const { Setup } = await import(pathToFileURL(join(temp, "mods/meoworc/setup.js")));
+const { C } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
+const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+
+const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
+const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
+const PY_URL = "https://www.python.org/downloads/";
+const AGENTS = [
+  { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
+  { key: "opencode", name: "OpenCode", run: ["opencode"], installed: true },
+];
+
+/** A fake drawing context: spawn runs its work at once, and open_url is recorded. */
+function context() {
+  const pending = [], urls = [];
+  const cx = {
+    spawn(fn) { const p = Promise.resolve().then(() => fn(cx)); pending.push(p); return p; },
+    notify() {}, open_url(url) { urls.push(url); }, stop_propagation() {}, timer: { after() {}, every() {} },
+  };
+  async function settle() {
+    for (let i = 0; i < 40; i++) {
+      if (!pending.length) { await new Promise((done) => setImmediate(done)); if (!pending.length) return; }
+      const now = pending.splice(0);
+      await Promise.all(now);
+    }
+  }
+  return { cx, urls, settle };
+}
+
+/** The stand-ins' Herdr, with the answers a setup asks for. */
+function world({ shared = {}, agents = AGENTS, found = { jira: null, slack: null }, lookupOk = true, py = true, exec, readTextFile, writeTextFile } = {}) {
+  const state = { appHome: "/app", home: "/home/mia", shared: { ...shared }, knownAgents: agents, log: [], readTextFile, writeTextFile };
+  state.exec = async (cmd, args, options) => {
+    if (exec) { const r = await exec(cmd, args, options); if (r !== undefined) return r; }
+    if (cmd === "python3" && args?.[0] === "--version") return { code: py ? 0 : 1, stdout: py ? "Python 3.12.2" : "", stderr: "" };
+    if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) {
+      if (args[1] === "status") {
+        return lookupOk
+          ? { code: 0, stdout: JSON.stringify({ ok: true, jira: found.jira ?? null, slack: found.slack ?? null, words: false, tools: { uvx: found.uvx !== false } }) }
+          : { code: 1, stdout: "", stderr: "not found" };
+      }
+      if (args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/meoworc/picked/draft.json" }) };
+      return { code: 0, stdout: JSON.stringify({ ok: true }) };
+    }
+    if (cmd === "sh") return { code: 0, stdout: `${args?.[2] ?? "/home/mia"}/${args?.[3] ?? "Meoworc"}`, stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  herdr.__set(state);
+  const ctx = context();
+  const setup = new Setup(ctx.cx);
+  return { state, ctx, setup, async ready() { await ctx.settle(); return setup; } };
+}
+
+const walk = (n, fn) => { if (!n || typeof n === "string") return; fn(n); for (const k of n.kids ?? []) walk(k, fn); };
+function byId(tree, id) { let found = null; walk(tree, (n) => { if (n.elId === id) found = n; }); return found; }
+function ids(tree) { const out = []; walk(tree, (n) => { if (n.elId) out.push(n.elId); }); return out; }
+function text(tree) { let out = ""; walk(tree, (n) => { out += n.text; }); return out; }
+function input(tree, placeholder) { let found = null; walk(tree, (n) => { if (n.inputState?.placeholder === placeholder) found = n; }); return found; }
+async function press(ctx, tree, id) {
+  const node = byId(tree, id);
+  assert.ok(node, `#${id} is on screen`);
+  assert.equal(typeof node.handlers.click, "function", `#${id} can be pressed`);
+  node.handlers.click({}, ctx.cx);
+  await ctx.settle();
+}
+const draw = (setup, ctx) => setup.render(ctx.cx);
+
+test("the Jira and Slack steps draw their switches, and Yes shows the part for it while No brings back the off text", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"), "the No and Yes of Jira are there");
+  assert.deepEqual([byId(tree, "jira-no").labels, byId(tree, "jira-yes").labels], [["No"], ["Yes"]]);
+  assert.match(text(tree), /Jira is off\./);
+  assert.ok(!text(tree).includes("Site address") && !byId(tree, "jira-test"));
+  assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.lime, C.card]);
+
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  for (const part of ["Site address", "Email", "API token", "Where Atlassian makes API tokens", "Test"]) assert.ok(text(tree).includes(part), part);
+  assert.ok(byId(tree, "jira-test") && byId(tree, "jira-token-link") && input(tree, "team.atlassian.net") && input(tree, "you@example.com") && input(tree, "API token"));
+  assert.doesNotMatch(text(tree), /Jira is off\./);
+  assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.card, C.lime]);
+
+  await press(ctx, tree, "jira-no");
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Jira is off\./);
+  assert.ok(!text(tree).includes("Site address") && !byId(tree, "jira-test"));
+  assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.lime, C.card]);
+
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "slack-no") && byId(tree, "slack-yes"), "the No and Yes of Slack are there");
+  assert.match(text(tree), /Slack is off\./);
+  assert.ok(!text(tree).includes("User token") && !byId(tree, "slack-test"));
+  await press(ctx, tree, "slack-yes");
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("User token") && text(tree).includes("Words to watch for (optional)"));
+  assert.ok(byId(tree, "slack-test") && input(tree, "xoxp-…") && input(tree, "Words to watch for, separated by commas"));
+  assert.doesNotMatch(text(tree), /Slack is off\./);
+  await press(ctx, tree, "slack-no");
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Slack is off\./);
+  assert.ok(!text(tree).includes("User token") && !byId(tree, "slack-test"));
+});
+
+test("the switches are there in every mode, and neither is chosen when the lookup failed", async () => {
+  // External: a source found (OpenCode's Jira, slack-watch).
+  let w = world({ found: { jira: "opencode", slack: "watch" } }); let ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes") && byId(tree, "jira-own"));
+  assert.match(text(tree), /Connected through your OpenCode settings\./);
+  assert.deepEqual([byId(tree, "jira-yes").attrs.bg, byId(tree, "jira-no").attrs.bg], [C.lime, C.card]);
+  await press(ctx, tree, "jira-own"); // a key of its own instead
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("Site address") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  await press(ctx, tree, "jira-no");
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Jira is off\./);
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Connected through your OpenCode settings\./);
+
+  // Saved: the person's own key.
+  w = world({ found: { jira: "own", slack: null } }); ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  for (const part of ["Saved.", "Replace", "Remove"]) assert.ok(text(tree).includes(part), part);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes") && byId(tree, "jira-replace") && byId(tree, "jira-remove"));
+  await press(ctx, tree, "jira-replace");
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("Site address") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  await press(ctx, tree, "jira-no");
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Jira is off\. Its saved key is kept, so Yes works again later\./);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("Saved.") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
+
+  // The lookup failed: the switch is drawn, and neither No nor Yes is chosen until the person presses one.
+  w = world({ lookupOk: false }); ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"), "the switch is drawn when the lookup failed");
+  assert.match(text(tree), /Jira is off\./);
+  assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.card, C.card]);
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("Site address") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.card, C.lime]);
+});
+
+test("every step and the closing screen: buttons, fields, links, notes and errors are drawn and can be used", async () => {
+  const urls = [];
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd !== "python3") return undefined;
+      if (args?.[0] === "--version") return undefined; // the default answers
+      if (String(args?.[0]).endsWith("keys.py")) return undefined; // the world's default answers
+      if (String(args?.[0]).endsWith("jira.py")) return w.state.jiraTest ?? { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      if (String(args?.[0]).endsWith("slack.py")) return { code: 0, stdout: JSON.stringify({ ok: false, problem: "refused" }) };
+      return undefined;
+    },
+    writeTextFile: async (path) => { if (w.rejectWrites) throw new Error("disk full"); return undefined; },
+    readTextFile: async (path) => (path.endsWith("/.modern-bento") ? "x" : null),
+  });
+  const ctx = w.ctx; const setup = w.setup; await w.ready();
+  urls.push(...ctx.urls);
+
+  // Folder: the choices, the folder name field and the buttons.
+  let tree = draw(setup, ctx);
+  for (const part of ["Set up Meoworc", "1 of 4 · Folder", "Where should the notes go?", "Choose another folder…", "Folder name", "New folder: ~/Meoworc"]) assert.ok(text(tree).includes(part), part);
+  assert.ok(byId(tree, "folder-home") && byId(tree, "folder-other") && byId(tree, "setup-cancel") && byId(tree, "setup-next") && input(tree, "Folder name"));
+  assert.equal(byId(tree, "setup-back"), null, "no Back on the first step");
+  await press(ctx, tree, "setup-next");
+
+  // Agents: both roles, every installed agent, and Next/Back.
+  tree = draw(setup, ctx);
+  for (const part of ["2 of 4 · Agents", "C.A.T, your coordinator", "Workers"]) assert.ok(text(tree).includes(part), part);
+  for (const id of ["lead-claude", "lead-opencode", "worker-claude", "worker-opencode", "setup-back", "setup-next"]) assert.ok(byId(tree, id), id);
+  assert.ok(byId(tree, "lead-claude").labels.includes("Claude Code, chosen"));
+  await press(ctx, tree, "lead-opencode");
+  tree = draw(setup, ctx);
+  assert.match(text(tree), /These limits are only instructions in OpenCode\./);
+  await press(ctx, tree, "lead-claude");
+  await press(ctx, tree, "setup-next");
+
+  // Jira: the switch, fields, the token link, Test and its answers.
+  tree = draw(setup, ctx);
+  assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  await press(ctx, tree, "jira-yes");
+  tree = draw(setup, ctx);
+  ctx.urls.length = 0;
+  await press(ctx, tree, "jira-token-link");
+  assert.deepEqual(ctx.urls, [TOKEN_URL]); // the link opens the page
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "jira-test");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "jira-tested")?.text, "Jira needs the site address, the email and the API token.");
+  setup.jiraUrl.set_value("team.atlassian.net"); setup.jiraUser.set_value("mia@site.example"); setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "jira-test");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "jira-tested")?.text, "Connected as Mia.");
+  // Switching No clears the fields and the old answer; Yes starts afresh.
+  await press(ctx, tree, "jira-no");
+  tree = draw(setup, ctx);
+  assert.ok(!/Connected as Mia\./.test(text(tree)) && setup.jiraUrl.value() === "");
+  await press(ctx, tree, "jira-yes");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "jira-tested"), null);
+  // A Test that gets no answer never shows a raw error.
+  w.state.jiraTest = { code: 1, stdout: "not json" };
+  setup.jiraUrl.set_value("team.atlassian.net"); setup.jiraUser.set_value("mia@site.example"); setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "jira-test");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "jira-tested")?.text, "Jira could not be checked. Try again.");
+  w.state.jiraTest = { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+  await press(ctx, tree, "jira-no"); // Jira off again for the Finish below
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "setup-next");
+
+  // Slack: the switch, fields, notes, Test and its answer.
+  tree = draw(setup, ctx);
+  assert.ok(byId(tree, "slack-no") && byId(tree, "slack-yes"));
+  await press(ctx, tree, "slack-yes");
+  tree = draw(setup, ctx);
+  for (const part of ["User token", "Words to watch for (optional)", "It needs search:read, the history and read permissions", "If this is a work Slack, check that its rules allow this."]) assert.ok(text(tree).includes(part), part);
+  await press(ctx, tree, "slack-test");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "slack-tested")?.text, "Slack needs its user token.");
+  setup.slackToken.set_value("not-a-real-token");
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "slack-test");
+  tree = draw(setup, ctx);
+  assert.ok(byId(tree, "slack-tested") && /Slack/.test(byId(tree, "slack-tested").text) && !/not-a-real-token/.test(text(tree)));
+
+  // Finish with Jira on and its fields empty says what is missing, on the Jira step.
+  setup.step = 2;
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "jira-yes");
+  setup.step = 3;
+  tree = draw(setup, ctx);
+  assert.match(text(byId(tree, "setup-next")), /Finish/);
+  await press(ctx, tree, "setup-next");
+  tree = draw(setup, ctx);
+  assert.match(text(tree), /3 of 4 · Jira/);
+  assert.equal(byId(tree, "setup-error")?.text, "Jira needs the site address, the email and the API token.");
+  await press(ctx, tree, "jira-no");
+  tree = draw(setup, ctx);
+  assert.equal(byId(tree, "setup-error"), null, "pressing the switch clears the error");
+  await press(ctx, tree, "setup-next"); // to Slack
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "slack-no");
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "setup-next"); // Finish
+
+  // The closing screen after the first setup: the box, the examples, Later and Send.
+  tree = draw(setup, ctx);
+  for (const part of ["You are set up. Meet C.A.T, your coordinator.", "Tell C.A.T a goal", "Press Start", "Answer in the Inbox", "What should C.A.T do first?"]) assert.ok(text(tree).includes(part), part);
+  for (const id of ["start-steps", "start-example-0", "start-example-1", "start-example-2", "start-later", "start-send"]) assert.ok(byId(tree, id), id);
+  assert.equal(byId(tree, "start-open"), null);
+  assert.equal(byId(tree, "start-install"), null);
+  assert.ok(input(tree, "What should C.A.T do first?"));
+  await press(ctx, tree, "start-example-0");
+  assert.equal(setup.firstBox.value, "Get to know my project in ~/code/shop: how to run and test it");
+  // A message that cannot be saved stays in the box, with one sentence.
+  w.rejectWrites = true;
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "start-send");
+  tree = draw(setup, ctx);
+  assert.ok(byId(tree, "start-error"), "the failure is said");
+  assert.equal(setup.firstBox.value, "Get to know my project in ~/code/shop: how to run and test it");
+  w.rejectWrites = false;
+  tree = draw(setup, ctx);
+  await press(ctx, tree, "start-send");
+  assert.ok(w.state.log.some(([kind]) => kind === "closeOverlay"), "Send and open C.A.T closes the dialog");
+});
+
+test("a lookup that failed says so, and no agent, or a missing tool, is told where it shows", async () => {
+  // No python3: the note and its link are on both steps, whether the service is off or on.
+  let w = world({ py: false, lookupOk: false }); let ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  assert.match(text(tree), /python3 is not installed\. Meoworc needs it for Jira and Slack\./);
+  assert.ok(byId(tree, "jira-py-link"));
+  ctx.urls.length = 0; await press(ctx, tree, "jira-py-link");
+  assert.deepEqual(ctx.urls, [PY_URL]);
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /python3 is not installed\./);
+  assert.ok(byId(tree, "slack-py-link") && byId(tree, "slack-no") && byId(tree, "slack-yes"));
+
+  // uvx missing: the note and its link are on the Jira step, even while it is off.
+  w = world({ found: { jira: null, slack: null, uvx: false } }); ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /uvx is not installed\. Jira needs it to start its helper\./);
+  assert.ok(byId(tree, "jira-uvx-link") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
+  ctx.urls.length = 0; await press(ctx, tree, "jira-uvx-link");
+  assert.deepEqual(ctx.urls, [UV_URL]);
+
+  // The agents could not be read, or none is installed: what the step says.
+  w = world({ agents: new Error("nope") }); ctx = w.ctx; await w.ready();
+  w.setup.step = 1;
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /The agents on this computer could not be read\. You can go on and finish the other steps\./);
+  w = world({ agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: false }] }); ctx = w.ctx; await w.ready();
+  w.setup.step = 1;
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /No agent is installed\. Install one first, such as Claude Code or OpenCode\./);
+  // With no agent, Finish leads to the install note, and no Send that could not work.
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "setup-next");
+  tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "start-install"));
+  assert.match(text(tree), /Install an agent first, such as Claude Code, then open C\.A\.T from the top bar\./);
+  assert.ok(byId(tree, "start-later") && !byId(tree, "start-send") && !byId(tree, "start-example-0"));
+  await press(ctx, tree, "start-later");
+  assert.ok(w.state.log.some(([kind]) => kind === "closeOverlay"));
+
+  // A folder that is already set up is shown, not chosen again.
+  w = world({ shared: { "meoworc.harness": { folder: "/vault/AI Harness" } }, readTextFile: async (p) => (p === "/vault/AI Harness/.modern-bento" ? "x" : null) });
+  ctx = w.ctx; await w.ready();
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /These notes are kept in/);
+  assert.ok(byId(tree, "setup-next") && !byId(tree, "folder-home"));
+});
