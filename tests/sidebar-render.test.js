@@ -44,8 +44,8 @@ export function __el(tag) {
   return api;
 }
 export const div = () => __el("div");
-export const svg = () => __el("svg");
-export const image = () => __el("img");
+export const svg = (path) => { const el = __el("svg"); if (path) el.attrs.path = path; return el; };
+export const image = (path) => { const el = __el("img"); if (path) el.attrs.path = path; return el; };
 export class Background { }
 export class PathBuilder { }
 export class View { }
@@ -159,6 +159,7 @@ test("every space is open at first, and a space folds with its - button and open
   assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t1", "tab-t2", "tab-t3"], "all open the first time");
   assert.equal(byId(tree, "space-fold-s1").labels[0], "Fold space web");
   assert.equal(text(byId(tree, "space-fold-s1")), "-");
+  assert.ok(byId(tree, "space-fold-s1").attrs.size >= 24, "the fold button has a press area of at least 24 px");
   assert.equal(byId(tree, "space-s1").labels[0], "Space web. Fold it.");
 
   // Fold web with its - button.
@@ -224,7 +225,7 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
   assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned on the next look");
 });
 
-test("the footer has New space below New worker, it picks a folder on this computer, and Cancel does nothing", async () => {
+test("the footer has New space below New worker with the same plus icon, it picks a folder on this computer, and Cancel does nothing", async () => {
   const w = world({ pickAnswers: ["/code/checkout"] });
   const tree = draw(w.sidebar, w.ctx);
   const all = ids(tree);
@@ -232,6 +233,9 @@ test("the footer has New space below New worker, it picks a folder on this compu
   assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is below New worker, readable at 240 px");
   assert.equal(byId(tree, "new-space").labels[0], "New space");
   assert.equal(text(byId(tree, "new-space")), "New space");
+  const hasPlus = (id) => { let found = false; const walkPlus = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.endsWith("/plus.svg")) found = true; for (const k of n.kids ?? []) walkPlus(k); }; walkPlus(byId(tree, id)); return found; };
+  assert.equal(hasPlus("new-worker"), true, "New worker has the plus icon");
+  assert.equal(hasPlus("new-space"), true, "New space has the same plus icon as New worker");
 
   await press(byId(tree, "new-space"), w.ctx);
   assert.deepEqual(w.state.picks, [{ prompt: "Use this folder" }]);

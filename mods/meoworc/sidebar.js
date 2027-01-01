@@ -77,10 +77,10 @@ export class Sidebar {
       return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(12).pt(10).pb(4).cursor_pointer()
         .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
         .on_mouse_down("right", menu("space", { id: r.id }))
-        .child(h_flex().id(`space-fold-${r.id}`).size(18).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+        .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
           .hover((s) => s.bg(C.charcoalRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
           .on_click((_e, cx) => this.toggleSpace(r.id, cx))
-          .child(div().text_size(12).font_semibold().text_color(C.muted).child(shut ? "+" : "-")))
+          .child(div().text_size(15).font_semibold().text_color(C.card).child(shut ? "+" : "-")))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.muted).child(r.name))
         .when(shut, (el) => el
           .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.charcoalRaised)
@@ -161,7 +161,7 @@ export class Sidebar {
           .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
       .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
       .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }))
-      .child(pill("new-space", "New space", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
+      .child(pill("new-space", "New space", { bg: C.card, fg: C.charcoal, hover: C.soft, icon: "plus", onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
   }
 
   render(cx) {
