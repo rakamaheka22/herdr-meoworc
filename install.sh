@@ -9,6 +9,8 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 src=$(cd "$(dirname "$0")" && pwd)
 home=${HERDR_APP_HOME:-"$HOME/.config/herdr-app"}
+# Git for Windows: a Windows path such as C:\Users\... works as C:/Users/... everywhere below.
+if command -v cygpath > /dev/null 2>&1; then home=$(cygpath -m "$home"); fi
 name=meoworc
 mod=$home/mods/$name
 screen=$home/mods/$name-screen # the preview's pictures
@@ -34,8 +36,10 @@ if [ "${1:-}" = --uninstall ]; then
   if [ ! -L "$screen" ] && [ -f "$screen/$marker" ]; then rm -rf "$screen"; fi
   rm -rf "$mod" "$home/data/$name"
   # The keys live beside the person's config. Only another app home than the default leaves them alone.
-  keys=${XDG_CONFIG_HOME:-"$HOME/.config"}/$name
+  config=${XDG_CONFIG_HOME:-"$HOME/.config"}
   default_home=$HOME/.config/herdr-app
+  if command -v cygpath > /dev/null 2>&1; then config=$(cygpath -m "$config"); default_home=$(cygpath -m "$default_home"); fi
+  keys=$config/$name
   words=""
   if [ "${HERDR_APP_HOME:-$default_home}" != "$default_home" ]; then
     for f in jira.json slack.json jira.draft.json slack.draft.json; do

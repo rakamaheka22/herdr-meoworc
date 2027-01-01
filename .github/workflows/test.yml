@@ -51,3 +51,34 @@ jobs:
           $env:XDG_CONFIG_HOME = "$($env:HOME)/.config"
           & "C:\Program Files\Git\bin\bash.exe" -c "./install.sh"
           & (Join-Path $env:LOCALAPPDATA "Programs\herdr-app\herdr-app.exe") check "$($app -replace '\\', '/')\mods/meoworc"
+      - name: Install, update and uninstall in a temporary home (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/meoworc install"
+          app="$root/herdr app"
+          home="$root/home with space"
+          rm -rf "$root"
+          mkdir -p "$app/layouts/.state" "$app/mods" "$home/.config/meoworc"
+          printf '{}' > "$home/.config/meoworc/jira.json"
+          # Windows paths with backslashes and a space, as a person sets them in Git Bash.
+          export HERDR_APP_HOME="$(cygpath -w "$app")"
+          export HOME="$(cygpath -w "$home")"
+          unset XDG_CONFIG_HOME
+          bash install.sh
+          test -f "$app/mods/meoworc/main.js"
+          test -f "$app/layouts/meoworc.json"
+          bash install.sh
+          out="$(bash install.sh --uninstall)"
+          test ! -e "$app/mods/meoworc"
+          test ! -e "$app/layouts/meoworc.json"
+          test -f "$home/.config/meoworc/jira.json"
+          printf '%s\n' "$out" | grep -F 'Left your saved Jira and Slack keys'
+          # And with the default app home the keys go with it.
+          export HERDR_APP_HOME="$(cygpath -w "$home/.config/herdr-app")"
+          mkdir -p "$home/.config/herdr-app/layouts/.state" "$home/.config/herdr-app/mods"
+          bash install.sh
+          out="$(bash install.sh --uninstall)"
+          test ! -e "$home/.config/meoworc/jira.json"
+          printf '%s\n' "$out" | grep -F 'Removed the saved Jira and Slack keys'
