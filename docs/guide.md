@@ -140,6 +140,9 @@ badges or notices. Cards already in the Inbox stay, say that the service is off,
 shows everything again without a restart. No keeps the saved key, so Yes works again later; **Remove** in Setup deletes
 it. Uninstalling removes these files too with the default `HERDR_APP_HOME`, and says where they are otherwise.
 
+With No chosen, each step can open a new public issue on GitHub with what you use instead, followed by the version
+of Meoworc and your system; nothing is sent until you submit it there, and what you write is kept only in the dialog.
+
 ## Tasks: the last conversation
 
 The panel shows the newest 20 messages between you and a worker, newest first, without tool calls and thinking. They are read from what Claude Code, Codex and

@@ -1,21 +1,28 @@
 import { div } from "gpui-kit";
-import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, writeTextFile } from "herdr";
+import { h_flex, Input, InputState, Textarea, TextareaState, v_flex } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, window, writeTextFile } from "herdr";
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, FEEDBACK_FAILED, FEEDBACK_TEXT_MAX, feedbackUrl, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 import { openLink, pill, startSteps, TextBox } from "./ui.js";
 import { ask, openCoordinator } from "./coordinator.js";
+import { VERSION } from "./version.js";
 
 const STEPS = ["folder", "agents", "jira", "slack"];
 const TITLES = { folder: "Folder", agents: "Agents", jira: "Jira", slack: "Slack" };
 const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
 const PY_URL = "https://www.python.org/downloads/";
+// Under the off text of Jira and Slack: what the person uses instead, kept in memory only.
+const FEEDBACK = {
+  jira: { question: "Do you use something else for your tickets?", placeholder: "Such as Linear, Trello or GitHub Issues" },
+  slack: { question: "Do you use something else to talk with your team?", placeholder: "Such as Teams, Discord or Google Chat" },
+};
+const FEEDBACK_NOTE = "This opens a public issue on GitHub in your browser. Nothing is sent until you submit it there. Do not write keys or private details.";
 
 const keysScript = () => `${appHome()}/mods/meoworc/keys.py`;
 
@@ -75,6 +82,19 @@ export class Setup {
     this.slackToken = InputState.new({ value: "", placeholder: "xoxp-…" });
     this.slackToken.set_masked(true);
     this.slackWords = InputState.new({ value: "", placeholder: "Words to watch for, separated by commas" });
+    this.feedback = {
+      jira: TextareaState.new({ value: "", placeholder: FEEDBACK.jira.placeholder, rows: 3 }),
+      slack: TextareaState.new({ value: "", placeholder: FEEDBACK.slack.placeholder, rows: 3 }),
+    };
+    this.feedbackProblem = { jira: "", slack: "" };
+    for (const service of ["jira", "slack"]) {
+      this.feedback[service].on("change", (_e, cx) => {
+        const state = this.feedback[service], v = state.value();
+        if (v.length > FEEDBACK_TEXT_MAX) state.set_value(v.slice(0, FEEDBACK_TEXT_MAX));
+        this.feedbackProblem[service] = "";
+        cx.notify();
+      });
+    }
     this.firstBox = new TextBox("What should C.A.T do first?", (cx) => this.sendFirst(cx));
     for (const [service, state] of [["jira", this.jiraUrl], ["jira", this.jiraUser], ["jira", this.jiraToken], ["slack", this.slackToken], ["slack", this.slackWords]]) {
       state.on("change", (_e, cx) => { this.error = ""; if (this.tested[service]) this.tested = editedTest(this.tested, service); cx.notify(); });
@@ -110,6 +130,36 @@ export class Setup {
 
   clearInputs() {
     for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords]) state.set_value("");
+    for (const service of ["jira", "slack"]) { this.feedback[service].set_value(""); this.feedbackProblem[service] = ""; }
+  }
+
+  /** "macos", "windows" or "linux", as the feedback names it. */
+  system() {
+    const p = window()?.platform;
+    return p === "windows" || p === "linux" ? p : "macos";
+  }
+
+  /** Opens a new public issue on GitHub with what the person wrote; nothing is posted here. The text stays. */
+  openFeedback(service, cx) {
+    const r = feedbackUrl({ service, text: this.feedback[service].value(), version: VERSION, system: this.system() });
+    this.feedbackProblem[service] = r.problem ?? "";
+    if (r.url) {
+      try { openLink(r.url, cx); } catch { this.feedbackProblem[service] = FEEDBACK_FAILED; }
+    }
+    cx.notify();
+  }
+
+  /** Below the off text: the question, a text box kept in memory only, and the button that opens GitHub. */
+  feedbackBlock(service, cx) {
+    const problem = this.feedbackProblem[service];
+    return v_flex().id(`${service}-feedback`).flex_none().gap(8).pt(4)
+      .child(label(FEEDBACK[service].question))
+      .child(Textarea.new(this.feedback[service]).h(84).px(14).py(10).rounded(14).bg(C.soft).text_size(13.5).text_color(C.charcoal))
+      .child(note(FEEDBACK_NOTE))
+      .child(note(`It adds Meoworc ${VERSION} on ${this.system()}.`))
+      .child(h_flex().flex_none().items_center().gap(10)
+        .child(pill(`${service}-feedback-open`, "Open on GitHub", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => this.openFeedback(service, cx) }))
+        .when(Boolean(problem), (el) => el.child(div().id(`${service}-feedback-problem`).text_size(12.5).font_medium().child(problem))));
   }
 
   /** Empties what was typed for one service: its token never stays in an input after it is done with. */
@@ -438,6 +488,7 @@ export class Setup {
     return v_flex().gap(10)
       .child(this.switchRow("jira"))
       .when(!on, (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
+      .when(!on, (el) => el.child(this.feedbackBlock("jira", cx)))
       .when(on && mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
@@ -459,6 +510,7 @@ export class Setup {
     return v_flex().gap(10)
       .child(this.switchRow("slack"))
       .when(!on, (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
+      .when(!on, (el) => el.child(this.feedbackBlock("slack", cx)))
       .when(on && mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)

@@ -94,6 +94,35 @@ export function sprintStep(jira, last) {
 export const filterWhenOff = (filter, filters) => (filters.includes(filter) ? filter : "all");
 export const sourceWhenOff = (source, sources) => (sources.includes(source) ? source : "github");
 
+/** Where the setup's feedback goes when a service is off: a new public issue on GitHub, made by the person. */
+export const FEEDBACK_URL = "https://github.com/rakamaheka22/herdr-meoworc/issues/new";
+export const FEEDBACK_TEXT_MAX = 1000; // characters of what the person writes
+// Characters of the whole address GitHub is opened with. On Windows Herdr hands it to ShellExecuteW
+// (gpui-pre-windows/src/platform.rs), which starts the browser through CreateProcessW: its command line
+// holds 32,767 characters, so this fits with room. Browsers take far longer addresses, and GitHub the prefill.
+export const FEEDBACK_URL_MAX = 6000;
+export const FEEDBACK_EMPTY = "Write what you use first.";
+export const FEEDBACK_TOO_LONG = "That text is too long to open on GitHub. Shorten it and try again.";
+export const FEEDBACK_FAILED = "The browser could not be opened. Your text is still here, so you can try again.";
+
+/** The issue's title for a service that is off. */
+export const feedbackTitle = (service) => `Feedback: another service than ${service === "slack" ? "Slack" : "Jira"}`;
+
+/** The address that opens a new issue with what the person wrote for a service they do not use, then the
+ *  version of Meoworc and the system. Nothing else goes in, and everything is encoded, so text cannot add a
+ *  parameter. Gives { url }, or { problem } with a sentence: empty, too long. */
+export function feedbackUrl({ service, text, version, system } = {}) {
+  const words = String(text ?? "").trim();
+  if (!words) return { problem: FEEDBACK_EMPTY };
+  if (words.length > FEEDBACK_TEXT_MAX) return { problem: FEEDBACK_TOO_LONG };
+  const os = ["macos", "windows", "linux"].includes(system) ? system : "unknown";
+  const body = `${words}\n\nMeoworc ${String(version ?? "")} on ${os}`;
+  const encode = (t) => encodeURIComponent(t).replaceAll("'", "%27"); // a quote too, as a quote
+  const url = `${FEEDBACK_URL}?title=${encode(feedbackTitle(service))}&body=${encode(body)}`;
+  if (url.length > FEEDBACK_URL_MAX) return { problem: FEEDBACK_TOO_LONG };
+  return { url };
+}
+
 /** Whether a service is off: only a known No is off; unknown (null) or on is not. */
 export const isOff = (services, name) => services?.[name] === false;
 
