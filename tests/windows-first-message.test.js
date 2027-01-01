@@ -122,4 +122,5 @@ test("the Windows brief names the project folder for the report file, where the 
   assert.match(message, /write your question in a file of its own, such as report\.txt in your project folder \(where your shell starts\), then run:/);
   assert.ok(!/in this folder/.test(message), "no second folder that could be read as the notes folder");
   assert.ok(!/removed once kept/.test(message), "the file is not removed");
+  assert.ok(!/except for that report/.test(message), "the report file is not in the notes folder on Windows");
 });

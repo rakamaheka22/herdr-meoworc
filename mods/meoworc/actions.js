@@ -60,7 +60,7 @@ ${worker.name}: what you need
 REPORT
   PowerShell: write your question in a file of its own, such as report.txt in your project folder (where your shell starts), then run:
   & ${psQuoted(sh)} ${psQuoted(report)} --file 'report.txt'
-Then wait. Do not write in ${folder} yourself${worker.writes ? ", except for that report" : ""}.`;
+Then wait. Do not write in ${folder} yourself.`;
 }
 
 /** Names a card so the coordinator knows whom to tell and where to read it again. */
