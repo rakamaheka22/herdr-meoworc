@@ -1,10 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
+import { unlink } from "fs/promises";
 import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, writeTextFile } from "herdr";
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, switchState as serviceChoice, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -67,6 +68,8 @@ export class Setup {
     this.replace = { jira: false, slack: false }; // Replace on a saved key
     this.tested = { jira: null, slack: null }; // { ok, sentence }
     this.testing = { jira: false, slack: false };
+    this.testRun = { jira: 0, slack: 0 }; // grows when a running Test's answer no longer counts
+    this.testDraft = { jira: null, slack: null }; // the draft file a Test made, to remove on No
     this.py = true;
     this.jiraUrl = InputState.new({ value: "", placeholder: "team.atlassian.net" });
     this.jiraUser = InputState.new({ value: "", placeholder: "you@example.com" });
@@ -148,7 +151,8 @@ export class Setup {
     if (plan.dropAgain) await dropDrafts();
   }
 
-  on(service) { return this.switches[service].value; }
+  /** The one three-way rule for the switch, the step and Finish: "on", "off", or null when not known. */
+  serviceState(service) { return serviceChoice(this.switches, setup(), found(), service); }
 
   fieldsOf(service) {
     return service === "jira"
@@ -176,6 +180,12 @@ export class Setup {
     cx.notify();
   }
 
+  async dropTestDraft(service) {
+    const path = this.testDraft[service];
+    this.testDraft[service] = null;
+    if (path) await unlink(path).catch(() => {}); // gone already is fine
+  }
+
   async test(service, cx) {
     const next = setupStep(this.state, "test");
     if (!next) return; // busy or closed
@@ -185,25 +195,32 @@ export class Setup {
     this.state = next;
     this.testing[service] = true;
     this.tested[service] = null;
+    const run = ++this.testRun[service];
+    const live = () => this.testRun[service] === run; // No pressed since: the answer does not count, its draft goes
     cx.notify();
     const task = (async () => {
       try {
         const made = await keys("draft", service);
+        if (made?.ok !== false && made?.path) this.testDraft[service] = made.path;
+        if (!live()) return;
         if (made?.ok === false) {
           this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
           return;
         }
         // The typed key goes straight into its private draft file: never into shared state or a command.
         await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
+        if (!live()) return;
         const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
+        if (!live()) return;
         const answer = JSON.parse(r.stdout);
         this.tested[service] = answer.ok
           ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
           : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
       } catch {
         // A raw error's text may hold anything, even a typed key: never show it.
-        this.tested[service] = { ok: false, sentence: testFailed(service) };
+        if (live()) this.tested[service] = { ok: false, sentence: testFailed(service) };
       } finally {
+        if (!live()) await this.dropTestDraft(service); // No came while the Test ran: no draft, no answer
         this.testing[service] = false;
         this.state = setupStep(this.state, "end");
         if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
@@ -381,28 +398,25 @@ export class Setup {
       .child(this.agentList("worker"));
   }
 
-  /** What the switch shows: whether the service is on, or null while neither is chosen (the lookup failed
-   *  and the person did not press it). */
-  switchShown(service) {
-    const sw = this.switches[service];
-    if (sw?.touched) return sw.value === true;
-    const saved = setup();
-    if (typeof saved?.[service] === "boolean") return saved[service];
-    return found() !== undefined ? Boolean(found()[service]) : null;
-  }
-
   switchRow(service) {
-    const shown = this.switchShown(service);
+    const state = this.serviceState(service);
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
       .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
       .on_click((_e, cx) => {
+        if (!value) {
+          // No: a Test still running must not answer afterwards, and its draft file goes.
+          this.testRun[service] = (this.testRun[service] ?? 0) + 1;
+          this.clearService(service); this.replace[service] = false; this.ownMode[service] = false;
+          const draft = this.testDraft[service];
+          this.testDraft[service] = null;
+          if (draft) cx.spawn(async () => { await unlink(draft).catch(() => {}); }); // gone already is fine
+        }
         this.switches[service] = { value, touched: true };
         this.tested[service] = null; // an answer was about the fields as they were
-        if (!value) { this.clearService(service); this.replace[service] = false; this.ownMode[service] = false; }
         this.error = ""; cx.notify();
       }).child(text);
     return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
-      .child(seg("No", shown === false, false)).child(seg("Yes", shown === true, true));
+      .child(seg("No", state === "off", false)).child(seg("Yes", state === "on", true));
   }
 
   testedLine(service) {
@@ -434,10 +448,11 @@ export class Setup {
   }
 
   jiraStep(cx) {
-    const on = this.on("jira"), mode = this.mode("jira");
+    const state = this.serviceState("jira"), on = state === "on", mode = this.mode("jira");
     return v_flex().gap(10)
       .child(this.switchRow("jira"))
-      .when(!on, (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
+      .when(state === null, (el) => el.child(note("Meoworc could not look for a Jira connection. Choose No or Yes.")))
+      .when(state === "off", (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
@@ -455,10 +470,11 @@ export class Setup {
   }
 
   slackStep(cx) {
-    const on = this.on("slack"), mode = this.mode("slack");
+    const state = this.serviceState("slack"), on = state === "on", mode = this.mode("slack");
     return v_flex().gap(10)
       .child(this.switchRow("slack"))
-      .when(!on, (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
+      .when(state === null, (el) => el.child(note("Meoworc could not look for a Slack connection. Choose No or Yes.")))
+      .when(state === "off", (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
