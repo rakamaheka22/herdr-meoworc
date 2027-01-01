@@ -1,9 +1,12 @@
 """What jira.py and slack.py share: problems, a time limit, and hiding what is secret."""
-import json, os, signal
+import json, os, signal, subprocess, threading
 
 LIMIT = float(os.environ.get("MEOWORC_LIMIT") or 40)  # seconds, for everything
 CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 secrets = []
+children = []  # programs started that the time limit must end with us
+_answer = threading.Lock()
+_printed = False
 
 
 class Problem(Exception):
@@ -57,18 +60,64 @@ def hide(text):
     return " ".join(str(text).split())[:300]
 
 
+def finish(answer):
+    """Prints the one answer. False when an answer was printed already."""
+    global _printed
+    with _answer:
+        if _printed:
+            return False
+        _printed = True
+        print(json.dumps(answer), flush=True)
+        return True
+
+
+def end_child(process):
+    """Ends a child program and what it started."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except Exception:
+        pass
+
+
+def end_children():
+    for process in list(children):
+        end_child(process)
+
+
+def answer_of(work, args):
+    try:
+        return {"ok": True, **work(args)}
+    except Problem as p:
+        return {"ok": False, "problem": p.code, "detail": hide(p.detail), "sure": p.sure}
+    except Exception as e:  # of an odd answer: only its kind is said, as its text may hold anything
+        return {"ok": False, "problem": "odd", "detail": type(e).__name__, "sure": late.sure}
+
+
 def run(work, args):
     """Prints what `work` gives, or its problem, as JSON. Always ends in time."""
-    def ring(*_):
-        raise late
-    signal.signal(signal.SIGALRM, ring)
-    signal.setitimer(signal.ITIMER_REAL, LIMIT)
-    try:
-        answer = {"ok": True, **work(args)}
-    except Problem as p:
-        answer = {"ok": False, "problem": p.code, "detail": hide(p.detail), "sure": p.sure}
-    except Exception as e:  # of an odd answer: only its kind is said, as its text may hold anything
-        answer = {"ok": False, "problem": "odd", "detail": type(e).__name__, "sure": late.sure}
-    signal.setitimer(signal.ITIMER_REAL, 0)
-    print(json.dumps(answer), flush=True)
-    os._exit(0)  # without waiting for calls that are still open
+    if hasattr(signal, "SIGALRM") and hasattr(signal, "setitimer"):
+        def ring(*_):
+            raise late
+        signal.signal(signal.SIGALRM, ring)
+        signal.setitimer(signal.ITIMER_REAL, LIMIT)
+        answer = answer_of(work, args)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        finish(answer)
+        os._exit(0)  # without waiting for calls that are still open
+
+    # Without an alarm (Windows): a thread prints the same answer once, ends what we started, and ends us.
+    def expired():
+        finish({"ok": False, "problem": "time", "detail": hide(late.detail), "sure": late.sure})
+        end_children()
+        os._exit(0)
+
+    timer = threading.Timer(LIMIT, expired)
+    timer.daemon = True
+    timer.start()
+    answer = answer_of(work, args)
+    timer.cancel()
+    finish(answer)
+    os._exit(0)

@@ -3,7 +3,12 @@ files, and passes over what people and agents wrote. Prints JSON.
   usage.py load <folder for saved totals> [<coordinator's folder>]"""
 import sys
 sys.dont_write_bytecode = True  # a new file in the mod's folder would make Herdr load it again
-import fcntl, glob, json, os, re, sqlite3, time
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+import glob, json, os, re, sqlite3, time
 from datetime import datetime
 from outside import LIMIT, run
 
@@ -446,8 +451,18 @@ def load(args):
     os.makedirs(folder, mode=0o700, exist_ok=True)
     os.chmod(folder, 0o700)
     path = os.path.join(folder, "totals.json")
-    with open(os.path.join(folder, "lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # let go when the program ends, however it ends
+    with open(os.path.join(folder, "lock"), "w" if fcntl else "a+b") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # let go when the program ends, however it ends
+        else:
+            # msvcrt.locking gives up after about ten seconds; wait as long as the other load runs.
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
         try:
             with open(path, encoding="utf-8") as f:
                 kept = json.load(f)
