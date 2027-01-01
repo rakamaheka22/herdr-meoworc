@@ -174,6 +174,7 @@ test("the Jira and Slack steps draw their switches, and Yes shows the part for i
   w.setup.step = 2;
   let tree = draw(w.setup, ctx);
   assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"), "the No and Yes of Jira are there");
+  assert.ok("self_start" in byId(tree, "jira-switch").attrs, "the switch group is only as wide as its two choices");
   assert.deepEqual([byId(tree, "jira-no").labels, byId(tree, "jira-yes").labels], [["No"], ["Yes"]]);
   assert.match(text(tree), /Jira is off\./);
   assert.ok(!text(tree).includes("Site address") && !byId(tree, "jira-test"));
@@ -195,6 +196,7 @@ test("the Jira and Slack steps draw their switches, and Yes shows the part for i
   w.setup.step = 3;
   tree = draw(w.setup, ctx);
   assert.ok(byId(tree, "slack-no") && byId(tree, "slack-yes"), "the No and Yes of Slack are there");
+  assert.ok("self_start" in byId(tree, "slack-switch").attrs, "Slack's switch group is only as wide as its two choices");
   assert.match(text(tree), /Slack is off\./);
   assert.ok(!text(tree).includes("User token") && !byId(tree, "slack-test"));
   await press(ctx, tree, "slack-yes");

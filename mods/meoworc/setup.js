@@ -451,7 +451,7 @@ export class Setup {
         if (!value) { this.clearService(service); this.replace[service] = false; this.ownMode[service] = false; }
         this.error = ""; cx.notify();
       }).child(text);
-    return h_flex().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
+    return h_flex().id(`${service}-switch`).self_start().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
       .child(seg("No", shown === false, false)).child(seg("Yes", shown === true, true));
   }
 

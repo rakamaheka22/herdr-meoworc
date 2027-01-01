@@ -305,6 +305,7 @@ test("the tab group has roles and labels, fits both tabs, and the choice stays w
   tree = chooseInbox(ctx, todo, tree);
   const group = byId(tree, "todo-tabs");
   assert.equal(group.attrs.role, "tab_list");
+  assert.ok("self_start" in group.attrs, "the group is only as wide as its tabs, not the card");
   const inbox = byId(tree, "todo-tab-inbox"), pulls = byId(tree, "todo-tab-pulls");
   assert.deepEqual([inbox.attrs.role, pulls.attrs.role], ["tab", "tab"]);
   assert.deepEqual([inbox.attrs.aria_selected, pulls.attrs.aria_selected], [true, false]);

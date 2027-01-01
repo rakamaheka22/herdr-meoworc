@@ -15,8 +15,7 @@ import { linkOf, mentions, messages } from "./slack.js";
 import { jiraOn, services, slackOn } from "./services.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
 import { inboxKnown, inboxTodo, kindLabel, knownNumber, reviewCount, reviewList, tabLabel } from "./board-todo-model.js";
-import { openInbox, openPull, page, pill, showPage, stop, waiting, lined } from "./ui.js";
-import { row } from "./split.js";
+import { openInbox, openPull, page, pill, showPage, stop, tag, waiting, lined } from "./ui.js";
 import { openSetup } from "./setup.js";
 
 const KIND_COLOR = { Plan: C.lavender, Question: C.lime, "To send": C.lime, Jira: C.lavender, Slack: C.lavender, Waiting: C.lime, Done: C.soft, "Cannot read": C.soft };
@@ -56,19 +55,29 @@ export class TodoCard {
         .on_key_down((e, cx) => { if (["enter", "space", " "].includes(e.key)) { this.chooseTab(key, cx); cx.stop_propagation(); } })
         .child(div().flex_none().child(label));
     };
-    return h_flex().id("todo-tabs").role("tab_list").flex_none().p(2).gap(2).rounded_full().bg(C.soft)
+    return h_flex().id("todo-tabs").role("tab_list").self_start().flex_none().p(2).gap(2).rounded_full().bg(C.soft)
       .child(tab("inbox", labels.inbox)).child(tab("pulls", labels.pulls));
+  }
+
+  /** One line: its kind, its title cut to the room left, and its age. Five and See more fit the card. */
+  lineRow(id, first, title, age, label, onClick) {
+    return h_flex().id(id).flex_none().h(28).px(6).gap(6).items_center().rounded(10).cursor_pointer()
+      .hover((s) => s.bg(C.soft)).accessibility_label(label).on_mouse_down("left", stop).on_click(onClick)
+      .child(first)
+      .child(div().flex_1().min_w(0).text_size(12.5).font_medium().truncate().child(title))
+      .child(div().flex_none().text_size(11).text_color(C.label).child(age));
   }
 
   inboxRow(item, now) {
     const worker = item.kind === "waiting" && item.agent ? crewRows().find((r) => r.address === item.agent.address) : null;
     const about = detailOf(worker ? { ...item, worker } : item, LINKS);
-    const label = kindLabel(item), title = about.title || item.title || item.key;
-    return row({ id: `todo-inbox-${item.key}`, title, facts: "", tags: [[label, KIND_COLOR[label] ?? C.soft]], age: ago(item.created, now), onClick: () => openInbox(item.key) });
+    const label = kindLabel(item), title = about.title || item.title || item.key, age = ago(item.created, now);
+    return this.lineRow(`todo-inbox-${item.key}`, tag(label, KIND_COLOR[label] ?? C.soft), title, age, [label, title, age].filter(Boolean).join(", "), () => openInbox(item.key));
   }
 
   pullRow(item, now) {
-    return row({ id: `todo-pr-${item.key}`, title: item.title || `${item.repo} #${item.number}`, facts: `${item.repo} #${item.number}`, tags: [], age: ago(item.updated, now), onClick: () => openPull(item.key) });
+    const repo = `${item.repo} #${item.number}`, title = item.title || repo, age = ago(item.updated, now);
+    return this.lineRow(`todo-pr-${item.key}`, div().flex_none().text_size(11).text_color(C.label).child(repo), title, age, [repo, title, age].filter(Boolean).join(", "), () => openPull(item.key));
   }
 
   inboxBody(cx, todo, svc, now) {
