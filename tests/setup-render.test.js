@@ -16,7 +16,7 @@ for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(m
 // refuses any other write or delete, as the real app does, so a draft outside it cannot be removed here either.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
 import { readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
-const norm = (p) => String(p).replaceAll("\\", "/");
+const norm = (p) => String(p).replaceAll("\\\\", "/");
 const root = () => norm(globalThis.__herdrAppHome ?? "/app");
 const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
 const deny = (p) => { const e = new Error(Date.now ? p + " is outside every granted write root" : ""); e.code = "EACCES"; throw e; };
