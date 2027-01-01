@@ -54,7 +54,8 @@ key; Cancel, and the next opening after a crash, delete it.
 4 Slack     [ No | Yes ]   User token, Words to watch for (optional) [Test]
 ```
 
-- It opens by itself once, when there is no notes folder and it was not closed before. Closing it is remembered **(call)**.
+- It opens by itself once, when there is no notes folder. Opening it by itself is remembered **(call)**: the choice
+  `closed` is saved right then, so it never opens by itself again, but Setup in the sidebar or the Inbox still opens it.
 - Opened again, it shows the current choices. A saved token is never shown, only "Saved", with Replace and Remove.
 - Token fields use Herdr's masked input.
 - A failed Test says why and does not block Finish **(call)**: the person may be offline.

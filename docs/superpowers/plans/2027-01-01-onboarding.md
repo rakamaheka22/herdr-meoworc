@@ -133,7 +133,8 @@
   then make the folder; then save the choices. A failure stops there, names its step and leaves the choices as they were.
 
 - Four steps and their fields as in the spec, with Back and Next. `~/Meoworc` is made with `harness.sh init "$HOME" Meoworc`; if the name is taken by something else, the script's sentence shows and the name can be changed.
-- `openSetup` drops old drafts first; Cancel and closing drop them and save `closed`. The top bar opens it once when `isFirst`, never during `checking()`.
+- `openSetup` drops old drafts first; Cancel and closing drop them. The top bar opens it once when `isFirst` (never during
+  `checking()`) and saves `closed` right then, so it opens by itself once; Setup in the sidebar and the Inbox open it again.
 - Token inputs use `set_masked(true)`. Writing a draft: `keys.py draft`, then `writeTextFile(path, text, "")`. The input is emptied after Finish.
 - Opened again: current folder, locked only when `folderExists()` is true (one that is missing can be chosen anew, as the Inbox's `Choose again` needs), chosen agents, and per service its source: `Saved` with Replace and Remove, `Connected through your OpenCode settings`, or `Connected through slack-watch`.
 - Yes without the needed fields and without a source: Finish goes to that step and says what is missing.
