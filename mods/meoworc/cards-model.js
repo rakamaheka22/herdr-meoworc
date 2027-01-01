@@ -1,4 +1,5 @@
-// Inbox cards: Markdown files with a short header. No imports, so Node can test it.
+// Inbox cards: Markdown files with a short header. Imports no Herdr module, so Node can test it.
+import { isFull } from "./platform-model.js";
 // Header values are JSON; plain text is accepted for simple ones, as people and agents write it.
 
 const KINDS = ["plan", "question", "done", "comment", "reply"];
@@ -81,7 +82,7 @@ export function parseCard(name, text, agent = DEFAULT_AGENT) {
     const title = readText(h.title, "title");
     if (!isText(title)) throw new Error("It has no title.");
     const workers = readList(h.workers, "workers", (w) => isText(w?.name) && isText(w.folder) && isText(w.task))
-      .map((w) => ({ name: w.name, folder: w.folder, agent: isText(w.agent) ? w.agent : agent, task: w.task }));
+      .map((w) => ({ name: w.name, folder: String(w.folder).replaceAll("\\", "/"), agent: isText(w.agent) ? w.agent : agent, task: w.task }));
     const sends = kind === "comment" || kind === "reply";
     if (sends && !parts.body.trim()) throw new Error("It has no text to send.");
     return {
@@ -154,7 +155,7 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   // Names become a tab, a note's file name and part of a command the worker runs.
   if (!workers.every((w) => /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(w.name))) return no("A worker's name may only have letters, digits, spaces, dots and dashes.");
   if (new Set(workers.map((w) => w.name)).size < workers.length) return no("Two workers have the same name.");
-  const lost = workers.find((w) => !w.folder.startsWith("/"));
+  const lost = workers.find((w) => !isFull(w.folder, "macos") && !isFull(w.folder, "windows"));
   if (lost) return no(`The folder for ${lost.name} is not a full path.`);
   if (running + workers.length > limit) return no(`That would be ${running + workers.length} workers from plans; the limit is ${limit}.`);
   return { ok: true };

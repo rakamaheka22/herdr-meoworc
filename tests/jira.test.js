@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { WIN, pythonSpawn, removeFile, withPath } from "./helpers.mjs";
+import { WIN, homeEnv, pythonSpawn, removeFile, withPath } from "./helpers.mjs";
+import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/meoworc/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -24,7 +25,7 @@ async function jira(args, { say = "", entry = {}, settings, limit, env = {}, own
     writeFileSync(join(home, "meoworc", "jira.json"), typeof own === "string" ? own : JSON.stringify(own));
     chmodSync(join(home, "meoworc", "jira.json"), 0o600);
   }
-  const child = pythonSpawn([at("../mods/meoworc/jira.py"), ...args], { env: { PATH: path ?? (uvx ? withPath(uvx) : process.env.PATH), HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }), ...(own !== undefined && { LOG: log, SAY: say }), ...env } });
+  const child = pythonSpawn([at("../mods/meoworc/jira.py"), ...args], { env: { ...homeEnv(home), PATH: path ?? (uvx ? withPath(uvx) : process.env.PATH), XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }), ...(own !== undefined && { LOG: log, SAY: say }), ...env } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
@@ -123,6 +124,7 @@ test("a ticket with a strange key or link is dropped", () => {
 });
 test("not being able to run the helper is said too", () => {
   assert.match(jiraProblem(new Error("No such file or directory")), /python3/);
+  assert.match(jiraProblem(new Error(NEEDS_PYTHON)), /Jira needs Python 3 for Windows/);
   assert.match(jiraProblem(new Error("odd")), /odd/);
 });
 

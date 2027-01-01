@@ -6,6 +6,7 @@ import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
 import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
+import { gitProblem, hasPython, preparePlatform, pythonMissingNote, runPython, slash } from "./platform.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 import { openLink, pill, startSteps, TextBox } from "./ui.js";
@@ -17,11 +18,11 @@ const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
 const PY_URL = "https://www.python.org/downloads/";
 
-const keysScript = () => `${appHome()}/mods/meoworc/keys.py`;
+const keysScript = () => slash(`${appHome()}/mods/meoworc/keys.py`);
 
 /** Runs one keys.py command. Prints no token; a token never goes into a command. */
 async function keys(...args) {
-  const r = await exec("python3", [keysScript(), ...args], { timeout: 15_000 });
+  const r = await runPython([keysScript(), ...args], { timeout: 15_000 });
   return JSON.parse(r.stdout);
 }
 /** Deletes old drafts; never throws. */
@@ -51,7 +52,7 @@ export class Setup {
     this.currentFolder = harness()?.folder ?? null;
     this.folderLocked = false;
     this.vaults = [];
-    this.vault = home();
+    this.vault = slash(home());
     this.folderName = InputState.new({ value: "Meoworc", placeholder: "Folder name" });
     this.known = null; // agents Herdr knows; null while loading, or when the read failed
     this.knownError = false;
@@ -68,6 +69,7 @@ export class Setup {
     this.tested = { jira: null, slack: null }; // { ok, sentence }
     this.testing = { jira: false, slack: false };
     this.py = true;
+    this.git = null;
     this.jiraUrl = InputState.new({ value: "", placeholder: "team.atlassian.net" });
     this.jiraUser = InputState.new({ value: "", placeholder: "you@example.com" });
     this.jiraToken = InputState.new({ value: "", placeholder: "API token" });
@@ -83,6 +85,8 @@ export class Setup {
     if (checking()) { this.loaded = true; this.markLoaded(); return; }
     cx.spawn(async (cx) => {
       try {
+        await preparePlatform();
+        this.git = gitProblem();
         this.vaults = await obsidianVaults();
         try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
         const saved = setup(), knownList = this.known ?? [];
@@ -99,7 +103,7 @@ export class Setup {
         await findServices();
         this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
         this.switches = applyFound(this.switches, setup(), found()); // untouched: saved choice or the source; failed lookup stays unknown
-        this.py = await exec("python3", ["--version"]).then((r) => r.code === 0).catch(() => false);
+        this.py = await hasPython();
       } finally {
         this.loaded = true;
         this.markLoaded();
@@ -195,7 +199,7 @@ export class Setup {
         }
         // The typed key goes straight into its private draft file: never into shared state or a command.
         await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
-        const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
+        const r = await runPython([slash(`${appHome()}/mods/meoworc/${service}.py`), "test"], { timeout: 50_000 });
         const answer = JSON.parse(r.stdout);
         this.tested[service] = answer.ok
           ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
@@ -322,12 +326,12 @@ export class Setup {
         .child(div().text_size(14).font_medium().child(shortFolder(this.currentFolder, home())))
         .child(note("A folder that is already set up is never moved or renamed."));
     }
-    const vaults = this.vaults.filter((v) => v !== home());
-    const homeOn = this.vault === home();
+    const vaults = this.vaults.filter((v) => v !== slash(home()));
+    const homeOn = this.vault === slash(home());
     return v_flex().gap(10)
       .child(label("Where should the notes go?"))
       .child(v_flex().gap(6)
-        .child(this.choice("folder-home", "~/Meoworc", "Made in your home folder.", homeOn, (_e, cx) => { this.vault = home(); this.folderName.set_value("Meoworc"); this.error = ""; cx.notify(); }))
+        .child(this.choice("folder-home", "~/Meoworc", "Made in your home folder.", homeOn, (_e, cx) => { this.vault = slash(home()); this.folderName.set_value("Meoworc"); this.error = ""; cx.notify(); }))
         .children(vaults.map((v) => this.choice(`folder-${v}`, v.split("/").pop(), shortFolder(v, home()), this.vault === v, (_e, cx) => { this.vault = v; this.error = ""; cx.notify(); })))
         .child(h_flex().id("folder-other").flex_none().h(36).px(12).items_center().rounded(14).cursor_pointer().hover((s) => s.bg(C.soft))
           .accessibility_label("Choose another folder…").text_size(13).on_click((_e, cx) => cx.spawn(async (cx) => {
@@ -340,8 +344,8 @@ export class Setup {
           })).child("Choose another folder…")))
       .child(label("Folder name"))
       .child(field(this.folderName))
-      .child(note(this.vault === home()
-        ? `New folder: ${shortFolder(`${home()}/${this.folderName.value().trim() || "Meoworc"}`, home())}. Your own notes are left alone.`
+      .child(note(this.vault === slash(home())
+        ? `New folder: ${shortFolder(`${slash(home())}/${this.folderName.value().trim() || "Meoworc"}`, home())}. Your own notes are left alone.`
         : `A new folder is made in ${shortFolder(this.vault, home())}. Your own notes are left alone.`));
   }
 
@@ -411,7 +415,7 @@ export class Setup {
   }
 
   toolNotes() {
-    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child("python3 is not installed. Meoworc needs it for Jira and Slack."), this.link("jira-py-link", "Where to get python3", PY_URL)];
+    if (!this.py) return [div().flex_none().text_size(12.5).font_medium().child(pythonMissingNote()), this.link("jira-py-link", "Where to get Python 3", PY_URL)];
     if (tools()?.uvx === false) return [div().flex_none().text_size(12.5).font_medium().child("uvx is not installed. Jira needs it to start its helper."), this.link("jira-uvx-link", "Where to get uvx", UV_URL)];
     return [];
   }
@@ -472,6 +476,7 @@ export class Setup {
       .child(h_flex().flex_none().items_center().gap(10)
         .child(div().flex_1().text_size(20).font_semibold().child("Set up Meoworc"))
         .child(div().flex_none().text_size(12).text_color(C.label).child(`${this.step + 1} of 4 · ${TITLES[step]}`)))
+      .when(Boolean(this.git), (el) => el.child(div().id("setup-git").flex_none().text_size(12.5).font_medium().child(this.git)))
       .child(v_flex().id("setup-body").flex_1().min_h(0).gap(10).overflow_y_scrollbar().mode("hover").child(body))
       .when(Boolean(this.error), (el) => el.child(div().id("setup-error").flex_none().text_size(12.5).font_medium().child(this.error)))
       .child(h_flex().flex_none().justify_between().gap(8)

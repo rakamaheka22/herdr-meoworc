@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { WIN, python, removeFile, withPath } from "./helpers.mjs";
+import { WIN, homeEnv, python, removeFile, withPath } from "./helpers.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/keys.py", import.meta.url));
 const TOKEN = "tok-very-secret-1", SLACK_TOKEN = "xoxp-made-up-for-tests";
@@ -12,7 +12,7 @@ const root = () => mkdtempSync(join(tmpdir(), "bento keys "));
 const mode = (path) => statSync(path).mode & 0o777;
 
 function keys(args, { home = root(), path = process.env.PATH } = {}) {
-  const r = python([helper, ...args], { env: { PATH: path, HOME: home, XDG_CONFIG_HOME: home } });
+  const r = python([helper, ...args], { env: { ...homeEnv(home), PATH: path, XDG_CONFIG_HOME: home } });
   assert.equal(r.stderr, "");
   for (const secret of [TOKEN, SLACK_TOKEN]) assert.ok(!r.stdout.includes(secret), "a token shows");
   return { home, ...JSON.parse(r.stdout) };

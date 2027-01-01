@@ -10,6 +10,7 @@ import { gitFacts, Letters, placeOf, sent, who } from "./kanban-model.js";
 import { ago, shortFolder } from "./model.js";
 import { LEAD } from "./names.js";
 import { request } from "./requests.js";
+import { runShell, slash } from "./platform.js";
 import { factLines, section } from "./split.js";
 import { AGENTS, sessionAt, workerLine } from "./stats-model.js";
 import { talk } from "./talk.js";
@@ -147,7 +148,7 @@ export class WorkerPanel {
       let result;
       try {
         // tell.sh types nothing where no agent runs. It may wait a minute while someone types there.
-        if (to === "worker") result = sent((await exec("sh", [`${harness().folder}/tell.sh`, row.address, text], { timeout: 200_000 })).code);
+        if (to === "worker") result = sent((await runShell([slash(`${harness().folder}/tell.sh`), row.address, text], { timeout: 200_000 })).code);
         else result = { ok: true, text: (await ask(request("worker", row, text)))?.told === false ? `Kept for ${LEAD}, which is not running.` : `${LEAD} has it, and answers in the Inbox.` };
       } catch (e) { result = to === "worker" ? sent(3) : { ok: false, text: e.message }; }
       this.keep();

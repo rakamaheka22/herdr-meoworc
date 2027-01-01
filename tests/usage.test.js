@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pythonSpawn } from "./helpers.mjs";
+import { homeEnv, pythonSpawn } from "./helpers.mjs";
 import { claudeTitle, codexCount, codexMeta, codexRecord, codexSkill, codexTier, codexTurn, ocReply, person, reply, SECRET } from "./stand-ins/records.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/usage.py", import.meta.url));
@@ -12,7 +12,7 @@ const dayOf = (t) => new Date(t).toLocaleDateString("sv");
 const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "bbbbbbbb-0000-4000-8000-000000000002";
 
 async function load(p, { env = {}, harness, kill } = {}) {
-  const child = pythonSpawn([helper, "load", join(p.home, "saved"), ...(harness ? [harness] : [])], { env: { PATH: process.env.PATH, HOME: p.home, ...env } });
+  const child = pythonSpawn([helper, "load", join(p.home, "saved"), ...(harness ? [harness] : [])], { env: homeEnv(p.home, env) });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   if (kill) setTimeout(() => child.kill("SIGKILL"), kill);
@@ -51,7 +51,7 @@ test("each reply counts on its local day", async () => {
   p.claude(A, [reply("m1", utc(`${d}T16:59:00Z`)), reply("m2", utc(`${d}T17:01:00Z`))]); // 23:59 and 00:01 in Jakarta
   assert.deepEqual((await load(p, { env: { TZ: "Asia/Jakarta" } })).rows.map((r) => r.day).sort(), [d, next]);
   // The day of a clock change, asked of the function itself: such a day may be months away.
-  const child = pythonSpawn(["-c", "import sys; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import usage; print(*[usage.day_of(x) for x in sys.argv[2:]])", dirname(helper), `${year}-03-29T00:30:00Z`, "2026-03-28T23:30:00Z", "2026-03-29T21:59:00Z", "2026-03-29T22:01:00Z"], { env: { PATH: process.env.PATH, TZ: "Europe/Berlin" } });
+  const child = pythonSpawn(["-c", "import sys; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import usage; print(*[usage.day_of(x) for x in sys.argv[2:]])", dirname(helper), `${year}-03-29T00:30:00Z`, "2026-03-28T23:30:00Z", "2026-03-29T21:59:00Z", "2026-03-29T22:01:00Z"], { env: homeEnv(process.env.HOME ?? "", { TZ: "Europe/Berlin" }) });
   let out = ""; child.stdout.on("data", (x) => { out += x; }); await new Promise((done) => child.on("close", done));
   assert.deepEqual(out.trim().split(" ").slice(1), ["2026-03-29", "2026-03-29", "2026-03-30"]);
 });

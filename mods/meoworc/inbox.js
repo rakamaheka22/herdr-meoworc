@@ -26,6 +26,7 @@ import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
+import { gitProblem, preparePlatform } from "./platform.js";
 import { draftButtonsOff, draftLine, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
@@ -71,6 +72,7 @@ export class InboxPage extends Sized {
     this.setupAgentsError = false;
     cx.spawn(async (cx) => {
       if (checking()) return;
+      await preparePlatform();
       this.setupAgents = await knownAgents().catch(() => { this.setupAgentsError = true; return []; });
       cx.notify();
     });
@@ -476,6 +478,8 @@ export class InboxPage extends Sized {
         .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
+      .when(Boolean(gitProblem()), (el) => el.child(h_flex().id("no-git").flex_none().p(16).rounded(22).bg(C.lime).text_size(13)
+        .child(div().min_w(0).child(gitProblem() ?? ""))))
       .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
         .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for ${LEAD}, which is not running.`))
         .child(pill("inbox-kept", `Open ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))

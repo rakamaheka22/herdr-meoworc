@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pythonSpawn } from "./helpers.mjs";
+import { homeEnv, pythonSpawn } from "./helpers.mjs";
 import { person } from "./stand-ins/records.mjs";
 import { conversation, talkProblem } from "../mods/meoworc/talk-model.js";
 
@@ -12,7 +12,7 @@ const A = "aaaaaaaa-0000-4000-8000-000000000001", T0 = Date.parse("2026-12-01T10
 const iso = (n) => new Date(T0 + n * 1000).toISOString();
 
 async function talk(p, ...args) {
-  const child = pythonSpawn([helper, ...args], { env: { PATH: process.env.PATH, HOME: p.home } });
+  const child = pythonSpawn([helper, ...args], { env: homeEnv(p.home) });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));

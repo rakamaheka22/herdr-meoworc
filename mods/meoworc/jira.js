@@ -1,13 +1,14 @@
 // The only file that runs jira.py, which reads the person's own settings.
-import { appHome, exec, setShared, shared } from "herdr";
+import { appHome, setShared, shared } from "herdr";
 import { countArrivals } from "./arrivals.js";
 import { sites } from "./ui.js";
 import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, TICKETS } from "./jira-model.js";
 import { jiraDone, jiraItems, jiraNews } from "./news.js";
 import { savePicked } from "./picked.js";
+import { runPython, slash } from "./platform.js";
 import { services } from "./services.js";
 
-const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/meoworc/jira.py`, ...args], { timeout: 50_000 })).stdout);
+const run = async (...args) => JSON.parse((await runPython([slash(`${appHome()}/mods/meoworc/jira.py`), ...args], { timeout: 50_000 })).stdout);
 
 let site = null; // known after the first load
 export const ticketUrl = (key) => (site ? `${site}/browse/${key}` : null);

@@ -1,11 +1,12 @@
-import { appHome, exec, panes, spaces } from "herdr";
+import { appHome, panes, spaces } from "herdr";
 import { WebSocket } from "websocket";
 import { extras, held, servers } from "./preview-model.js";
+import { runShell, slash } from "./platform.js";
 
 // One tab of a hidden browser, driven over its DevTools protocol. It sends the page as pictures whenever the page changes, and takes
 // the mouse and the keyboard back. Adapted from Over9k (MIT, see LICENSE-over9k.txt).
-const script = (...args) => exec("sh", [`${appHome()}/mods/meoworc/preview.sh`, ...args], { timeout: 20_000 });
-const profile = () => `${appHome()}/data/meoworc/browser`;
+const script = (...args) => runShell([slash(`${appHome()}/mods/meoworc/preview.sh`), ...args.map(slash)], { timeout: 20_000 });
+const profile = () => slash(`${appHome()}/data/meoworc/browser`);
 
 /** What listens on this computer from inside the folders of the open workers. */
 export async function devServers() {

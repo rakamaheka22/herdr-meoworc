@@ -1,5 +1,6 @@
 // Whether Jira and Slack are on, live: the person's choices of the setup over what was found here.
-import { appHome, checking, exec, run, setShared, shared } from "herdr";
+import { appHome, checking, run, setShared, shared } from "herdr";
+import { runPython, slash } from "./platform.js";
 import { serviceOn, sprintStep } from "./setup-model.js";
 
 const SETUP = "meoworc.setup", FOUND = "meoworc.found", SPRINT = "meoworc.sprint";
@@ -24,7 +25,7 @@ export async function findServices() {
   if (checking()) return false;
   let answer, ok = false;
   try {
-    const r = await exec("python3", [`${appHome()}/mods/meoworc/keys.py`, "status"], { timeout: 15_000 });
+    const r = await runPython([slash(`${appHome()}/mods/meoworc/keys.py`), "status"], { timeout: 15_000 });
     if (r.code === 0) answer = JSON.parse(r.stdout);
   } catch { /* not read: the last found state stays */ }
   if (answer && answer.ok === true) {

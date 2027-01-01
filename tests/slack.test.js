@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, w
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { pythonSpawn, removeFile } from "./helpers.mjs";
+import { homeEnv, pythonSpawn, removeFile } from "./helpers.mjs";
+import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { plain, readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "../mods/meoworc/slack-model.js";
 import { pretendSlack } from "./stand-ins/slack.mjs";
 
@@ -24,7 +25,7 @@ async function slack(args, { answers = {}, config = CONFIG, env = `SLACK_USER_TO
   mkdirSync(dir);
   if (config !== null) writeFileSync(join(dir, "config.json"), typeof config === "string" ? config : JSON.stringify(config));
   if (env !== null) writeFileSync(join(dir, ".env"), env);
-  const child = pythonSpawn([helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: address ?? fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+  const child = pythonSpawn([helper, ...args], { env: { ...homeEnv(home), XDG_CONFIG_HOME: home, MEOWORC_SLACK: address ?? fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
@@ -53,7 +54,7 @@ async function slackOwn(args, { home: given, own, draft, draftMode = 0o600, answ
     chmodSync(join(dir, "slack.draft.json"), draftMode);
   }
   try {
-    const child = pythonSpawn([helper, ...args], { env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home, MEOWORC_SLACK: fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
+    const child = pythonSpawn([helper, ...args], { env: { ...homeEnv(home), XDG_CONFIG_HOME: home, MEOWORC_SLACK: fake.url, ...(limit && { MEOWORC_LIMIT: String(limit) }) } });
     let out = "", err = "";
     child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
     await new Promise((done) => child.on("close", done));
@@ -83,7 +84,7 @@ test("a mention leaves when answered", async () => {
   ]);
   assert.deepEqual([open, wrote, before, reacted, others, dm, dmQuiet].map((l) => l.length), [1, 0, 1, 0, 1, 0, 1]);
   assert.deepEqual(open[0], { kind: "slack", key: `C00000WEB/${at}`, channel: "#web", who: "mia", text: "@you can you look?", at: Math.floor(Number(at) * 1000), url: `${SITE}/archives/C00000WEB/p${at.replace(".", "")}`, folder: open[0].folder, sendable: false });
-  assert.match(open[0].folder, /^\/.*\/web$/);
+  assert.match(open[0].folder, /^(?:[A-Za-z]:)?\/.*\/web$/);
   assert.equal(before[0].key, `C00000WEB/${old}`);
   assert.deepEqual([dmQuiet[0].channel, dmQuiet[0].sendable], ["a direct message", true]);
 });
@@ -139,6 +140,7 @@ test("every problem has a sentence, without the token", async () => {
     if (says) assert.match(slackProblem(answer) ?? "", says, String(i)); else assert.equal(slackProblem(answer), null);
   }));
   assert.match(slackProblem(new Error("No such file")), /python3/);
+  assert.match(slackProblem(new Error(NEEDS_PYTHON)), /Slack needs Python 3 for Windows/);
 });
 test("a list that failed is left out, so the last one stays", async () => {
   const { answer } = await slack(["load"], { answers: { "search.messages": () => ({ ok: false, error: "internal_error" }), "conversations.history": () => ({ ok: true, messages: [] }) } });

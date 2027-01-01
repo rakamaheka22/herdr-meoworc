@@ -1,6 +1,7 @@
 // The choices of the setup: which agents, Jira and Slack on or off, and what each shows.
 // No imports from Herdr, so Node can test it.
 
+import { isFull } from "./platform-model.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 
@@ -275,8 +276,8 @@ export const removeStep = (sources, service) => ({ sources, on: sources[service]
 
 /** Where the folder's list of agents is. An empty or relative folder is refused: never "/.agents". */
 export function agentsFile(folder) {
-  if (typeof folder !== "string" || !folder.startsWith("/") || folder === "/") throw new Error("The notes folder is not known.");
-  return `${folder}/.agents`;
+  if (typeof folder !== "string" || !(isFull(folder, "macos") || isFull(folder, "windows")) || folder === "/") throw new Error("The notes folder is not known.");
+  return `${folder.replaceAll("\\", "/")}/.agents`;
 }
 
 /** The text of the folder's .agents: the workers' default agent first, then the agents found. */

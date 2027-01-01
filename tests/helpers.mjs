@@ -68,3 +68,6 @@ export const pythonSpawn = (args, options = {}) => spawn(PYTHON[0], [...PYTHON.s
 export function removeFile(path) {
   try { unlinkSync(path); } catch { /* absent */ }
 }
+
+/** Environment for a helper program with this home. Windows' Python reads USERPROFILE, not HOME. */
+export const homeEnv = (home, extra = {}) => ({ PATH: process.env.PATH ?? "", HOME: home, ...(WIN ? { USERPROFILE: home } : {}), ...extra });

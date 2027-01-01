@@ -8,9 +8,10 @@ import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
 import { postReply } from "./slack.js";
 import { services } from "./services.js";
+import { base, isFolder as folderAt, listFolder, obsidianList, openPath, parent, runShell, slash } from "./platform.js";
 
 const KEY = "meoworc.harness";
-const script = () => `${appHome()}/mods/meoworc/harness.sh`;
+const script = () => slash(`${appHome()}/mods/meoworc/harness.sh`);
 
 /** { folder, coordinator, seen, talked, agent, met } once set up, else null. Live: blocks that read it follow changes.
  *  `agent`: which agent C.A.T last ran; missing means claude (as in 1.0.0).
@@ -19,7 +20,7 @@ export const harness = () => {
   const h = shared(KEY);
   if (typeof h?.folder !== "string") return null;
   return {
-    folder: h.folder, coordinator: h.coordinator ?? null, seen: h.seen === true, talked: h.talked === true,
+    folder: slash(h.folder), coordinator: h.coordinator ?? null, seen: h.seen === true, talked: h.talked === true,
     agent: typeof h.agent === "string" && h.agent ? h.agent : "claude", met: h.met === true || h.talked === true,
   };
 };
@@ -36,36 +37,36 @@ export const workerDefault = () => chosenWorker(setup());
 export const chosenWorker = (saved) => (typeof saved?.worker === "string" && saved.worker ? saved.worker : DEFAULT_AGENT);
 
 /** Whether the folder is still where it was. */
-export const folderExists = async (folder) => (await readTextFile(`${folder}/.modern-bento`)) !== null;
+export const folderExists = async (folder) => (await readTextFile(`${slash(folder)}/.modern-bento`)) !== null;
 
 async function sh(...args) {
-  const r = await exec("sh", [script(), ...args], { timeout: 10_000 });
+  const r = await runShell([script(), ...args], { timeout: 10_000 });
   if (r.code !== 0) throw new Error(r.stderr.trim() || "The folder could not be changed.");
   return r.stdout.trim();
 }
 
 /** Makes the folder, or takes up one made earlier. Throws with a sentence for the person. */
 export async function createHarness(vault, name) {
-  const folder = await sh("init", vault, name.trim(), pickedFolder());
+  const folder = slash(await sh("init", slash(vault), name.trim(), slash(pickedFolder())));
   const change = harnessChange(shared(KEY), folder);
   if (change) setShared(KEY, change); // the same folder keeps its coordinator, workers and talk state
   return folder;
 }
 /** Brings the scripts in the folder up to date. */
 export function refreshHarness(folder) {
-  const cut = folder.lastIndexOf("/");
-  return createHarness(folder.slice(0, cut), folder.slice(cut + 1));
+  const f = slash(folder);
+  return createHarness(parent(f), base(f));
 }
 /** Remembers the coordinator's terminal, here and for the workers' report.sh. */
 export async function saveCoordinator(terminal) {
   save({ coordinator: terminal, seen: false });
-  await sh("coordinator", harness().folder, terminal);
+  await sh("coordinator", slash(harness().folder), terminal);
 }
 
 /** The messages that wait for the coordinator. */
 export async function unread(folder) {
-  const r = await exec("ls", ["-1", `${folder}/Inbox/Reports`]);
-  return r.stdout.split("\n").filter((n) => n.endsWith(".md"));
+  const out = await listFolder(`${slash(folder)}/Inbox/Reports`);
+  return out.split("\n").filter((n) => n.endsWith(".md"));
 }
 
 /** Keeps a message for the coordinator. Named as report.sh does, so they are read in order. */
@@ -77,12 +78,12 @@ export function leave(folder, message) {
 /** Tells the coordinator to read them. It may take a minute: hc waits while the person is typing there. */
 export async function nudge() {
   const h = harness();
-  if (h?.coordinator) await exec("sh", [`${h.folder}/tell.sh`, h.coordinator, "Run sh unread.sh: a message is waiting."], { timeout: 200_000 }).catch(() => {});
+  if (h?.coordinator) await runShell([slash(`${h.folder}/tell.sh`), h.coordinator, "Run sh unread.sh: a message is waiting."], { timeout: 200_000 }).catch(() => {});
 }
 
 /** Lists the installed agents where the coordinator can read them. Gives the commands of all known ones. */
 export async function noteAgents(folder) {
-  const path = agentsFile(folder); // refuses an empty or relative folder, so nothing is written to "/.agents"
+  const path = agentsFile(slash(folder)); // refuses an empty or relative folder, so nothing is written to "/.agents"
   const known = await knownAgents().catch(() => []);
   const text = agentsText(workerDefault(), known);
   const before = await readTextFile(path);
@@ -97,20 +98,22 @@ export async function newLocalTab(tab) {
   return JSON.parse(await command("herdr-app", ["do", action, JSON.stringify({ ...tab, ...where })])).terminal;
 }
 
-const archiveCard = (folder, card) => sh("archive", folder, card);
+const archiveCard = (folder, card) => sh("archive", slash(folder), card);
 
 /** The vaults Obsidian knows on this computer, or none. */
 export async function obsidianVaults() {
-  const base = window()?.platform === "macos" ? `${home()}/Library/Application Support` : `${home()}/.config`;
   try {
-    const { vaults } = JSON.parse(await readTextFile(`${base}/obsidian/obsidian.json`));
-    return Object.values(vaults).map((v) => v.path).filter((p) => typeof p === "string");
+    const { vaults } = JSON.parse(await readTextFile(obsidianList(home())));
+    return Object.values(vaults).map((v) => v.path).filter((p) => typeof p === "string").map(slash);
   } catch { return []; }
 }
 
-export const pickVault = () => pickFolder({ prompt: "Use this folder" });
+export async function pickVault() {
+  const folder = await pickFolder({ prompt: "Use this folder" });
+  return folder ? slash(folder) : null;
+}
 
-const inbox = (folder) => `${folder}/Inbox`;
+const inbox = (folder) => `${slash(folder)}/Inbox`;
 
 /** The cards in the folder, kept fresh while a view shows them. */
 export class Cards {
@@ -143,8 +146,8 @@ export class Cards {
     if (await folderExists(folder)) {
       state = "ready";
       kept = (await unread(folder).catch(() => [])).length;
-      const r = await exec("ls", ["-1", inbox(folder)]).catch(() => null);
-      const names = (r?.stdout ?? "").split("\n").filter((n) => n.endsWith(".md") && !n.startsWith(".")).slice(0, 200);
+      const out = await listFolder(inbox(folder));
+      const names = out.split("\n").filter((n) => n.endsWith(".md") && !n.startsWith(".")).slice(0, 200);
       list = (await Promise.all(names.map(async (name) => {
         const text = await readTextFile(`${inbox(folder)}/${name}`).catch(() => "");
         return text === null ? null : { ...parseCard(name, text, workerDefault()), text };
@@ -195,7 +198,7 @@ export function cardActions() {
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),
     agents: () => knownAgents(),
     refresh: () => refreshHarness(folder),
-    isFolder: async (path) => (await exec("test", ["-d", path])).code === 0,
+    isFolder: (path) => folderAt(slash(path)),
     /** Takes places under the limit. Gives a function that frees those not used. */
     reserve: (n) => {
       const at = Date.now(), place = `${at}-${Math.random()}`;
@@ -221,5 +224,5 @@ export function cardActions() {
 export const summaryText = (file) => readTextFile(`${inbox(harness().folder)}/Summaries/${file}`).catch(() => null);
 
 /** Opens a note in whatever shows Markdown. */
-export const openFile = (path) => exec(window()?.platform === "macos" ? "open" : "xdg-open", [path]).catch(() => {});
+export const openFile = (path) => openPath(slash(path));
 export const openCard = (name) => openFile(`${inbox(harness().folder)}/${name}`);

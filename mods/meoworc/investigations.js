@@ -1,7 +1,8 @@
 // The approvals from Investigate, and starting RCA Agent once the coordinator's plan is there.
-import { checking, exec, notify, setShared, shared } from "herdr";
+import { checking, notify, setShared, shared } from "herdr";
 import { cardActions, harness, openFile } from "./harness.js";
 import { approvalOf, approve, KEEP, nextStart, RCA, reportPath } from "./investigation-model.js";
+import { isFile } from "./platform.js";
 
 const KEY = "meoworc.investigations", SPACE = "meoworc.space";
 export const approvals = () => (Array.isArray(shared(KEY)) ? shared(KEY) : []);
@@ -23,7 +24,7 @@ export const problemOf = (card) => (card.kind === "plan" ? approvalOf(card, appr
 /** Shows the report. Throws a sentence when there is none. */
 export async function openReport(a) {
   const path = reportPath(harness().folder, a);
-  if ((await exec("test", ["-f", path])).code !== 0) throw new Error(`There is no report at ${path}.`);
+  if (!(await isFile(path))) throw new Error(`There is no report at ${path}.`);
   await openFile(path);
 }
 

@@ -101,6 +101,7 @@ const SAYS = {
 /** What went wrong, in a sentence for the person, or null. Takes jira.py's answer, or the error of not running it. */
 export function jiraProblem(answer) {
   if (answer instanceof Error) {
+    if (/Python 3 is not installed/i.test(answer.message)) return "Jira needs Python 3 for Windows, which is not installed. Get it from https://www.python.org/downloads/windows/.";
     if (/not found|no such file|os error 2/i.test(answer.message)) return "Jira needs python3, which is not installed.";
     return `Jira could not be read: ${answer.message.split("\n")[0].slice(0, 200)}`;
   }
