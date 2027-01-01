@@ -93,7 +93,7 @@ function windowsTrustees(path) {
     const raw = readFileSync(saved);
     // icacls writes UTF-16 LE without a byte order mark.
     const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le", 2) : raw.includes(0) ? raw.toString("utf16le") : raw.toString("utf8");
-    const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("D:"));
+    const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => /^D:[A-Za-z]*(?:\(|$)/.test(l)); // not a path on drive D:
     if (!line) return null;
     return [...line.matchAll(/\(([^()]*)\)/g)].map((m) => { const p = m[1].split(";"); return p.length >= 6 && p[0].toUpperCase() === "A" ? p[5].toUpperCase() : "bad"; });
   } catch { return null; }

@@ -52,6 +52,16 @@ def _icacls(*args):
         return None
 
 
+def _sddl_line(text):
+    """The SDDL line of an icacls /save file, chosen by its shape: D:, flags, then "(" or the end.
+    A saved path on drive D: also begins with D:, so it is not taken for the SDDL line."""
+    for line in text.splitlines():
+        line = line.strip()
+        if re.match(r"^D:[A-Za-z]*(?:\(|$)", line):
+            return line
+    return ""
+
+
 def _acl_trustees(path):
     """The trustees of a path's ACL, read back with icacls /save, or None when it cannot be read."""
     folder = tempfile.mkdtemp(suffix=".acl")
@@ -76,7 +86,7 @@ def _acl_trustees(path):
         text = raw.decode("utf-16-le", errors="replace")
     else:
         text = raw.decode("utf-8", errors="replace")
-    sddl = next((line.strip() for line in text.splitlines() if line.strip().startswith("D:")), "")
+    sddl = _sddl_line(text)
     if not sddl:
         return None
     trustees = []
@@ -88,20 +98,8 @@ def _acl_trustees(path):
     return trustees
 
 
-def _windows_private(path, folder):
-    """Only the current user, SYSTEM and Administrators (by SID: names differ by language) may read this.
-    Read back; False when it is not so."""
-    sid = _current_sid()
-    if not sid:
-        return False
-    grant = "(OI)(CI)F" if folder else "F"
-    r = _icacls(path, "/inheritance:r")
-    if r is None or r.returncode != 0:
-        return False
-    r = _icacls(path, "/grant:r", f"*{sid}:{grant}", f"*S-1-5-18:{grant}", f"*S-1-5-32-544:{grant}")
-    if r is None or r.returncode != 0:
-        return False
-    trustees = _acl_trustees(path)
+def _trustees_private(trustees, sid):
+    """Whether these trustees are only the person, SYSTEM and Administrators."""
     if not trustees:
         return False
     # In SDDL the built-in Administrator (-500) is written LA, not its SID.
@@ -113,6 +111,33 @@ def _windows_private(path, folder):
         return False
     has = lambda *names: any(n in trustees for n in names)
     return has(*aliases) and has("S-1-5-18", "SY") and has("S-1-5-32-544", "BA")
+
+
+def _windows_private(path, folder, fix=True):
+    """Only the current user, SYSTEM and Administrators (by SID: names differ by language) may read this.
+    Read back; False when it is not so. With fix=False it only reads the rights, changing nothing."""
+    sid = _current_sid()
+    if not sid:
+        return False
+    if fix:
+        grant = "(OI)(CI)F" if folder else "F"
+        r = _icacls(path, "/inheritance:r")
+        if r is None or r.returncode != 0:
+            return False
+        r = _icacls(path, "/grant:r", f"*{sid}:{grant}", f"*S-1-5-18:{grant}", f"*S-1-5-32-544:{grant}")
+        if r is None or r.returncode != 0:
+            return False
+    return _trustees_private(_acl_trustees(path), sid)
+
+
+def private_ok(path):
+    """Read-only: whether only the person can read this file right now. Windows checks its ACL; elsewhere its mode."""
+    if os.name == "nt":
+        return _windows_private(path, False, fix=False)
+    try:
+        return (os.stat(path).st_mode & 0o777) == 0o600
+    except OSError:
+        return False
 
 
 def folder_private(path):

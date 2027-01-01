@@ -11,7 +11,7 @@ Prints JSON. A token is never printed, kept in an argument or left readable by o
 """
 import json, os, re, shutil, sys, tempfile
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, Problem, folder_private, merge, private, run
+from outside import CONFIG, Problem, folder_private, merge, private, private_ok, run
 
 FOLDER = os.path.join(CONFIG, "meoworc")
 SERVICES = ("jira", "slack")
@@ -92,15 +92,19 @@ def keywords(c):
 
 
 def status_json():
-    """Only where a source is, never what is in it. A broken source is still named."""
+    """Only where a source is, never what is in it. A broken source is still named.
+    `rights` says, for an own file, whether only the person can read it right now (read only, nothing changed)."""
+    jira_rights = slack_rights = None
     if os.path.exists(saved_path("jira")):
         jira = "own"
+        jira_rights = private_ok(saved_path("jira"))
     else:
         jira = opencode_jira()
 
     words = False
     if os.path.exists(saved_path("slack")):
         slack = "own"
+        slack_rights = private_ok(saved_path("slack"))
         try:
             with open(saved_path("slack"), encoding="utf-8") as f:
                 words = keywords(json.load(f))
@@ -115,7 +119,7 @@ def status_json():
             words = False
     else:
         slack = None
-    return {"jira": jira, "slack": slack, "words": words, "tools": {"uvx": shutil.which("uvx") is not None}}
+    return {"jira": jira, "slack": slack, "rights": {"jira": jira_rights, "slack": slack_rights}, "words": words, "tools": {"uvx": shutil.which("uvx") is not None}}
 
 
 def make_draft(service):

@@ -30,7 +30,11 @@ export async function findServices() {
   } catch { /* not read: the last found state stays */ }
   if (answer && answer.ok === true) {
     ok = true;
-    const next = { jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true } };
+    const right = (v) => (v === true ? true : v === false ? false : null);
+    const next = {
+      jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true },
+      rights: answer.rights ? { jira: right(answer.rights.jira), slack: right(answer.rights.slack) } : null, // null: not told
+    };
     if (JSON.stringify(shared(FOUND)) !== JSON.stringify(next)) setShared(FOUND, next);
   }
   syncSprint();

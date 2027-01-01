@@ -44,3 +44,22 @@ test("the timer does not print a second answer after the work ended", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.trim().split("\n").map((l) => JSON.parse(l)), [{ ok: true, ok2: 1 }]);
 });
+
+test("the SDDL line is chosen by its shape, also when the saved path is on drive D:", () => {
+  const r = noAlarm(`
+import outside
+texts = [
+    r"D:\\Users\\mia\\AppData\\meoworc\\jira.json" + chr(13) + chr(10) + r"D:PAI(A;;FA;;;S-1-5-21-1-2-3-1001)(A;;FA;;;SY)(A;;FA;;;BA)" + chr(13) + chr(10),
+    r"C:\\Users\\mia\\jira.json" + chr(13) + chr(10) + "D:PAI(A;;FA;;;S-1-5-21-1-2-3-1001)" + chr(13) + chr(10),
+    r"D:\\Users\\mia\\jira.json" + chr(13) + chr(10),  # only a path line: no SDDL
+    "D:PAI" + chr(13) + chr(10),
+]
+print("|".join(outside._sddl_line(t) for t in texts))
+`);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split("|");
+  assert.equal(lines[0], "D:PAI(A;;FA;;;S-1-5-21-1-2-3-1001)(A;;FA;;;SY)(A;;FA;;;BA)");
+  assert.equal(lines[1], "D:PAI(A;;FA;;;S-1-5-21-1-2-3-1001)");
+  assert.equal(lines[2], "", "a bare path on D: is not the SDDL line");
+  assert.equal(lines[3], "D:PAI");
+});
