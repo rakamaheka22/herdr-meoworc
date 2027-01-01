@@ -3,7 +3,7 @@
 // every button, field, link, note and error, and the closing screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -55,16 +55,6 @@ export class InputState {
   focus() {}
 }
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
-export class TextareaState {
-  constructor(opts = {}) { this._value = opts.value ?? ""; this.placeholder = opts.placeholder ?? ""; this.rows = opts.rows ?? 1; this.listeners = {}; }
-  static new(opts) { return new TextareaState(opts); }
-  value() { return this._value; }
-  set_value(v) { this._value = v; }
-  set_rows(r) { this.rows = r; }
-  on(event, cb) { (this.listeners[event] ??= []).push(cb); }
-  focus() {}
-}
-export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: () => __el("textview") };
 `);
 pkg("herdr", `
@@ -97,7 +87,6 @@ export const agents = () => [];
 
 const { Setup } = await import(pathToFileURL(join(temp, "mods/meoworc/setup.js")));
 const { C } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
-const { VERSION } = await import(pathToFileURL(join(temp, "mods/meoworc/version.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
 const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -127,9 +116,9 @@ function context() {
 
 /** The stand-ins' Herdr, with the answers a setup asks for. */
 function world({ shared = {}, agents = AGENTS, found = { jira: null, slack: null }, lookupOk = true, py = true, exec, readTextFile, writeTextFile } = {}) {
-  const state = { appHome: "/app", home: "/home/mia", shared: { ...shared }, knownAgents: agents, log: [], writes: [], readTextFile, writeTextFile };
-  state.writeTextFile = async (p, t, e) => { state.writes.push([p, t]); return writeTextFile ? writeTextFile(p, t, e) : undefined; };
+  const state = { appHome: "/app", home: "/home/mia", shared: { ...shared }, knownAgents: agents, log: [], calls: [], readTextFile, writeTextFile };
   state.exec = async (cmd, args, options) => {
+    state.calls.push([cmd, args ?? []]);
     if (exec) { const r = await exec(cmd, args, options); if (r !== undefined) return r; }
     if (cmd === "python3" && args?.[0] === "--version") return { code: py ? 0 : 1, stdout: py ? "Python 3.12.2" : "", stderr: "" };
     if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) {
@@ -163,11 +152,6 @@ async function press(ctx, tree, id) {
   await ctx.settle();
 }
 const draw = (setup, ctx) => setup.render(ctx.cx);
-/** Typing into a feedback box: sets its text and tells the state, as the text box does on a change. */
-function type(w, ctx, service, text) {
-  w.setup.feedback[service].set_value(text);
-  for (const cb of w.setup.feedback[service].listeners.change ?? []) cb({}, ctx.cx);
-}
 
 test("the Jira and Slack steps draw their switches, and Yes shows the part for it while No brings back the off text", async () => {
   const w = world(); const ctx = w.ctx; await w.ready();
@@ -250,8 +234,17 @@ test("the switches are there in every mode, and neither is chosen when the looku
   w.setup.step = 2;
   tree = draw(w.setup, ctx);
   assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"), "the switch is drawn when the lookup failed");
-  assert.match(text(tree), /Jira is off\./);
+  assert.match(text(tree), /Meoworc could not look for a Jira connection\. Choose No or Yes\./);
+  assert.doesNotMatch(text(tree), /Jira is off\./);
+  assert.ok(!text(tree).includes("Site address") && !byId(tree, "jira-test"));
   assert.deepEqual([byId(tree, "jira-no").attrs.bg, byId(tree, "jira-yes").attrs.bg], [C.card, C.card]);
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  assert.match(text(tree), /Meoworc could not look for a Slack connection\. Choose No or Yes\./);
+  assert.doesNotMatch(text(tree), /Slack is off\./);
+  assert.ok(!text(tree).includes("User token") && !byId(tree, "slack-test"));
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
   await press(ctx, tree, "jira-yes");
   tree = draw(w.setup, ctx);
   assert.ok(text(tree).includes("Site address") && byId(tree, "jira-no") && byId(tree, "jira-yes"));
@@ -437,114 +430,142 @@ test("a lookup that failed says so, and no agent, or a missing tool, is told whe
   assert.ok(byId(tree, "setup-next") && !byId(tree, "folder-home"));
 });
 
-test("the feedback form is under the off text only while No is chosen, and opens a new GitHub issue", async () => {
-  const w = world(); const ctx = w.ctx; await w.ready();
+test("when the lookup failed, Finish stays allowed and saves nothing for Jira or Slack", async () => {
+  const w = world({ lookupOk: false, readTextFile: async (path) => (path.endsWith("/.modern-bento") ? "x" : null) });
+  const ctx = w.ctx; await w.ready();
   w.setup.step = 2;
   let tree = draw(w.setup, ctx);
-  assert.ok(byId(tree, "jira-feedback") && byId(tree, "jira-feedback-open"));
-  for (const part of [
-    "Jira is off.",
-    "Do you use something else for your tickets?",
-    "This opens a public issue on GitHub in your browser. Nothing is sent until you submit it there. Do not write keys or private details.",
-    `It adds Meoworc ${VERSION} on macos.`,
-    "Open on GitHub",
-  ]) assert.ok(text(tree).includes(part), part);
-  assert.ok(input(tree, "Such as Linear, Trello or GitHub Issues"));
-
-  // The same for Slack, with its own question and placeholder.
+  assert.match(text(tree), /Meoworc could not look for a Jira connection\. Choose No or Yes\./);
+  assert.doesNotMatch(text(tree), /Jira is off\./);
   w.setup.step = 3;
   tree = draw(w.setup, ctx);
-  assert.ok(byId(tree, "slack-feedback") && byId(tree, "slack-feedback-open"));
-  for (const part of ["Slack is off.", "Do you use something else to talk with your team?", "Open on GitHub"]) assert.ok(text(tree).includes(part), part);
-  assert.ok(input(tree, "Such as Teams, Discord or Google Chat"));
-
-  // With Yes chosen the form is not there, and No brings it back.
-  w.setup.step = 2;
-  tree = draw(w.setup, ctx);
-  await press(ctx, tree, "jira-yes");
-  tree = draw(w.setup, ctx);
-  assert.equal(byId(tree, "jira-feedback"), null);
-  assert.equal(byId(tree, "jira-feedback-open"), null);
-  assert.ok(!text(tree).includes("Do you use something else for your tickets?"));
-  await press(ctx, tree, "jira-no");
-  tree = draw(w.setup, ctx);
-  assert.ok(byId(tree, "jira-feedback") && byId(tree, "jira-feedback-open"));
-
-  // Nothing written: an empty box opens nothing and says so.
-  ctx.urls.length = 0;
-  await press(ctx, tree, "jira-feedback-open");
-  tree = draw(w.setup, ctx);
-  assert.equal(byId(tree, "jira-feedback-problem")?.text, "Write what you use first.");
-  assert.deepEqual(ctx.urls, []);
-  assert.equal(w.setup.feedback.jira.value(), "");
-
-  // What is written goes in full, then the version and the system: nothing else, and nothing saved.
-  const words = 'Linear & Trello #1 100% "quoted" &body=evil é 語\nsecond line';
-  type(w, ctx, "jira", words);
-  tree = draw(w.setup, ctx);
-  assert.equal(byId(tree, "jira-feedback-problem"), null, "typing again clears the sentence");
-  await press(ctx, tree, "jira-feedback-open");
-  tree = draw(w.setup, ctx);
-  assert.equal(ctx.urls.length, 1);
-  const url = new URL(ctx.urls[0]);
-  assert.equal(`${url.origin}${url.pathname}`, "https://github.com/rakamaheka22/herdr-meoworc/issues/new");
-  assert.deepEqual([...url.searchParams.keys()], ["title", "body"]);
-  assert.equal(url.searchParams.get("title"), "Feedback: another service than Jira");
-  assert.equal(url.searchParams.get("body"), `${words}\n\nMeoworc ${VERSION} on macos`);
-  assert.ok(ctx.urls[0].includes("%26") && ctx.urls[0].includes("%23") && ctx.urls[0].includes("%E8%AA%9E"));
-  assert.equal(ctx.urls[0].split("&").length, 2, "the text cannot add or change a parameter");
-  for (const extra of ["/home/mia", "Claude", "OpenCode", "mia@example.com"]) assert.ok(!ctx.urls[0].includes(extra), extra);
-  assert.equal(w.setup.feedback.jira.value(), words, "the text stays after opening");
-  assert.ok(!JSON.stringify(w.state.shared).includes("Linear"));
-  assert.ok(!JSON.stringify(w.state.writes).includes("Linear"));
-  assert.ok(!JSON.stringify(w.state.log).includes("Linear"));
-
-  // The box takes at most 1000 characters while typing.
-  type(w, ctx, "jira", "x".repeat(1200));
-  assert.equal(w.setup.feedback.jira.value().length, 1000);
-  // A text whose address would be longer than 6000 is refused, not cut.
-  const wide = "語".repeat(700);
-  type(w, ctx, "jira", wide);
-  tree = draw(w.setup, ctx);
-  ctx.urls.length = 0;
-  await press(ctx, tree, "jira-feedback-open");
-  tree = draw(w.setup, ctx);
-  assert.match(byId(tree, "jira-feedback-problem")?.text ?? "", /too long/);
-  assert.deepEqual(ctx.urls, []);
-  assert.equal(w.setup.feedback.jira.value(), wide, "the text is not cut");
-  // A browser that cannot be opened is one sentence; the text stays.
-  type(w, ctx, "jira", "Linear");
-  tree = draw(w.setup, ctx);
-  const open = ctx.cx.open_url;
-  ctx.cx.open_url = () => { throw new Error("no browser"); };
-  await press(ctx, tree, "jira-feedback-open");
-  tree = draw(w.setup, ctx);
-  assert.match(byId(tree, "jira-feedback-problem")?.text ?? "", /could not be opened/);
-  assert.equal(w.setup.feedback.jira.value(), "Linear");
-  ctx.cx.open_url = open;
-
-  // It stays while Back and Next are pressed, and is gone when the dialog closes.
-  await press(ctx, tree, "jira-feedback-open");
-  tree = draw(w.setup, ctx);
-  await press(ctx, tree, "setup-back");
-  tree = draw(w.setup, ctx);
-  await press(ctx, tree, "setup-next");
-  tree = draw(w.setup, ctx);
-  assert.equal(w.setup.feedback.jira.value(), "Linear");
-  assert.ok(input(tree, "Such as Linear, Trello or GitHub Issues"));
-  await press(ctx, tree, "setup-cancel");
-  assert.equal(w.setup.feedback.jira.value(), "");
-  assert.equal(w.setup.feedbackProblem.jira, "");
+  assert.match(text(tree), /Meoworc could not look for a Slack connection\. Choose No or Yes\./);
+  assert.doesNotMatch(text(tree), /Slack is off\./);
+  assert.ok(!text(tree).includes("User token"));
+  await press(ctx, tree, "setup-next"); // Finish
+  assert.ok(w.state.shared["meoworc.setup"], "Finish saved the rest of the choices");
+  assert.deepEqual(Object.keys(w.state.shared["meoworc.setup"]).filter((k) => k === "jira" || k === "slack"), []);
+  const keysCalls = w.state.calls.filter(([cmd, args]) => cmd === "python3" && String(args[0]).endsWith("keys.py") && args[1] !== "status");
+  assert.deepEqual(keysCalls, [], "nothing was written, kept or dropped for either service");
 });
 
-test("Slack's feedback opens a new issue with Slack in the title", async () => {
-  const w = world(); const ctx = w.ctx; await w.ready();
-  w.setup.step = 3;
+test("a Test still running when No is pressed does not write its answer, also not after No and then Yes", async () => {
+  let release;
+  const waiting = new Promise((done) => { release = done; });
+  const tested = [];
+  const w = world({ exec: async (cmd, args) => {
+    if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) { tested.push(args[1]); return waiting; }
+    return undefined;
+  } });
+  const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
   let tree = draw(w.setup, ctx);
-  type(w, ctx, "slack", "Teams & Discord");
-  await press(ctx, tree, "slack-feedback-open");
-  assert.equal(ctx.urls.length, 1);
-  const url = new URL(ctx.urls[0]);
-  assert.equal(url.searchParams.get("title"), "Feedback: another service than Slack");
-  assert.equal(url.searchParams.get("body"), `Teams & Discord\n\nMeoworc ${VERSION} on macos`);
+  await press(ctx, tree, "jira-yes");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(w.setup, ctx);
+  byId(tree, "jira-test").handlers.click({}, ctx.cx); // Test starts; its answer waits
+  for (let i = 0; i < 20 && !tested.length; i++) await new Promise((done) => setImmediate(done));
+  assert.deepEqual(tested, ["test"], "the Test is running");
+  byId(tree, "jira-no").handlers.click({}, ctx.cx); // the person presses No while it runs
+  release({ code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) });
+  await ctx.settle();
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-tested"), null, "the late answer is not shown");
+  assert.ok(!text(tree).includes("Connected as Mia"));
+  assert.equal(w.setup.tested.jira, null);
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-tested"), null, "and Yes after No does not bring it back");
+});
+
+test("No removes a Test's draft file; none is left after No, after No and Yes, and after Finish; a saved key is not touched", async () => {
+  assert.ok(existsSync);
+  const dir = mkdtempSync(join(tmpdir(), "bento setup drafts "));
+  const draftReal = join(dir, "jira.draft.json"), saved = join(dir, "jira.json"), slackDraft = join(dir, "slack.draft.json");
+  writeFileSync(saved, '{"token":"saved-key-stays"}');
+  writeFileSync(draftReal, "");
+  let removeCalls = 0;
+  const keys = (args) => {
+    const service = args[2], draft = service === "slack" ? slackDraft : draftReal, target = service === "slack" ? join(dir, "slack.json") : saved;
+    if (args[1] === "draft") { writeFileSync(draft, ""); return { code: 0, stdout: JSON.stringify({ ok: true, path: draft }) }; }
+    if (args[1] === "drop") { rmSync(draftReal, { force: true }); rmSync(slackDraft, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    if (args[1] === "keep") { writeFileSync(target, readFileSync(draft, "utf8")); rmSync(draft, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true, path: target }) }; }
+    if (args[1] === "remove") { removeCalls++; rmSync(target, { force: true }); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return undefined;
+  };
+  const w = world({
+    found: { jira: "own", slack: null },
+    exec: async (cmd, args) => {
+      if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args);
+      if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  // Saved key exists: Replace shows the fields; a Test makes a draft.
+  let tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-replace");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-test");
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested")?.text, "Connected as Mia.");
+  assert.ok(existsSync(draftReal), "the Test wrote its draft");
+  // No: the Test's draft goes; the saved key stays; Remove is never called.
+  await press(ctx, draw(w.setup, ctx), "jira-no");
+  assert.ok(!existsSync(draftReal), "No removed the draft");
+  assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
+  await press(ctx, draw(w.setup, ctx), "jira-yes");
+  assert.ok(!existsSync(draftReal), "Yes after No does not bring a draft back");
+  assert.equal(removeCalls, 0);
+  // A Test that ends only after No leaves no draft and no answer either.
+  tree = draw(w.setup, ctx); // now the saved part again
+  await press(ctx, tree, "jira-replace");
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  let releaseTest; const holdTest = new Promise((done) => { releaseTest = done; });
+  w.state.exec = async (cmd, args) => {
+    const first = await (async () => keys(args))();
+    if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return first;
+    if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return holdTest;
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  tree = draw(w.setup, ctx);
+  byId(tree, "jira-test").handlers.click({}, ctx.cx);
+  for (let i = 0; i < 20 && !existsSync(draftReal); i++) await new Promise((done) => setImmediate(done));
+  assert.ok(existsSync(draftReal));
+  byId(tree, "jira-no").handlers.click({}, ctx.cx); // No while the Test still runs
+  releaseTest({ code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) });
+  await ctx.settle();
+  assert.ok(!existsSync(draftReal), "no draft after a Test that ends after No");
+  assert.equal(byId(draw(w.setup, ctx), "jira-tested"), null);
+  assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
+  // Finish with Yes chosen but no fields typed leaves no draft either, and never touches the saved key.
+  w.state.exec = async (cmd, args) => {
+    if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) return keys(args) ?? { code: 0, stdout: JSON.stringify({ ok: true }) };
+    if (cmd === "python3" && String(args?.[0]).endsWith("jira.py")) return { code: 0, stdout: JSON.stringify({ ok: true, who: "Mia" }) };
+    if (cmd === "python3" && args?.[0] === "--version") return { code: 0, stdout: "Python 3.12" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  // Wait for the new exec to answer nothing stale, then run a Test, clear the fields, and Finish with Slack on and typed.
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  if (!byId(tree, "jira-test")) {
+    if (!byId(tree, "jira-replace")) { await press(ctx, tree, "jira-yes"); tree = draw(w.setup, ctx); } // No left the switch off
+    await press(ctx, tree, "jira-replace");
+    tree = draw(w.setup, ctx);
+  }
+  w.setup.jiraUrl.set_value("team.atlassian.net"); w.setup.jiraUser.set_value("mia@site.example"); w.setup.jiraToken.set_value("not-a-real-token");
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-test");
+  assert.ok(existsSync(draftReal), "the Test wrote its draft again");
+  w.setup.jiraUrl.set_value(""); w.setup.jiraUser.set_value(""); w.setup.jiraToken.set_value("");
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "slack-yes");
+  w.setup.slackToken.set_value("not-a-real-token");
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "setup-next"); // Finish: Jira on with no fields typed, Slack on with a token
+  assert.ok(!existsSync(draftReal), "Finish leaves no draft behind");
+  assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
+  assert.equal(removeCalls, 0, "a saved key is never touched");
 });

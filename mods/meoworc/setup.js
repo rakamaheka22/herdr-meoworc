@@ -1,28 +1,22 @@
 import { div } from "gpui-kit";
-import { h_flex, Input, InputState, Textarea, TextareaState, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, window, writeTextFile } from "herdr";
+import { h_flex, Input, InputState, v_flex } from "gpui-base";
+import { unlink } from "fs/promises";
+import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, props, setShared, writeTextFile } from "herdr";
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, FEEDBACK_FAILED, FEEDBACK_TEXT_MAX, feedbackUrl, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, switchState as serviceChoice, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 import { openLink, pill, startSteps, TextBox } from "./ui.js";
 import { ask, openCoordinator } from "./coordinator.js";
-import { VERSION } from "./version.js";
 
 const STEPS = ["folder", "agents", "jira", "slack"];
 const TITLES = { folder: "Folder", agents: "Agents", jira: "Jira", slack: "Slack" };
 const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const UV_URL = "https://docs.astral.sh/uv/getting-started/installation/";
 const PY_URL = "https://www.python.org/downloads/";
-// Under the off text of Jira and Slack: what the person uses instead, kept in memory only.
-const FEEDBACK = {
-  jira: { question: "Do you use something else for your tickets?", placeholder: "Such as Linear, Trello or GitHub Issues" },
-  slack: { question: "Do you use something else to talk with your team?", placeholder: "Such as Teams, Discord or Google Chat" },
-};
-const FEEDBACK_NOTE = "This opens a public issue on GitHub in your browser. Nothing is sent until you submit it there. Do not write keys or private details.";
 
 const keysScript = () => `${appHome()}/mods/meoworc/keys.py`;
 
@@ -74,6 +68,8 @@ export class Setup {
     this.replace = { jira: false, slack: false }; // Replace on a saved key
     this.tested = { jira: null, slack: null }; // { ok, sentence }
     this.testing = { jira: false, slack: false };
+    this.testRun = { jira: 0, slack: 0 }; // grows when a running Test's answer no longer counts
+    this.testDraft = { jira: null, slack: null }; // the draft file a Test made, to remove on No
     this.py = true;
     this.jiraUrl = InputState.new({ value: "", placeholder: "team.atlassian.net" });
     this.jiraUser = InputState.new({ value: "", placeholder: "you@example.com" });
@@ -82,19 +78,6 @@ export class Setup {
     this.slackToken = InputState.new({ value: "", placeholder: "xoxp-…" });
     this.slackToken.set_masked(true);
     this.slackWords = InputState.new({ value: "", placeholder: "Words to watch for, separated by commas" });
-    this.feedback = {
-      jira: TextareaState.new({ value: "", placeholder: FEEDBACK.jira.placeholder, rows: 3 }),
-      slack: TextareaState.new({ value: "", placeholder: FEEDBACK.slack.placeholder, rows: 3 }),
-    };
-    this.feedbackProblem = { jira: "", slack: "" };
-    for (const service of ["jira", "slack"]) {
-      this.feedback[service].on("change", (_e, cx) => {
-        const state = this.feedback[service], v = state.value();
-        if (v.length > FEEDBACK_TEXT_MAX) state.set_value(v.slice(0, FEEDBACK_TEXT_MAX));
-        this.feedbackProblem[service] = "";
-        cx.notify();
-      });
-    }
     this.firstBox = new TextBox("What should C.A.T do first?", (cx) => this.sendFirst(cx));
     for (const [service, state] of [["jira", this.jiraUrl], ["jira", this.jiraUser], ["jira", this.jiraToken], ["slack", this.slackToken], ["slack", this.slackWords]]) {
       state.on("change", (_e, cx) => { this.error = ""; if (this.tested[service]) this.tested = editedTest(this.tested, service); cx.notify(); });
@@ -130,36 +113,6 @@ export class Setup {
 
   clearInputs() {
     for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords]) state.set_value("");
-    for (const service of ["jira", "slack"]) { this.feedback[service].set_value(""); this.feedbackProblem[service] = ""; }
-  }
-
-  /** "macos", "windows" or "linux", as the feedback names it. */
-  system() {
-    const p = window()?.platform;
-    return p === "windows" || p === "linux" ? p : "macos";
-  }
-
-  /** Opens a new public issue on GitHub with what the person wrote; nothing is posted here. The text stays. */
-  openFeedback(service, cx) {
-    const r = feedbackUrl({ service, text: this.feedback[service].value(), version: VERSION, system: this.system() });
-    this.feedbackProblem[service] = r.problem ?? "";
-    if (r.url) {
-      try { openLink(r.url, cx); } catch { this.feedbackProblem[service] = FEEDBACK_FAILED; }
-    }
-    cx.notify();
-  }
-
-  /** Below the off text: the question, a text box kept in memory only, and the button that opens GitHub. */
-  feedbackBlock(service, cx) {
-    const problem = this.feedbackProblem[service];
-    return v_flex().id(`${service}-feedback`).flex_none().gap(8).pt(4)
-      .child(label(FEEDBACK[service].question))
-      .child(Textarea.new(this.feedback[service]).h(84).px(14).py(10).rounded(14).bg(C.soft).text_size(13.5).text_color(C.charcoal))
-      .child(note(FEEDBACK_NOTE))
-      .child(note(`It adds Meoworc ${VERSION} on ${this.system()}.`))
-      .child(h_flex().flex_none().items_center().gap(10)
-        .child(pill(`${service}-feedback-open`, "Open on GitHub", { bg: C.soft, fg: C.charcoal, height: 34, onClick: (_e, cx) => this.openFeedback(service, cx) }))
-        .when(Boolean(problem), (el) => el.child(div().id(`${service}-feedback-problem`).text_size(12.5).font_medium().child(problem))));
   }
 
   /** Empties what was typed for one service: its token never stays in an input after it is done with. */
@@ -198,7 +151,8 @@ export class Setup {
     if (plan.dropAgain) await dropDrafts();
   }
 
-  on(service) { return this.switches[service].value; }
+  /** The one three-way rule for the switch, the step and Finish: "on", "off", or null when not known. */
+  serviceState(service) { return serviceChoice(this.switches, setup(), found(), service); }
 
   fieldsOf(service) {
     return service === "jira"
@@ -226,6 +180,12 @@ export class Setup {
     cx.notify();
   }
 
+  async dropTestDraft(service) {
+    const path = this.testDraft[service];
+    this.testDraft[service] = null;
+    if (path) await unlink(path).catch(() => {}); // gone already is fine
+  }
+
   async test(service, cx) {
     const next = setupStep(this.state, "test");
     if (!next) return; // busy or closed
@@ -235,25 +195,32 @@ export class Setup {
     this.state = next;
     this.testing[service] = true;
     this.tested[service] = null;
+    const run = ++this.testRun[service];
+    const live = () => this.testRun[service] === run; // No pressed since: the answer does not count, its draft goes
     cx.notify();
     const task = (async () => {
       try {
         const made = await keys("draft", service);
+        if (made?.ok !== false && made?.path) this.testDraft[service] = made.path;
+        if (!live()) return;
         if (made?.ok === false) {
           this.tested[service] = { ok: false, sentence: service === "jira" ? jiraProblem(made) : slackProblem(made) };
           return;
         }
         // The typed key goes straight into its private draft file: never into shared state or a command.
         await writeTextFile(made.path, JSON.stringify(draftOf(service, fields)), "");
+        if (!live()) return;
         const r = await exec("python3", [`${appHome()}/mods/meoworc/${service}.py`, "test"], { timeout: 50_000 });
+        if (!live()) return;
         const answer = JSON.parse(r.stdout);
         this.tested[service] = answer.ok
           ? { ok: true, sentence: `Connected as ${answer.who || "your account"}.` }
           : { ok: false, sentence: service === "jira" ? jiraProblem(answer) : slackProblem(answer) };
       } catch {
         // A raw error's text may hold anything, even a typed key: never show it.
-        this.tested[service] = { ok: false, sentence: testFailed(service) };
+        if (live()) this.tested[service] = { ok: false, sentence: testFailed(service) };
       } finally {
+        if (!live()) await this.dropTestDraft(service); // No came while the Test ran: no draft, no answer
         this.testing[service] = false;
         this.state = setupStep(this.state, "end");
         if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
@@ -431,28 +398,25 @@ export class Setup {
       .child(this.agentList("worker"));
   }
 
-  /** What the switch shows: whether the service is on, or null while neither is chosen (the lookup failed
-   *  and the person did not press it). */
-  switchShown(service) {
-    const sw = this.switches[service];
-    if (sw?.touched) return sw.value === true;
-    const saved = setup();
-    if (typeof saved?.[service] === "boolean") return saved[service];
-    return found() !== undefined ? Boolean(found()[service]) : null;
-  }
-
   switchRow(service) {
-    const shown = this.switchShown(service);
+    const state = this.serviceState(service);
     const seg = (text, on, value) => h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
       .text_size(13).font_medium().cursor_pointer().accessibility_label(text)
       .on_click((_e, cx) => {
+        if (!value) {
+          // No: a Test still running must not answer afterwards, and its draft file goes.
+          this.testRun[service] = (this.testRun[service] ?? 0) + 1;
+          this.clearService(service); this.replace[service] = false; this.ownMode[service] = false;
+          const draft = this.testDraft[service];
+          this.testDraft[service] = null;
+          if (draft) cx.spawn(async () => { await unlink(draft).catch(() => {}); }); // gone already is fine
+        }
         this.switches[service] = { value, touched: true };
         this.tested[service] = null; // an answer was about the fields as they were
-        if (!value) { this.clearService(service); this.replace[service] = false; this.ownMode[service] = false; }
         this.error = ""; cx.notify();
       }).child(text);
     return h_flex().id(`${service}-switch`).self_start().flex_none().p(3).gap(2).rounded_full().bg(C.soft)
-      .child(seg("No", shown === false, false)).child(seg("Yes", shown === true, true));
+      .child(seg("No", state === "off", false)).child(seg("Yes", state === "on", true));
   }
 
   testedLine(service) {
@@ -484,11 +448,11 @@ export class Setup {
   }
 
   jiraStep(cx) {
-    const on = this.on("jira"), mode = this.mode("jira");
+    const state = this.serviceState("jira"), on = state === "on", mode = this.mode("jira");
     return v_flex().gap(10)
       .child(this.switchRow("jira"))
-      .when(!on, (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
-      .when(!on, (el) => el.child(this.feedbackBlock("jira", cx)))
+      .when(state === null, (el) => el.child(note("Meoworc could not look for a Jira connection. Choose No or Yes.")))
+      .when(state === "off", (el) => el.child(note(this.sources.jira === "own" ? "Jira is off. Its saved key is kept, so Yes works again later." : "Jira is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("jira", "Connected through your OpenCode settings.", "A key of its own is then used instead of your OpenCode settings.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("jira", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)
@@ -506,11 +470,11 @@ export class Setup {
   }
 
   slackStep(cx) {
-    const on = this.on("slack"), mode = this.mode("slack");
+    const state = this.serviceState("slack"), on = state === "on", mode = this.mode("slack");
     return v_flex().gap(10)
       .child(this.switchRow("slack"))
-      .when(!on, (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
-      .when(!on, (el) => el.child(this.feedbackBlock("slack", cx)))
+      .when(state === null, (el) => el.child(note("Meoworc could not look for a Slack connection. Choose No or Yes.")))
+      .when(state === "off", (el) => el.child(note(this.sources.slack === "own" ? "Slack is off. Its saved key is kept, so Yes works again later." : "Slack is off.")))
       .when(on && mode === "external", (el) => el.child(this.externalStep("slack", "Connected through slack-watch.", "A key of its own is then used instead; the channels, routing and the one channel that may be sent to stay behind.")))
       .when(on && mode === "saved", (el) => el.child(this.savedStep("slack", cx)))
       .when(on && mode === "fields", (el) => el.child(v_flex().gap(8)

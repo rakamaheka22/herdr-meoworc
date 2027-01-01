@@ -5,9 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { VERSION } from "../mods/meoworc/version.js";
-import { FEEDBACK_EMPTY, FEEDBACK_FAILED, FEEDBACK_TEXT_MAX, FEEDBACK_TOO_LONG, FEEDBACK_URL, FEEDBACK_URL_MAX, feedbackTitle, feedbackUrl } from "../mods/meoworc/setup-model.js";
-import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsState, agentsText, applyFound, autoOpen, switchState, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -220,10 +218,12 @@ test("a service on No drops its draft, even after Test, and writes no key", asyn
   assert.deepEqual(io.saved, { lead: "claude", worker: "opencode", jira: true, slack: false, closed: true });
 });
 
-test("a Yes service with nothing typed saves no key, and both off drops both drafts", async () => {
+test("a Yes service with nothing typed saves no key and leaves no draft, and both off drops both drafts", async () => {
   const none = finishIo();
+  none.log.push("test jira", "test slack"); // a Test may have left its draft on disk
   await finishSteps(setup({ jira: { on: true, fields: {} }, slack: { on: true, fields: {} } }), none);
-  assert.deepEqual(none.log, ["folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(none.log, ["test jira", "test slack", "drop", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(none.saved, { lead: "claude", worker: "opencode", jira: true, slack: true, closed: true });
   const both = finishIo();
   await finishSteps(setup({ jira: { on: false, fields: JIRA_FIELDS }, slack: { on: false, fields: {} } }), both);
   assert.deepEqual(both.log, ["drop", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
@@ -513,48 +513,18 @@ test("finishSteps leaves an unknown service unknown: not dropped, and not saved 
   assert.deepEqual(two.saved, { lead: "claude", worker: "opencode", jira: true, closed: true });
 });
 
-test("feedback for a service someone does not use opens a new GitHub issue, with nothing else in it", () => {
-  assert.equal(VERSION, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version); // the mod and package agree
-  assert.equal(FEEDBACK_URL, "https://github.com/rakamaheka22/herdr-meoworc/issues/new");
-  assert.deepEqual([feedbackTitle("jira"), feedbackTitle("slack")], ["Feedback: another service than Jira", "Feedback: another service than Slack"]);
-  const text = 'Linear & Trello #1 100% "quoted" and \'single\' é 語\nsecond line &body=evil&title=x';
-  const { url } = feedbackUrl({ service: "jira", text, version: "1.1.0", system: "macos", folder: "/Users/mia/code/shop", name: "mia", agent: "claude", account: "me@example.com" });
-  assert.ok(url.startsWith(`${FEEDBACK_URL}?`));
-  // Exactly two parameters, whatever the text holds: it cannot add or change one.
-  assert.equal(url.split("&").length, 2);
-  assert.ok(!url.includes("#"));
-  assert.deepEqual([...new URL(url).searchParams.keys()], ["title", "body"]);
-  const parsed = new URL(url);
-  assert.equal(parsed.searchParams.get("title"), "Feedback: another service than Jira");
-  assert.equal(parsed.searchParams.get("body"), `${text}\n\nMeoworc 1.1.0 on macos`);
-  // The special signs are encoded, so they arrive as written.
-  for (const enc of ["%26", "%23", "%25", "%22", "%27", "%C3%A9", "%E8%AA%9E", "%0A"]) assert.ok(url.includes(enc), enc);
-  // No folder, name, agent, account or key goes along, even when handed in.
-  for (const extra of ["/Users/mia", "www.example.com", "claude", "shop"]) assert.ok(!url.includes(extra), extra);
-  assert.equal(new URL(feedbackUrl({ service: "slack", text: "Teams", version: "1.1.0", system: "windows" }).url).searchParams.get("title"), "Feedback: another service than Slack");
-  assert.match(new URL(feedbackUrl({ service: "slack", text: "Teams", version: "1.1.0", system: "windows" }).url).searchParams.get("body"), /Meoworc 1\.1\.0 on windows$/);
-  assert.match(new URL(feedbackUrl({ service: "jira", text: "x", version: "1.1.0", system: "linux" }).url).searchParams.get("body"), /on linux$/);
-  assert.match(new URL(feedbackUrl({ service: "jira", text: "x", version: "1.1.0", system: "beos" }).url).searchParams.get("body"), /on unknown$/);
-});
-
-test("feedback is refused when empty or too long, and never cut to fit", () => {
-  for (const none of ["", "   ", "\n\t", null, undefined]) {
-    const r = feedbackUrl({ service: "jira", text: none, version: "1.1.0", system: "macos" });
-    assert.deepEqual(r, { problem: FEEDBACK_EMPTY });
-    assert.equal(FEEDBACK_EMPTY, "Write what you use first.");
-  }
-  // 1000 characters fit; 1001 do not, and no address with a silently cut text comes back.
-  const most = "a".repeat(FEEDBACK_TEXT_MAX);
-  const ok = feedbackUrl({ service: "jira", text: most, version: "1.1.0", system: "macos" });
-  assert.ok(ok.url.length <= FEEDBACK_URL_MAX, `${ok.url.length}`);
-  assert.equal(new URL(ok.url).searchParams.get("body"), `${most}\n\nMeoworc 1.1.0 on macos`);
-  const over = feedbackUrl({ service: "jira", text: "a".repeat(FEEDBACK_TEXT_MAX + 1), version: "1.1.0", system: "macos" });
-  assert.deepEqual(over, { problem: FEEDBACK_TOO_LONG });
-  // Letters that grow when encoded can push the whole address past 6000 before the text box's limit.
-  const wide = "語".repeat(700);
-  assert.ok(wide.length < FEEDBACK_TEXT_MAX);
-  assert.equal(encodeURIComponent(wide).length > FEEDBACK_URL_MAX, true);
-  assert.deepEqual(feedbackUrl({ service: "slack", text: wide, version: "1.1.0", system: "linux" }), { problem: FEEDBACK_TOO_LONG });
-  assert.match(FEEDBACK_TOO_LONG, /too long/);
-  assert.match(FEEDBACK_FAILED, /could not be opened/);
+test("the switch, the step and Finish share one three-way rule: on, off, not known", () => {
+  assert.equal(switchState({}, {}, undefined, "jira"), null); // lookup failed or never answered, untouched: not known
+  assert.equal(switchState({ jira: { value: false, touched: false } }, {}, undefined, "jira"), null); // untouched false is not off
+  assert.equal(switchState({}, { jira: true }, undefined, "jira"), "on"); // a saved choice stands
+  assert.equal(switchState({}, { jira: false }, undefined, "jira"), "off");
+  assert.equal(switchState({}, {}, { jira: "opencode", slack: null }, "jira"), "on"); // found
+  assert.equal(switchState({}, {}, { jira: null, slack: null }, "jira"), "off");
+  assert.equal(switchState({ jira: { value: true, touched: true } }, {}, undefined, "jira"), "on"); // the person pressed it
+  assert.equal(switchState({ jira: { value: false, touched: true } }, { jira: true }, { jira: "own" }, "jira"), "off");
+  // Finish saves the same answer: true for on, false for off, null for not known (never saved as No).
+  assert.deepEqual(finishSwitches({}, {}, undefined), { jira: null, slack: null });
+  assert.deepEqual(finishSwitches({}, { jira: true }, undefined), { jira: true, slack: null });
+  assert.deepEqual(finishSwitches({ jira: { value: true, touched: true } }, {}, undefined), { jira: true, slack: null });
+  assert.deepEqual(finishSwitches({ jira: { value: false, touched: true } }, {}, { jira: "opencode", slack: null }), { jira: false, slack: false });
 });
