@@ -392,6 +392,27 @@ test("the footer card: Setup is an icon button in the heading row beside Setting
   assert.ok(pw && "flex_1" in pw.attrs && ps && "flex_1" in ps.attrs, "both take equal width");
   assert.equal((pw.kids ?? []).filter((k) => k.elId === "new-worker").length, 1);
   assert.equal(ids(tree).filter((id) => id === "new-worker" || id === "new-space").length, 2);
+  // Same padding, centred icon + text group, a clear 8 px gap between them and the row aligned with the card.
+  for (const [id, node] of [["new-worker", worker], ["new-space", space]]) {
+    assert.equal(node.attrs.px, 6, `${id} has padding on both sides`);
+    assert.ok("justify_center" in node.attrs, `${id} centres its icon and text as one group`);
+    assert.ok("font_medium" in node.attrs);
+    const kids = node.kids ?? [];
+    assert.match(kids[0]?.attrs?.path ?? "", /plus\.svg$/, `${id} starts with the plus icon`);
+    assert.equal(text(kids[1] ?? { text: "" }), id === "new-worker" ? "New worker" : "New space");
+  }
+  // Both buttons' wrappers share one row whose gap is 8.
+  let buttonsRow = null;
+  const walkRow = (n) => { if (!n || typeof n === "string") return; if ((n.kids ?? []).includes(pw) && (n.kids ?? []).includes(ps)) buttonsRow = n; for (const k of n.kids ?? []) walkRow(k); };
+  walkRow(tree);
+  assert.ok(buttonsRow, "both buttons share one row");
+  assert.equal(buttonsRow.attrs.gap, 8);
+  // The card's own padding is the inset for the row, the heading's text and the right icon's edge (no extra pl).
+  const card = (() => { let found = null; const walkC = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.rounded === 22 && n.attrs?.bg === "#D4EE5B") found = n; for (const k of n.kids ?? []) walkC(k); }; walkC(tree); return found; })();
+  assert.equal(card.attrs.p, 8);
+  const headRow = card.kids[0];
+  assert.equal(headRow.attrs.pl, undefined, "the heading row starts at the card padding, lined up with the buttons");
+  assert.equal(headRow.attrs.pt, 6);
   // Setup button does what the old one did.
   await press(byId(tree, "setup"), w.ctx);
   assert.equal(w.state.overlays.at(-1)?.props?.part, "setup");
