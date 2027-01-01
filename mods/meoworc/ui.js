@@ -216,7 +216,7 @@ export function startSteps({ mode = "after", box = null, error = "", busy = fals
       .child(div().text_size(13).font_medium().child("What should C.A.T do first?"))
       .child(box ? box.draw() : div())
       .child(h_flex().flex_wrap().gap(6).children(EXAMPLES.map(([label, text], i) => pill(`start-example-${i}`, label, {
-        bg: C.soft, fg: C.charcoal, hover: C.canvas, height: 32, onClick: () => { if (box) box.value = text; },
+        bg: C.soft, fg: C.charcoal, hover: C.canvas, height: 32, onClick: (_e, cx) => { if (box) { box.value = text; cx.notify(); } },
       }))))
       .child(div().text_size(12).text_color(C.label).child(FIRST_START))))
     .when(!install && !after, (el) => el.child(div().text_size(12).text_color(C.label).child(FIRST_START)))

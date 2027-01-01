@@ -308,6 +308,31 @@ export function applyFound(switches, saved, found) {
 }
 
 
+/** What close() does now: while a Finish runs it waits for it (Finish settles its own writes and
+ *  drafts); otherwise drafts are dropped at once, and again after a running Test ends, so nothing stays. */
+export function closePlan(state) {
+  if (state?.activity === "finish") return { wait: "finish", dropNow: false, dropAgain: false };
+  const test = state?.activity === "test";
+  return { wait: test ? "test" : null, dropNow: true, dropAgain: test };
+}
+
+/** A Test's answer no longer stands once the fields it was about are edited. */
+export const editedTest = (tested, service) => ({ ...tested, [service]: null });
+
+/** What the Agents step knows: the read failed, is still on its way, nobody is installed, or there are agents. */
+export function agentsState(known, failed) {
+  if (failed) return "error";
+  if (known === null || known === undefined) return "loading";
+  return (known ?? []).some((a) => a?.installed) ? "ready" : "none";
+}
+
+/** What the closing screen may offer for C.A.T: a start when an agent is installed or the list could
+ *  not be read (so "install one first" is not said wrongly), and install only when none is installed. */
+export function closingAgent(known, failed, lead) {
+  if (failed) return "unknown";
+  return (known ?? []).some((a) => a?.installed) ? (lead ?? "agent") : null;
+}
+
 /** The small line above a text to send: never "Slack has to load" when its service is off. */
 export function draftLine({ kind, ticket, off = false, early = false, canSend: sendable = false } = {}) {
   if (kind === "comment") return `Comment on ${ticket}, in your name`;

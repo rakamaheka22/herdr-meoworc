@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsText, applyFound, autoOpen, chosenAgent, closedChoices, defaultOn, draftButtonsOff, draftLine, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -437,6 +437,33 @@ test("the Jira and Slack switches: unknown is No, then the saved choice or the s
   assert.deepEqual(applyFound(start, { jira: true }, undefined), { jira: { value: true, touched: false }, slack: { value: false, touched: false } });
 });
 
+
+test("closing drops drafts at once, and again after a Test that ends later", () => {
+  assert.deepEqual(closePlan({ activity: null }), { wait: null, dropNow: true, dropAgain: false });
+  assert.deepEqual(closePlan({ activity: "test" }), { wait: "test", dropNow: true, dropAgain: true }); // never waits for the Test before dropping
+  assert.deepEqual(closePlan({ activity: "finish" }), { wait: "finish", dropNow: false, dropAgain: false }); // Finish sets its own drafts right
+  assert.deepEqual(closePlan(undefined), { wait: null, dropNow: true, dropAgain: false });
+});
+
+test("a Test's answer no longer stands once its fields are edited", () => {
+  const tested = { jira: { ok: true, sentence: "Connected as Mia." }, slack: { ok: true, sentence: "Connected as mia." } };
+  assert.deepEqual(editedTest(tested, "jira"), { jira: null, slack: tested.slack });
+  assert.deepEqual(editedTest(tested, "slack"), { jira: tested.jira, slack: null });
+});
+
+test("agents that could not be read are not said to be none installed, on the step or the closing screen", () => {
+  assert.equal(agentsState(null, true), "error");
+  assert.equal(agentsState(null, false), "loading");
+  assert.deepEqual([agentsState([], false), agentsState([{ key: "amp", installed: false }], false)], ["none", "none"]);
+  assert.equal(agentsState([{ key: "claude", installed: true }], false), "ready");
+  // closing screen: only a true "none installed" offers install; a failed read still offers a start
+  assert.equal(closingAgent([], false, "claude"), null);
+  assert.equal(endsWith(false, closingAgent([], false, "claude")), "install");
+  assert.equal(closingAgent(null, true, "claude"), "unknown");
+  assert.equal(endsWith(false, closingAgent(null, true, "claude")), "start");
+  assert.equal(closingAgent([{ key: "claude", installed: true }], false, "claude"), "claude");
+  assert.equal(closingAgent([{ key: "claude", installed: true }], false, null), "agent");
+});
 
 test("the line above a text to send never says Slack has to load when Slack is off", () => {
   assert.equal(draftLine({ kind: "reply", off: true, early: true }), "Slack reply");

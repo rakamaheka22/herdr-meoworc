@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { applyFound, chosenAgent, draftOf, endsWith, finishSteps, folderChoice, folderToMake, missingFor, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, folderChoice, folderToMake, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -53,7 +53,8 @@ export class Setup {
     this.vaults = [];
     this.vault = home();
     this.folderName = InputState.new({ value: "Meoworc", placeholder: "Folder name" });
-    this.known = [];
+    this.known = null; // agents Herdr knows; null while loading, or when the read failed
+    this.knownError = false;
     this.lead = null;
     this.worker = null;
     this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
@@ -72,14 +73,17 @@ export class Setup {
     this.slackToken.set_masked(true);
     this.slackWords = InputState.new({ value: "", placeholder: "Words to watch for, separated by commas" });
     this.firstBox = new TextBox("What should C.A.T do first?", (cx) => this.sendFirst(cx));
-    for (const state of [this.jiraUrl, this.jiraUser, this.jiraToken, this.slackToken, this.slackWords, this.folderName]) state.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
+    for (const [service, state] of [["jira", this.jiraUrl], ["jira", this.jiraUser], ["jira", this.jiraToken], ["slack", this.slackToken], ["slack", this.slackWords]]) {
+      state.on("change", (_e, cx) => { this.error = ""; if (this.tested[service]) this.tested = editedTest(this.tested, service); cx.notify(); });
+    }
+    this.folderName.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
     if (checking()) return;
     cx.spawn(async (cx) => {
       this.vaults = await obsidianVaults();
-      this.known = await knownAgents().catch(() => []);
-      const saved = setup();
-      this.lead = chosenAgent("lead", saved, this.known)?.key ?? null;
-      this.worker = chosenAgent("worker", saved, this.known)?.key ?? null;
+      try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
+      const saved = setup(), knownList = this.known ?? [];
+      this.lead = chosenAgent("lead", saved, knownList)?.key ?? null;
+      this.worker = chosenAgent("worker", saved, knownList)?.key ?? null;
       if (this.currentFolder) {
         const choice = folderChoice(this.currentFolder, await folderExists(this.currentFolder));
         this.folderLocked = choice.locked;
@@ -106,27 +110,34 @@ export class Setup {
     for (const state of states) state.set_value("");
   }
 
-  /** Cancel: refused while Finish runs; drops drafts. It saves nothing: the top bar already saved
-   *  "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
+  /** Cancel: refused while Finish runs; drops drafts at once. It saves nothing: the top bar already
+   *  saved "closed" when it opened the setup by itself, and Setup in the sidebar always opens it again. */
   async cancel() {
     const next = setupStep(this.state, "cancel");
     if (!next) return; // a Finish is running
     this.state = next;
     this.clearInputs();
-    if (this.state.activity === "test" && this.task) await this.task.catch(() => {});
-    await dropDrafts();
+    const plan = closePlan(this.state);
+    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // at once, never after a Test
+    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
+    await dropping;
+    if (plan.dropAgain) await dropDrafts(); // a Test that ended after the first drop leaves nothing
     closeOverlay(props().overlay);
   }
 
   /** Esc, a click outside, a mod reload or Herdr quitting: close() gets no reason for which one,
-   *  and needs none. Drafts go; "closed" was saved when the top bar opened the setup by itself. */
+   *  and needs none. A running Finish settles its own drafts; otherwise drafts go at once, and a
+   *  Test that ends later drops again. "closed" was saved when the top bar opened the setup by itself. */
   async close() {
     if (this.state.closed && !this.state.activity) return;
     this.state = setupStep(this.state, "close");
     this.clearInputs();
-    if (this.state.activity === "finish" && this.task) { await this.task.catch(() => {}); return; }
-    if (this.state.activity === "test" && this.task) await this.task.catch(() => {});
-    await dropDrafts();
+    const plan = closePlan(this.state);
+    if (plan.wait === "finish" && this.task) { await this.task.catch(() => {}); return; }
+    const dropping = plan.dropNow ? dropDrafts() : Promise.resolve(); // started now: cleanup has little time
+    if (plan.wait === "test" && this.task) await this.task.catch(() => {});
+    await dropping;
+    if (plan.dropAgain) await dropDrafts();
   }
 
   on(service) { return this.switches[service].value; }
@@ -164,6 +175,7 @@ export class Setup {
     const missing = testMissing(service, { fields, source: this.sources[service], own: this.ownMode[service] });
     if (missing) { this.tested[service] = { ok: false, sentence: missing }; cx.notify(); return; }
     this.state = next;
+    this.testing[service] = true;
     this.tested[service] = null;
     cx.notify();
     const task = (async () => {
@@ -184,6 +196,7 @@ export class Setup {
         // A raw error's text may hold anything, even a typed key: never show it.
         this.tested[service] = { ok: false, sentence: testFailed(service) };
       } finally {
+        this.testing[service] = false;
         this.state = setupStep(this.state, "end");
         if (this.state.closed) await dropDrafts(); // a Test answering after closing leaves no draft
         cx.notify();
@@ -239,8 +252,7 @@ export class Setup {
       this.clearInputs(); // the typed keys are no longer needed in the inputs
       await findServices(); // nothing waits for a restart
       this.state = setupStep(this.state, "done");
-      const anyInstalled = this.known.some((a) => a.installed);
-      const after = endsWith(this.hadFolder, anyInstalled ? (this.lead ?? "agent") : null);
+      const after = endsWith(this.hadFolder, closingAgent(this.known, this.knownError, this.lead));
       if (this.state.closed || after === "close") { closeOverlay(props().overlay); return; }
       this.after = after; // after the first setup: show how to start with C.A.T
       this.startError = "";
@@ -281,7 +293,7 @@ export class Setup {
   }
 
   link(id, text, url) {
-    return h_flex().id(id).flex_none().cursor_pointer().on_click((_e, cx) => openLink(url, cx))
+    return h_flex().id(id).flex_none().cursor_pointer().accessibility_label(text).on_click((_e, cx) => openLink(url, cx))
       .child(div().text_size(12.5).text_color(C.link).underline().child(text));
   }
 
@@ -300,7 +312,7 @@ export class Setup {
         .child(this.choice("folder-home", "~/Meoworc", "Made in your home folder.", homeOn, (_e, cx) => { this.vault = home(); this.folderName.set_value("Meoworc"); this.error = ""; cx.notify(); }))
         .children(vaults.map((v) => this.choice(`folder-${v}`, v.split("/").pop(), shortFolder(v, home()), this.vault === v, (_e, cx) => { this.vault = v; this.error = ""; cx.notify(); })))
         .child(h_flex().id("folder-other").flex_none().h(36).px(12).items_center().rounded(14).cursor_pointer().hover((s) => s.bg(C.soft))
-          .text_size(13).on_click((_e, cx) => cx.spawn(async (cx) => {
+          .accessibility_label("Choose another folder…").text_size(13).on_click((_e, cx) => cx.spawn(async (cx) => {
             const folder = await pickVault();
             if (!folder) return;
             if (!this.vaults.includes(folder)) this.vaults = [...this.vaults, folder];
@@ -316,7 +328,7 @@ export class Setup {
   }
 
   agentList(role) {
-    const installed = this.known.filter((a) => a.installed);
+    const installed = (this.known ?? []).filter((a) => a.installed);
     const chosen = role === "lead" ? this.lead : this.worker;
     return v_flex().flex_none().gap(4).children(installed.map((a) => this.choice(`${role}-${a.key}`, a.name, null, chosen === a.key, (_e, cx) => {
       if (role === "lead") this.lead = a.key; else this.worker = a.key;
@@ -326,18 +338,20 @@ export class Setup {
   }
 
   agentName(key) {
-    return this.known.find((a) => a.key === key)?.name ?? key;
+    return (this.known ?? []).find((a) => a.key === key)?.name ?? key;
   }
 
   missingAgent(key) {
     if (!key) return null;
-    const a = this.known.find((x) => x.key === key);
+    const a = (this.known ?? []).find((x) => x.key === key);
     return !a ? key : a.installed ? null : a.name;
   }
 
   agentsStep(cx) {
-    const installed = this.known.filter((a) => a.installed);
-    if (!installed.length) return v_flex().gap(8).child(note("No agent is installed. Install one first, such as Claude Code or OpenCode. You can go on and finish the other steps."));
+    const state = agentsState(this.known, this.knownError);
+    if (state === "error") return v_flex().gap(8).child(note("The agents on this computer could not be read. You can go on and finish the other steps."));
+    if (state === "loading") return v_flex().gap(8).child(note("Reading which agents are installed…"));
+    if (state === "none") return v_flex().gap(8).child(note("No agent is installed. Install one first, such as Claude Code or OpenCode. You can go on and finish the other steps."));
     const missingLead = this.missingAgent(this.lead), missingWorker = this.missingAgent(this.worker);
     return v_flex().gap(10)
       .child(label("C.A.T, your coordinator"))
