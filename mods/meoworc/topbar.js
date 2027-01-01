@@ -68,7 +68,7 @@ export class TopBar {
   round(id, label, glyph, { on, onClick }) {
     return h_flex().id(id).size(40).flex_none().items_center().justify_center().rounded_full().bg(on ? C.charcoal : C.card)
       .cursor_pointer().hover((s) => s.opacity(0.8)).tooltip(label).accessibility_label(label)
-      .on_mouse_down("left", stop).on_click(onClick).child(icon(glyph, 18, on ? C.card : C.charcoal));
+      .on_mouse_down("left", stop).when(typeof onClick === "function", (el) => el.on_click(onClick)).child(icon(glyph, 18, on ? C.card : C.charcoal));
   }
 
   panelButton(id, label) {
