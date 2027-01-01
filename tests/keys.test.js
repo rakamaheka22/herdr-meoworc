@@ -88,17 +88,19 @@ test("status: the person's own files come first, even when they are broken", () 
 
 test("status says whether the rights of a saved key file are confirmed, and only for an own file", () => {
   const home = root();
-  put(home, "jira.json", { token: TOKEN }, 0o600);
-  if (WIN) assert.equal(icacls([join(folder(home), "jira.json"), "/grant", "*S-1-5-32-545:(R)"]).status, 0);
-  else chmodSync(join(folder(home), "jira.json"), 0o644);
-  const open = keys(["status"], { home });
-  assert.deepEqual([open.jira, open.rights?.jira], ["own", false], "rights that cannot be confirmed are not assumed");
-  assert.equal(open.rights?.slack, null, "no own Slack key: nothing to confirm");
-  keys(["draft", "jira"], { home });
+  // A key kept by Meoworc is private and reported so.
+  assert.equal(keys(["draft", "jira"], { home }).ok, true);
   put(home, "jira.draft.json", { url: "https://team.atlassian.net", username: "mia", token: TOKEN }, 0o600);
   assert.equal(keys(["keep", "jira"], { home }).ok, true);
   const saved = keys(["status"], { home });
   assert.deepEqual([saved.jira, saved.rights?.jira], ["own", true]);
+  assert.equal(saved.rights?.slack, null, "no own Slack key: nothing to confirm");
+  // Someone opens the saved file's rights: status reports it, and only reads.
+  if (WIN) assert.equal(icacls([join(folder(home), "jira.json"), "/grant", "*S-1-5-32-545:(R)"]).status, 0);
+  else chmodSync(join(folder(home), "jira.json"), 0o644);
+  const open = keys(["status"], { home });
+  assert.deepEqual([open.jira, open.jira && open.rights?.jira], ["own", false], "rights that cannot be confirmed are not assumed");
+  assert.ok(existsSync(join(folder(home), "jira.json")), "status changes nothing and removes nothing");
   const none = keys(["status"], { home: root() });
   assert.deepEqual([none.rights?.jira, none.rights?.slack], [null, null]);
 });
