@@ -112,13 +112,15 @@ export const pickVault = () => pickFolder({ prompt: "Use this folder" });
 
 const inbox = (folder) => `${folder}/Inbox`;
 
-/** The cards in the folder, kept fresh while a view shows them. */
+/** The cards in the folder, kept fresh while a view shows them. `shown`: whether its part is on screen
+ *  now; when it is not, the timer and the folder changes ask nothing (a hidden card stops polling). */
 export class Cards {
-  constructor(cx) {
+  constructor(cx, { shown = () => true } = {}) {
     this.list = [];
     this.kept = 0; // messages the coordinator has not read
     this.state = "loading"; // or "unset", "missing", "ready"
-    cx.timer.every(10_000, (cx) => { if (this.folder) this.reload(cx); }); // a renamed vault sends no change
+    this.shown = shown;
+    cx.timer.every(10_000, (cx) => { if (this.folder && this.shown()) this.reload(cx); }); // a renamed vault sends no change
   }
 
   /** Call from render. */
@@ -131,7 +133,7 @@ export class Cards {
     if (!folder) return;
     cx.spawn(async (cx) => {
       while (this.folder === folder) {
-        await this.reload(cx);
+        if (this.shown()) await this.reload(cx);
         try { await watchFolder(inbox(folder)); } catch { await new Promise((done) => cx.timer.after(5000, done)); }
       }
     });

@@ -27,7 +27,8 @@ let chosen = "inbox";
 
 export class TodoCard {
   constructor(cx) {
-    this.cards = new Cards(cx);
+    // Polls the notes folder only while this card is on screen: the Board, with Jira known off.
+    this.cards = new Cards(cx, { shown: () => page() === "board" && services().jira === false });
     this.focuses = { inbox: cx.focus_handle(), pulls: cx.focus_handle() };
     // The bigger GitHub query (titles) only while the Board shows and Jira is off; the rest share their lists.
     const open = () => page() === "board" && services().jira === false;
@@ -38,6 +39,7 @@ export class TodoCard {
   }
 
   chooseTab(key, cx) {
+    this.focuses[key]?.focus(); // a click takes the keyboard, so Enter and Space work next
     if (chosen === key) return;
     chosen = key;
     cx.notify();

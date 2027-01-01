@@ -90,13 +90,25 @@ export function sprintStep(jira, last) {
   return on === was ? { apply: false } : { apply: true, on };
 }
 
+/** Which Board card shows for Jira: the sprint card when Jira is on, the Inbox card when Jira is known off.
+ *  `sprint`: the last applied Jira on/off (meoworc.sprint). `cards`: whether the Inbox card has ever been
+ *  placed (meoworc.board-cards). A 1.1.0 install already saved sprint=false (or true) without ever placing the
+ *  new card, so the first time `cards` is missing both cards are placed once; after that only a change of Jira
+ *  applies. Unknown Jira never touches them. */
+export function boardCardStep(jira, sprint, cards) {
+  if (jira === null || jira === undefined) return { apply: false };
+  const on = jira === true;
+  if (sprintStep(jira, sprint).apply) return { apply: true, on };
+  return cards === true ? { apply: false } : { apply: true, on };
+}
+
 /** An Inbox filter that disappears becomes "all"; an Issues source that disappears becomes GitHub. */
 export const filterWhenOff = (filter, filters) => (filters.includes(filter) ? filter : "all");
 export const sourceWhenOff = (source, sources) => (sources.includes(source) ? source : "github");
 
 /** Where the setup's feedback goes when a service is off: a new public issue on GitHub, made by the person. */
 export const FEEDBACK_URL = "https://github.com/rakamaheka22/herdr-meoworc/issues/new";
-export const FEEDBACK_TEXT_MAX = 1000; // characters of what the person writes
+export const FEEDBACK_TEXT_MAX = 1000; // characters (code points) of what the person writes; an emoji counts as one
 // Characters of the whole address GitHub is opened with. On Windows Herdr hands it to ShellExecuteW
 // (gpui-pre-windows/src/platform.rs), which starts the browser through CreateProcessW: its command line
 // holds 32,767 characters, so this fits with room. Browsers take far longer addresses, and GitHub the prefill.
@@ -112,9 +124,10 @@ export const feedbackTitle = (service) => `Feedback: another service than ${serv
  *  version of Meoworc and the system. Nothing else goes in, and everything is encoded, so text cannot add a
  *  parameter. Gives { url }, or { problem } with a sentence: empty, too long. */
 export function feedbackUrl({ service, text, version, system } = {}) {
-  const words = String(text ?? "").trim();
+  // A half emoji from an older value is made whole, so encoding can never throw.
+  const words = String(text ?? "").toWellFormed().trim();
   if (!words) return { problem: FEEDBACK_EMPTY };
-  if (words.length > FEEDBACK_TEXT_MAX) return { problem: FEEDBACK_TOO_LONG };
+  if ([...words].length > FEEDBACK_TEXT_MAX) return { problem: FEEDBACK_TOO_LONG };
   const os = ["macos", "windows", "linux"].includes(system) ? system : "unknown";
   const body = `${words}\n\nMeoworc ${String(version ?? "")} on ${os}`;
   const encode = (t) => encodeURIComponent(t).replaceAll("'", "%27"); // a quote too, as a quote
