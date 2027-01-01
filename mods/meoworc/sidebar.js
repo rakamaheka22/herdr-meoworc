@@ -196,7 +196,7 @@ export class Sidebar {
       .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.chrome).text_color(C.onChrome)
         .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.chromeRaised)).accessibility_label(label)
         .on_mouse_down("left", stop).on_click(onClick)
-        .child(icon("plus", 16, C.onChrome))
+        .child(icon("plus-tight", 16, C.onChrome))
         .child(div().flex_none().child(label)));
     return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
