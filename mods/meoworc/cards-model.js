@@ -155,6 +155,8 @@ export function canStart(card, running, limit = MAX_WORKERS) {
   // Names become a tab, a note's file name and part of a command the worker runs.
   if (!workers.every((w) => /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(w.name))) return no("A worker's name may only have letters, digits, spaces, dots and dashes.");
   if (new Set(workers.map((w) => w.name)).size < workers.length) return no("Two workers have the same name.");
+  const share = workers.find((w) => w.folder.startsWith("//"));
+  if (share) return no(`The folder for ${share.name} is on a network share, which is not supported yet.`);
   const lost = workers.find((w) => !isFull(w.folder, "macos") && !isFull(w.folder, "windows"));
   if (lost) return no(`The folder for ${lost.name} is not a full path.`);
   if (running + workers.length > limit) return no(`That would be ${running + workers.length} workers from plans; the limit is ${limit}.`);

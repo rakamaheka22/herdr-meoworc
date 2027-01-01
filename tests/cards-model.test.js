@@ -230,3 +230,9 @@ test("a plan's folder may be a Windows full path, and backslashes become slashes
   assert.match(ok("C:web").reason, /full path/);
   assert.match(ok("code/web").reason, /full path/);
 });
+
+test("a network share is refused with a sentence", () => {
+  // A plan a person or C.A.T writes: backslashes become slashes when the card is read.
+  const share = (folder) => canStart(parseCard("c.md", formatCard(plan([worker("web", { folder })]))), 0);
+  for (const folder of ["//server/share/web", "\\\\server\\share\\web"]) assert.match(share(folder).reason, /network share, which is not supported yet/);
+});

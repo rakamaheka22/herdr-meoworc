@@ -6,7 +6,7 @@ import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
 import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
-import { gitProblem, hasPython, preparePlatform, pythonMissingNote, runPython, slash } from "./platform.js";
+import { armProblem, gitProblem, hasPython, preparePlatform, pythonMissingNote, runPython, slash, wslProblem } from "./platform.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
 import { openLink, pill, startSteps, TextBox } from "./ui.js";
@@ -70,6 +70,8 @@ export class Setup {
     this.testing = { jira: false, slack: false };
     this.py = true;
     this.git = null;
+    this.arm = null;
+    this.wsl = null;
     this.jiraUrl = InputState.new({ value: "", placeholder: "team.atlassian.net" });
     this.jiraUser = InputState.new({ value: "", placeholder: "you@example.com" });
     this.jiraToken = InputState.new({ value: "", placeholder: "API token" });
@@ -87,6 +89,8 @@ export class Setup {
       try {
         await preparePlatform();
         this.git = gitProblem();
+        this.arm = armProblem();
+        this.wsl = wslProblem();
         this.vaults = await obsidianVaults();
         try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
         const saved = setup(), knownList = this.known ?? [];
@@ -477,6 +481,8 @@ export class Setup {
         .child(div().flex_1().text_size(20).font_semibold().child("Set up Meoworc"))
         .child(div().flex_none().text_size(12).text_color(C.label).child(`${this.step + 1} of 4 · ${TITLES[step]}`)))
       .when(Boolean(this.git), (el) => el.child(div().id("setup-git").flex_none().text_size(12.5).font_medium().child(this.git)))
+      .when(Boolean(this.arm), (el) => el.child(div().id("setup-arm").flex_none().text_size(12.5).font_medium().child(this.arm)))
+      .when(Boolean(this.wsl), (el) => el.child(div().id("setup-wsl").flex_none().text_size(12.5).font_medium().child(this.wsl)))
       .child(v_flex().id("setup-body").flex_1().min_h(0).gap(10).overflow_y_scrollbar().mode("hover").child(body))
       .when(Boolean(this.error), (el) => el.child(div().id("setup-error").flex_none().text_size(12.5).font_medium().child(this.error)))
       .child(h_flex().flex_none().justify_between().gap(8)

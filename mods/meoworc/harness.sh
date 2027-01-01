@@ -37,9 +37,11 @@ private_folder() {
 case ${1:-} in
 init)
   vault=${2:-} name=${3:-}
+  case $vault in \\\\* | //*) fail 1 "Network folders such as //server/share are not supported yet. Use a folder on this computer." ;; esac
   [ -d "$vault" ] || fail 1 "There is no folder at $vault."
   plain_name "$name" || fail 1 "Choose a folder name without / that does not start with a dot or dash."
   vault=$(full_path "$vault")
+  case $vault in //*) fail 1 "Network folders such as //server/share are not supported yet. Use a folder on this computer." ;; esac
   vault=${vault%/}
   dir=$vault/$name
   if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -f "$dir/$marker" ]; }; then

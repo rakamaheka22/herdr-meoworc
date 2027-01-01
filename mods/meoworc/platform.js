@@ -1,6 +1,7 @@
 // The only file that asks Herdr which system this is. Others use these or the pure rules of platform-model.js.
-import { checking, exec, home, window } from "herdr";
+import { checking, exec, home, settings, window } from "herdr";
 import { exists, readdir, readFile } from "fs/promises";
+import { arch } from "os";
 import {
   baseOf, isFileCommand, isFolderCommand, listCommand, NEEDS_GIT, NEEDS_PYTHON, obsidianListPath, openCommand,
   parentOf, pythonCandidates, pythonOk, shellCandidates, slashed, tailCommand,
@@ -24,6 +25,17 @@ export const foundShell = () => shellPath || "sh";
 /** What a Windows message needs to write the commands an agent can run: the shell that was found.
  *  Null elsewhere, so what is said on macOS stays as it was. */
 export const windowsTools = () => (system() === "windows" ? { sh: foundShell() } : null);
+
+/** Windows on ARM is not supported yet: a sentence for the Setup and the Inbox, or null. */
+export const armProblem = () => {
+  if (system() !== "windows") return null;
+  let name = "";
+  try { name = String(arch() ?? ""); } catch { /* not known */ }
+  return /^(arm|aarch)/i.test(name) ? "Meoworc on Windows on ARM is not supported yet. Use a Windows PC with an Intel or AMD processor." : null;
+};
+
+/** Herdr's WSL mode on Windows is not supported yet: a sentence for the Setup, or null. */
+export const wslProblem = () => (system() === "windows" && settings().wsl ? "Meoworc does not work in Herdr's WSL mode yet. Switch Herdr to Windows on this computer." : null);
 
 /** A path as Git's sh and our checks read it on this system. */
 export const slash = (path) => slashed(path, system());
