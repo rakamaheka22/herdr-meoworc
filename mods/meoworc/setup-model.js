@@ -85,7 +85,8 @@ export function shownFor({ jira, slack, words, sending } = {}) {
 export function sprintStep(jira, last) {
   if (jira === null || jira === undefined) return { apply: false };
   const on = jira === true;
-  const was = last === undefined ? true : last === true;
+  // Herdr's shared() returns null for a key that is missing: null and undefined both count as on.
+  const was = last == null ? true : last === true;
   return on === was ? { apply: false } : { apply: true, on };
 }
 
@@ -304,4 +305,13 @@ export function applyFound(switches, saved, found) {
     if (!out[service]?.touched) out[service] = { value: defaultOn(service, saved, found), touched: false };
   }
   return out;
+}
+
+
+/** The small line above a text to send: never "Slack has to load" when its service is off. */
+export function draftLine({ kind, ticket, off = false, early = false, canSend: sendable = false } = {}) {
+  if (kind === "comment") return `Comment on ${ticket}, in your name`;
+  if (off) return "Slack reply";
+  if (early) return "Slack has to load once before this can go out.";
+  return sendable ? "Slack reply, in your name" : "Slack reply, for you to paste and send";
 }

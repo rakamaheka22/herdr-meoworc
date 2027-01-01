@@ -135,7 +135,7 @@ Slack, check that its rules allow this.
 
 **When one is off.** Jira off hides the Sprint card on the Board, the Jira filter in the Inbox, the Jira side of Issues
 and the Confluence page under Investigate; Slack off hides the Slack and Watched filters in the Inbox. With both off,
-To send hides too unless a comment or reply card is open. Their loads stop, and a list loaded before does not count in
+To send hides too unless an unanswered comment or reply card is in the Inbox. Their loads stop, and a list loaded before does not count in
 badges or notices. Cards already in the Inbox stay, say that the service is off, and cannot be sent. Turning one on
 shows everything again without a restart. No keeps the saved key, so Yes works again later; **Remove** in Setup deletes
 it. Uninstalling removes these files too with the default `HERDR_APP_HOME`, and says where they are otherwise.

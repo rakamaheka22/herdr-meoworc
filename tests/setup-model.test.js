@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsText, applyFound, autoOpen, chosenAgent, closedChoices, defaultOn, draftButtonsOff, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsText, applyFound, autoOpen, chosenAgent, closedChoices, defaultOn, draftButtonsOff, draftLine, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -100,6 +100,8 @@ test("while the services were not checked yet, nothing is hidden or changed (a 1
   for (const filter of ["jira", "slack", "watched", "draft"]) assert.equal(filterWhenOff(filter, show.filters), filter, filter);
   assert.equal(sourceWhenOff("jira", show.sources), "jira");
   assert.deepEqual(sprintStep(svc.jira, undefined), { apply: false });
+  assert.deepEqual(sprintStep(svc.jira, null), { apply: false }); // as Herdr's shared() returns for a missing key
+  assert.equal(serviceOn("jira", {}, null), null);
   assert.equal(isOff(svc, "jira"), false);
   assert.equal(isOff(svc, "slack"), false);
 });
@@ -118,13 +120,17 @@ test("an active filter or Issues source that disappears falls back", () => {
 });
 
 test("the sprint card is shown or hidden only when the Jira value changes", () => {
-  assert.deepEqual(sprintStep(false, undefined), { apply: true, on: false }); // a missing value counts as on
-  assert.deepEqual(sprintStep(true, undefined), { apply: false });
+  // Herdr's shared() gives null for a key that is missing: null and undefined both mean "on"
+  for (const missing of [null, undefined]) {
+    assert.deepEqual(sprintStep(false, missing), { apply: true, on: false }, String(missing)); // Jira off hides it on a fresh state
+    assert.deepEqual(sprintStep(true, missing), { apply: false }, String(missing)); // Jira on does not show/rewrite on a first start
+  }
   assert.deepEqual(sprintStep(false, true), { apply: true, on: false });
   assert.deepEqual(sprintStep(true, false), { apply: true, on: true });
   assert.deepEqual(sprintStep(false, false), { apply: false });
   assert.deepEqual(sprintStep(true, true), { apply: false });
   for (const unknown of [null, undefined]) {
+    assert.deepEqual(sprintStep(unknown, null), { apply: false });
     assert.deepEqual(sprintStep(unknown, undefined), { apply: false });
     assert.deepEqual(sprintStep(unknown, false), { apply: false });
     assert.deepEqual(sprintStep(unknown, true), { apply: false });
@@ -429,4 +435,13 @@ test("the Jira and Slack switches: unknown is No, then the saved choice or the s
   assert.deepEqual(applyFound(touched, {}, { jira: "opencode", slack: "watch" }), { jira: { value: false, touched: true }, slack: { value: true, touched: false } });
   assert.deepEqual(applyFound(start, {}, undefined), start); // python3 missing: unknown stays No
   assert.deepEqual(applyFound(start, { jira: true }, undefined), { jira: { value: true, touched: false }, slack: { value: false, touched: false } });
+});
+
+
+test("the line above a text to send never says Slack has to load when Slack is off", () => {
+  assert.equal(draftLine({ kind: "reply", off: true, early: true }), "Slack reply");
+  assert.equal(draftLine({ kind: "reply", off: false, early: true }), "Slack has to load once before this can go out.");
+  assert.equal(draftLine({ kind: "reply", off: false, early: false, canSend: true }), "Slack reply, in your name");
+  assert.equal(draftLine({ kind: "reply", off: false, early: false, canSend: false }), "Slack reply, for you to paste and send");
+  assert.equal(draftLine({ kind: "comment", ticket: "ABC-1", off: true, early: true }), "Comment on ABC-1, in your name");
 });

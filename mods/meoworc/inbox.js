@@ -26,7 +26,7 @@ import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
-import { draftButtonsOff, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
+import { draftButtonsOff, draftLine, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
@@ -336,8 +336,11 @@ export class InboxPage extends Sized {
   /** A text to send, whole and as it is. */
   draft(item) {
     // Before the first good load it is not known where a reply may go: then its buttons rest.
+    // A service that is off says only that it is off, never that Slack still has to load.
+    const off = Boolean(this.offOf(item));
     const early = item.kind === "reply" && !linkOf(item);
-    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(item.kind === "comment" ? `Comment on ${item.ticket}, in your name` : early ? "Slack has to load once before this can go out." : canSend(item) ? "Slack reply, in your name" : "Slack reply, for you to paste and send"))
+    const line = draftLine({ kind: item.kind, ticket: item.ticket, off, early, canSend: canSend(item) });
+    return v_flex().gap(8).child(div().text_size(12).text_color(C.label).child(line))
       .child(div().id(`${item.key}-draft`).px(14).py(12).rounded(14).bg(C.soft).text_size(13).child(sendText(item)))
       .when(Boolean(item.sending) && Date.now() - item.sending >= ONWAY, (el) => el.child(div().text_size(12.5).font_medium().child("It is not certain that this arrived. Look there before you send it again.")));
   }
