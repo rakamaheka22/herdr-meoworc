@@ -1,6 +1,9 @@
 // The choices of the setup: which agents, Jira and Slack on or off, and what each shows.
 // No imports from Herdr, so Node can test it.
 
+import { jiraProblem } from "./jira-model.js";
+import { slackProblem } from "./slack-model.js";
+
 /** Whether a service is on: a saved choice wins over what was found on this computer.
  *  Null while it was not checked yet. */
 export function serviceOn(name, saved, found) {
@@ -51,11 +54,12 @@ export function draftOf(service, fields = {}) {
   const text = (v) => String(v ?? "").trim();
   const token = text(fields.token);
   if (service === "jira") {
-    const url = siteAddress(fields.url) ?? "";
-    return { url, username: text(fields.username), ...(token ? { token } : {}) };
+    // Only what was typed: a draft without an address, name or key keeps the saved one.
+    const url = siteAddress(fields.url), username = text(fields.username);
+    return { ...(url ? { url } : {}), ...(username ? { username } : {}), ...(token ? { token } : {}) };
   }
   const words = text(fields.words).split(",").map((w) => w.trim()).filter(Boolean);
-  return { ...(token ? { token } : {}), watch: { keywords: words } };
+  return { ...(token ? { token } : {}), ...(words.length ? { watch: { keywords: words } } : {}) };
 }
 
 /** What each page shows for the services now. A service not checked yet counts as on. */
@@ -104,3 +108,80 @@ export const draftButtonsOff = (item) => (item?.sending ? ["arrived"] : ["dismis
 
 /** The same for an investigation's page: only It arrived while sending is unclear, else none. */
 export const pageButtonsOff = (item) => (item?.sending ? ["arrived"] : []);
+
+
+const listed = (items) => (items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+/** What a Yes service still lacks when it has no source yet, or null. */
+export function missingFor(service, fields = {}) {
+  const text = (v) => String(v ?? "").trim();
+  if (service === "jira") {
+    const lacks = [];
+    if (!siteAddress(fields.url)) lacks.push("the site address");
+    if (!text(fields.username)) lacks.push("the email");
+    if (!text(fields.token)) lacks.push("the API token");
+    return lacks.length ? `Jira needs ${listed(lacks)}.` : null;
+  }
+  return text(fields.token) ? null : "Slack needs its user token.";
+}
+
+/** Whether the person typed anything into a service's fields. */
+export function typedFields(service, fields = {}) {
+  const text = (v) => String(v ?? "").trim();
+  return service === "jira"
+    ? Boolean(text(fields.url) || text(fields.username) || text(fields.token))
+    : Boolean(text(fields.token) || text(fields.words));
+}
+
+/** The folder shown when the dialog opens again: locked only while it is still there. */
+export const folderChoice = (harnessFolder, exists) => (harnessFolder && exists === true ? { folder: harnessFolder, locked: true } : { folder: harnessFolder ?? null, locked: false });
+
+/** What a Yes service still needs before Finish may go on, or null. `source`: where it gets its key already. */
+export function setupMissing({ jira = {}, slack = {} }) {
+  for (const [service, part] of [["jira", jira], ["slack", slack]]) {
+    if (!part.on || part.source) continue;
+    const missing = missingFor(service, part.fields);
+    if (missing) return { at: service, problem: missing };
+  }
+  return null;
+}
+
+/** Finishes the setup, in order: for each service on Yes with typed fields a draft is written from the
+ *  fields as they are now and kept; for one on No its draft is dropped; then the folder is made;
+ *  then the choices are saved. Stops at the first failure, names its step, and saves no choices. */
+export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }, io) {
+  const fail = (problem, at) => ({ problem, at });
+  const sentence = (service, answer, e) => {
+    if (e) return e.message || "That did not work.";
+    if (answer && answer.ok === false) return service === "jira" ? jiraProblem(answer) : slackProblem(answer);
+    return "That did not work.";
+  };
+  for (const [service, part] of [["jira", jira], ["slack", slack]]) {
+    try {
+      if (part.on) {
+        if (typedFields(service, part.fields)) {
+          const made = await io.draft(service);
+          if (made?.ok === false) return fail(sentence(service, made), service);
+          await io.write(made.path, JSON.stringify(draftOf(service, part.fields)));
+          const kept = await io.keep(service);
+          if (kept?.ok === false) return fail(sentence(service, kept), service);
+        }
+      } else {
+        const dropped = await io.drop();
+        if (dropped?.ok === false) return fail(sentence(service, dropped), service);
+      }
+    } catch (e) {
+      return fail(sentence(service, null, e), service);
+    }
+  }
+  let made;
+  try { made = await io.makeFolder(folder.vault, folder.name); } catch (e) { return fail(e.message || "The folder could not be made.", "folder"); }
+  if (made?.ok === false) return fail(made.problem || "The folder could not be made.", "folder");
+  try {
+    await io.saveChoices({ lead: agents.lead ?? null, worker: agents.worker ?? null, jira: jira.on === true, slack: slack.on === true, closed: true });
+  } catch (e) {
+    return fail(e.message || "The choices could not be saved.", "agents");
+  }
+  try { await io.noteAgents?.(made.folder ?? ""); } catch { /* C.A.T writes it again before it starts */ }
+  return { problem: null, at: null };
+}

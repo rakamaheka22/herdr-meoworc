@@ -162,8 +162,8 @@ export function openInbox(key) {
   showPage("inbox");
 }
 
-/** Where links may lead. Jira and Slack add theirs once they are known. */
-export const sites = new Set(["https://github.com"]);
+/** Where links may lead. Jira and Slack add theirs once they are known; the setup's own links are here. */
+export const sites = new Set(["https://github.com", "https://id.atlassian.com", "https://docs.astral.sh", "https://www.python.org"]);
 export const canOpen = (url) => openable(url, [...sites]);
 export const openLink = (url, cx) => { if (openable(url, [...sites])) cx.open_url(url); };
 

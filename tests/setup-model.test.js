@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenAgent, draftButtonsOff, draftOf, filterWhenOff, isFirst, isOff, offSentence, pageButtonsOff, sendingIn, serviceOn, shownFor, siteAddress, sourceWhenOff, sprintStep } from "../mods/meoworc/setup-model.js";
+import { chosenAgent, draftButtonsOff, draftOf, filterWhenOff, finishSteps, folderChoice, isFirst, isOff, missingFor, offSentence, pageButtonsOff, sendingIn, serviceOn, setupMissing, shownFor, siteAddress, sourceWhenOff, sprintStep, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -61,7 +61,8 @@ test("a draft trims, splits words at commas and leaves out an empty token", () =
     { url: "https://team.atlassian.net", username: "mia@site.example", token: "tok-very-secret-1" });
   assert.deepEqual(draftOf("jira", { url: "team.atlassian.net", username: "mia", token: "  " }), { url: "https://team.atlassian.net", username: "mia" });
   assert.deepEqual(draftOf("slack", { token: " xoxp-made-up-for-tests\n", words: " ui, bug ,, order " }), { token: "xoxp-made-up-for-tests", watch: { keywords: ["ui", "bug", "order"] } });
-  assert.deepEqual(draftOf("slack", { token: "", words: "" }), { watch: { keywords: [] } });
+  assert.deepEqual(draftOf("slack", { token: "", words: "" }), {});
+  assert.deepEqual(draftOf("jira", { url: "", username: "", token: "" }), {});
 });
 test("what off hides", () => {
   const all = shownFor({ jira: true, slack: true, words: true, sending: false });
@@ -147,4 +148,116 @@ test("the buttons of a text or page that is off: never Send again; It arrived st
   assert.deepEqual(pageButtonsOff({ sending: 5000 }), ["arrived"]);
   assert.deepEqual(pageButtonsOff({ sending: null }), []);
   assert.deepEqual(pageButtonsOff({}), []);
+});
+
+
+const JIRA_FIELDS = { url: " team.atlassian.net/jira/x ", username: " mia@site.example ", token: "tok-very-secret-1\n" };
+const SLACK_FIELDS = { token: " xoxp-made-up-for-tests\n", words: " ui, bug " };
+const JIRA_TOKEN = "tok-very-secret-1", SLACK_TOKEN = "xoxp-made-up-for-tests";
+const setup = (more = {}) => ({
+  folder: { vault: "/home/mia", name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" },
+  jira: { on: true, fields: JIRA_FIELDS }, slack: { on: true, fields: SLACK_FIELDS }, ...more,
+});
+
+function finishIo(over = {}) {
+  const log = [];
+  const io = {
+    log,
+    draft: async (s) => { log.push(`draft ${s}`); return { ok: true, path: `/keys/${s}.draft.json` }; },
+    write: async (path, text) => { log.push(`write ${path}`); (io.files ??= {})[path] = text; },
+    keep: async (s) => { log.push(`keep ${s}`); return { ok: true }; },
+    drop: async () => { log.push("drop"); return { ok: true }; },
+    makeFolder: async (vault, name) => { log.push(`folder ${vault} ${name}`); return { ok: true, folder: `${vault}/${name}` }; },
+    saveChoices: async (c) => { log.push("save"); io.saved = c; },
+    noteAgents: async (f) => { log.push(`agents ${f}`); },
+    ...over,
+  };
+  return io;
+}
+
+test("finishSteps saves the services first, then makes the folder, then saves the choices", async () => {
+  const io = finishIo();
+  assert.deepEqual(await finishSteps(setup(), io), { problem: null, at: null });
+  assert.deepEqual(io.log, ["draft jira", "write /keys/jira.draft.json", "keep jira", "draft slack", "write /keys/slack.draft.json", "keep slack", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(JSON.parse(io.files["/keys/jira.draft.json"]), { url: "https://team.atlassian.net", username: "mia@site.example", token: JIRA_TOKEN });
+  assert.deepEqual(JSON.parse(io.files["/keys/slack.draft.json"]), { token: SLACK_TOKEN, watch: { keywords: ["ui", "bug"] } });
+  assert.deepEqual(io.saved, { lead: "claude", worker: "opencode", jira: true, slack: true, closed: true });
+  assert.ok(!io.log.join(" ").includes(JIRA_TOKEN) && !io.log.join(" ").includes(SLACK_TOKEN), "a token is in the log");
+});
+
+test("finishSteps writes the fields as they are now, whether Test ran or not, and after an edit", async () => {
+  // never tested: the draft is written from the fields
+  const never = finishIo();
+  await finishSteps(setup({ slack: { on: true, fields: { token: "xoxp-made-up-for-tests", words: "" } } }), never);
+  assert.deepEqual(JSON.parse(never.files["/keys/slack.draft.json"]), { token: SLACK_TOKEN });
+  // edited after Test: the draft is written again from the fields as they are now
+  const edited = finishIo();
+  edited.log.push("test jira");
+  await finishSteps(setup({ jira: { on: true, fields: { url: "team.atlassian.net", username: "mia@site.example", token: "tok-very-secret-1" } } }), edited);
+  assert.ok(edited.log.indexOf("test jira") < edited.log.indexOf("draft jira"));
+  assert.deepEqual(JSON.parse(edited.files["/keys/jira.draft.json"]), { url: "https://team.atlassian.net", username: "mia@site.example", token: JIRA_TOKEN });
+});
+
+test("a service on No drops its draft, even after Test, and writes no key", async () => {
+  const io = finishIo();
+  io.log.push("test slack");
+  await finishSteps(setup({ jira: { on: true, fields: JIRA_FIELDS }, slack: { on: false, fields: SLACK_FIELDS } }), io);
+  assert.deepEqual(io.log, ["test slack", "draft jira", "write /keys/jira.draft.json", "keep jira", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.ok(!io.log.some((l) => l.startsWith("draft slack") || l === "keep slack"));
+  assert.deepEqual(io.saved, { lead: "claude", worker: "opencode", jira: true, slack: false, closed: true });
+});
+
+test("a Yes service with nothing typed saves no key, and both off drops both drafts", async () => {
+  const none = finishIo();
+  await finishSteps(setup({ jira: { on: true, fields: {} }, slack: { on: true, fields: {} } }), none);
+  assert.deepEqual(none.log, ["folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  const both = finishIo();
+  await finishSteps(setup({ jira: { on: false, fields: JIRA_FIELDS }, slack: { on: false, fields: {} } }), both);
+  assert.deepEqual(both.log, ["drop", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(both.saved, { lead: "claude", worker: "opencode", jira: false, slack: false, closed: true });
+});
+
+test("each failure stops at its step, names it, and nothing is saved after it", async () => {
+  const run = async (over, input = setup()) => { const io = finishIo(over); const r = await finishSteps(input, io); return { r, io }; };
+  let t = await run({ draft: async () => ({ ok: false, problem: "private" }) });
+  assert.deepEqual(t.r, { problem: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.", at: "jira" });
+  assert.deepEqual([t.io.saved, t.io.log.length], [undefined, 0]);
+  t = await run({ write: async () => { throw new Error("disk full"); } });
+  assert.deepEqual(t.r, { problem: "disk full", at: "jira" });
+  assert.equal(t.io.saved, undefined);
+  t = await run({ keep: async (s) => (s === "jira" ? { ok: false, problem: "token" } : { ok: true }) });
+  assert.deepEqual(t.r, { problem: "Jira's key file has no token. Add one in Setup.", at: "jira" });
+  assert.deepEqual(t.io.log, ["draft jira", "write /keys/jira.draft.json"]);
+  assert.ok(!t.io.log.includes("folder /home/mia Meoworc") && !t.io.log.includes("save"));
+  t = await run({ keep: async (s) => (s === "slack" ? { ok: false, problem: "token", detail: "own" } : { ok: true }) });
+  assert.deepEqual(t.r, { problem: "Slack's saved key has no token. Add one in Setup.", at: "slack" });
+  assert.equal(t.io.saved, undefined);
+  assert.ok(!t.io.log.includes("folder /home/mia Meoworc") && !t.io.log.includes("save"));
+  t = await run({ makeFolder: async () => ({ ok: false, problem: "Meoworc already exists in this vault and was not made by Meoworc." }) });
+  assert.deepEqual(t.r, { problem: "Meoworc already exists in this vault and was not made by Meoworc.", at: "folder" });
+  assert.equal(t.io.saved, undefined);
+  t = await run({ saveChoices: async () => { throw new Error("no shared state"); } });
+  assert.deepEqual(t.r, { problem: "no shared state", at: "agents" });
+  t = await run({ drop: async () => ({ ok: false, problem: "private" }) }, setup({ jira: { on: false, fields: {} }, slack: { on: false, fields: {} } }));
+  assert.deepEqual(t.r, { problem: "Jira's key file could not be kept private, so it was removed. Add the key again in Setup.", at: "jira" });
+});
+
+test("a Yes service with no source and missing fields names what is missing", () => {
+  assert.equal(missingFor("jira", {}), "Jira needs the site address, the email and the API token.");
+  assert.equal(missingFor("jira", { url: "team.atlassian.net", username: "mia", token: "tok-very-secret-1" }), null);
+  assert.equal(missingFor("jira", { url: "http://team.atlassian.net", username: "mia", token: "t" }), "Jira needs the site address.");
+  assert.equal(missingFor("slack", {}), "Slack needs its user token.");
+  assert.equal(missingFor("slack", { token: "xoxp-made-up-for-tests" }), null);
+  assert.deepEqual([typedFields("jira", {}), typedFields("jira", { username: "mia" }), typedFields("slack", { words: "ui" })], [false, true, true]);
+  const no = setupMissing({ jira: { on: true, fields: {}, source: null }, slack: { on: false, fields: {}, source: null } });
+  assert.deepEqual(no, { at: "jira", problem: "Jira needs the site address, the email and the API token." });
+  assert.equal(setupMissing({ jira: { on: true, fields: {}, source: "opencode" }, slack: { on: false, fields: {}, source: null } }), null);
+  assert.equal(setupMissing({ jira: { on: true, fields: { url: "team.atlassian.net", username: "mia", token: "t" }, source: null }, slack: { on: true, fields: {}, source: "watch" } }), null);
+  assert.deepEqual(setupMissing({ jira: { on: false, fields: {}, source: null }, slack: { on: true, fields: {}, source: null } }), { at: "slack", problem: "Slack needs its user token." });
+});
+
+test("the folder is locked only while it is still there", () => {
+  assert.deepEqual(folderChoice("/v/Harness", true), { folder: "/v/Harness", locked: true });
+  assert.deepEqual(folderChoice("/v/Harness", false), { folder: "/v/Harness", locked: false });
+  assert.deepEqual(folderChoice(null, false), { folder: null, locked: false });
 });

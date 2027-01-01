@@ -158,7 +158,7 @@ def keep(service):
     if isinstance(token, str):
         token = merged["token"] = token.strip()
     if not isinstance(token, str) or not token:
-        raise Problem("token")
+        raise Problem("token", "own")
     make_folder()
     tmp = None
     try:

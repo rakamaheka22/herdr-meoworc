@@ -121,3 +121,25 @@ test("C.A.T's tab: Claude continues as before, another agent gets its own comman
   const argv = leadTab({ agent: claude, again: false, instructions: "/Users/mia/herdr app's/coordinator.md", programs: [], waiting: false }).argv;
   assert.equal(argv[argv.indexOf("--append-system-prompt-file") + 1], "/Users/mia/herdr app's/coordinator.md");
 });
+
+
+test("init makes ~/Meoworc in a home folder with spaces and a quote, twice, and refuses a name someone else took", () => {
+  const base = mkdtempSync(join(tmpdir(), "bento home ")), home = join(base, "my app's home");
+  mkdirSync(home);
+  const first = run("init", home, "Meoworc");
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout.trim(), join(home, "Meoworc"));
+  const prefs = join(home, "Meoworc", "Preferences.md");
+  writeFileSync(prefs, "mine");
+  const second = run("init", home, "Meoworc");
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(second.stdout.trim(), join(home, "Meoworc"));
+  assert.equal(readFileSync(prefs, "utf8"), "mine");
+  const taken = join(base, "taken");
+  mkdirSync(join(taken, "Meoworc"), { recursive: true });
+  writeFileSync(join(taken, "Meoworc", "note.md"), "theirs");
+  const no = run("init", taken, "Meoworc");
+  assert.equal(no.status, 2);
+  assert.match(no.stderr, /Meoworc already exists/);
+  assert.deepEqual(readdirSync(join(taken, "Meoworc")), ["note.md"]);
+});

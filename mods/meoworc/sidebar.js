@@ -15,6 +15,7 @@ import { Progress } from "./progress.js";
 import { mentions, messages } from "./slack.js";
 import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
+import { openSetup } from "./setup.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 
@@ -112,6 +113,7 @@ export class Sidebar {
         .child(h_flex().id("settings").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
           .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
           .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
+      .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
       .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }));
   }
 
