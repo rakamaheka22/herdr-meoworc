@@ -28,6 +28,18 @@ const sums = (rows) => FIELDS.map((f) => rows.reduce((n, r) => n + r[f], 0));
 const saved = (p) => join(p.home, "saved", "totals.json");
 
 describe("usage", { concurrency: 4 }, () => {
+test("OpenCode's database is read from OPENCODE_DB when it is set", async () => {
+  const p = person(), db = p.opencode({
+    sessions: [{ id: "ses_1", directory: "/none", title: "T", cost: 0, time_created: NOON, time_updated: NOON }],
+    messages: [ocReply("m1", "ses_1", NOON, [1, 0, 0, 0, 0], 0)],
+  });
+  const moved = join(p.home, "custom", "opencode.db");
+  mkdirSync(dirname(moved), { recursive: true });
+  renameSync(db, moved);
+  const { agents, rows } = await load(p, { env: { OPENCODE_DB: moved } });
+  assert.equal(agents.opencode, "ok");
+  assert.deepEqual([rows.length, rows[0].agent], [1, "opencode"]);
+});
 test("a reply written on three lines counts once, and a helper's tokens belong to its session", async () => {
   const p = person(), r = reply("m1", NOON);
   p.claude(A, [r, r, claudeTitle("Fix login"), r, reply("m2", NOON + 1000), reply("s", NOON, [0, 0, 0, 0, 0], { model: "<synthetic>" })]);

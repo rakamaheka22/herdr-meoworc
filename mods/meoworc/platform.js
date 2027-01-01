@@ -98,14 +98,12 @@ export async function runShell(args, options = {}) {
 
 async function lookForPython(again = false) {
   if (system() !== "windows") {
-    // As before: run python3 --version and need exit code 0, so Setup says when python3 is missing.
+    // As before, each time: run python3 --version and need exit code 0, so Setup says when python3 is missing.
     pythonProblemText = null;
-    if (!again && pythonCmd !== undefined) return pythonCmd;
     try {
       const r = await exec("python3", ["--version"], { timeout: 5000 });
-      pythonCmd = r.code === 0 ? ["python3"] : null;
-    } catch { pythonCmd = null; }
-    return pythonCmd;
+      return r.code === 0 ? ["python3"] : null;
+    } catch { return null; }
   }
   if (checking()) return pythonCmd ?? null;
   if (!again && pythonCmd !== undefined) return pythonCmd;
@@ -138,7 +136,7 @@ export async function runPython(args, options = {}) {
 
 export async function hasPython() {
   if (await lookForPython()) return true;
-  return (await lookForPython(true)) !== null; // not there a moment ago: looked for again
+  return system() === "windows" && (await lookForPython(true)) !== null; // on Windows: not there a moment ago, looked for again
 }
 
 export async function isFolder(path) {

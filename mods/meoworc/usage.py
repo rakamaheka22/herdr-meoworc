@@ -15,7 +15,7 @@ from outside import LIMIT, folder_private, run
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 CODEX = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
-OPENCODE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "opencode/opencode.db")
+OPENCODE = os.environ.get("OPENCODE_DB") or os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "opencode/opencode.db")
 START = time.time()
 END = START + LIMIT * 0.6  # after this no other file is opened, so that what was read is saved in time
 KEEP, SHOW = 90 * 86400, 31 * 86400

@@ -216,8 +216,10 @@ export function shortcut(keys, mac) {
 
 export function shortFolder(cwd, home) {
   if (!cwd) return "";
-  if (cwd === home) return "~";
-  return cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
+  // On Windows Herdr's home may hold backslashes while folders have forward slashes; elsewhere this changes nothing.
+  const c = String(cwd).replaceAll("\\", "/"), h = String(home ?? "").replaceAll("\\", "/");
+  if (c === h) return "~";
+  return c.startsWith(h + "/") ? "~" + c.slice(h.length) : cwd;
 }
 
 /** "dark" or "light": which text colour contrasts more with #rrggbb. */

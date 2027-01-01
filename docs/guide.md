@@ -227,6 +227,7 @@ conversations, Jira and Slack. The automatic tests run on GitHub's Windows runne
   If the browser cannot be started, the panel says `The preview does not work on Windows yet.`
 - **Statistics and conversations:** they read what the agents wrote, at the places their makers document for
   Windows: Claude Code in `%USERPROFILE%\.claude` (or `CLAUDE_CONFIG_DIR`), Codex in `%USERPROFILE%\.codex` (or
-  `CODEX_HOME`), and OpenCode's `opencode.db` in `%USERPROFILE%\.local\share\opencode` (or `XDG_DATA_HOME`).
+  `CODEX_HOME`), and OpenCode's `opencode.db` in `%USERPROFILE%\.local\share\opencode` (or `XDG_DATA_HOME`;
+  `OPENCODE_DB` for the file itself).
 - **Not supported yet:** Herdr's WSL mode (Setup says so once), network folders such as `\\server\share`, and
   Windows on ARM. A plan's network folder and a network vault are refused with a sentence.

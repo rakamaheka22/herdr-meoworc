@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Windows (beta): the tests run on Windows in GitHub Actions, and the mod, its scripts and the installer work there with Git for Windows' Git Bash. Jira, Slack and the other Python helpers use Python 3 for Windows; the keys folder and the key files get rights for the person only with `icacls`, read back. The layout draws its own window buttons where the system draws none (Windows and Linux). The preview starts Chrome, Edge or Brave on Windows. The brief of a tab is a private file there, and the brief gives the Git Bash and PowerShell forms of each command.
 
+### Fixed
+
+- Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
+- Setup: when Meoworc could not look for a Jira or Slack connection, neither No nor Yes is chosen and one sentence asks to choose; Finish still works and saves nothing for it. Pressing No while a Test runs drops its late answer and its draft file, and a saved key is never touched.
+
 ### Changed
 
 - The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.

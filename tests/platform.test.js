@@ -106,3 +106,14 @@ test("on Windows Python installed after a failed look is found on the next run, 
   const r = await p.runPython(["k.py", "status"]);
   assert.equal(r.stdout, "ok");
 });
+
+test("the Python note and its link name Python 3 on Windows and stay as they were on macOS and Linux", async () => {
+  herdr("macos", () => ({ code: 0, stdout: "Python 3.12.2" }));
+  let p = await loadPlatform();
+  assert.equal(p.pythonMissingNote(), "python3 is not installed. Meoworc needs it for Jira and Slack.");
+  assert.equal(p.pythonLinkLabel(), "Where to get python3");
+  herdr("windows", () => ({ code: 0, stdout: "Python 3.12.2" }));
+  p = await loadPlatform();
+  assert.match(p.pythonMissingNote(), /^Python 3 is not installed\..*python\.org\/downloads\/windows/);
+  assert.equal(p.pythonLinkLabel(), "Where to get Python 3");
+});

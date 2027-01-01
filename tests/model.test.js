@@ -148,6 +148,10 @@ test("shortFolder shortens only the home folder itself", () => {
   assert.equal(shortFolder("/home/me/code/api", "/home/me"), "~/code/api");
   assert.equal(shortFolder("/home/mercy", "/home/me"), "/home/mercy");
   assert.equal(shortFolder(null, "/home/me"), "");
+  // On Windows Herdr's home may hold backslashes while a folder has forward slashes: the home is still shortened.
+  assert.equal(shortFolder("C:/Users/mia/code/api", "C:\\Users\\mia"), "~/code/api");
+  assert.equal(shortFolder("C:\\Users\\mia", "C:\\Users\\mia"), "~");
+  assert.equal(shortFolder("/home/me/code", "/home/me"), "~/code", "elsewhere unchanged");
 });
 
 test("inkOn picks the readable ink for a program's background", () => {
