@@ -93,7 +93,8 @@ export class Setup {
     for (const service of ["jira", "slack"]) {
       this.feedback[service].on("change", (_e, cx) => {
         const state = this.feedback[service], v = state.value();
-        if (v.length > FEEDBACK_TEXT_MAX) state.set_value(v.slice(0, FEEDBACK_TEXT_MAX));
+        // Cut by characters (code points), so an emoji at the limit stays whole.
+        if ([...v].length > FEEDBACK_TEXT_MAX) state.set_value([...v].slice(0, FEEDBACK_TEXT_MAX).join(""));
         this.feedbackProblem[service] = "";
         cx.notify();
       });
@@ -136,15 +137,17 @@ export class Setup {
     for (const service of ["jira", "slack"]) { this.feedback[service].set_value(""); this.feedbackProblem[service] = ""; }
   }
 
-  /** "macos", "windows" or "linux", as the feedback names it. */
+  /** "macos", "windows", "linux", or "unknown" when there is no window to ask. */
   system() {
     const p = window()?.platform;
-    return p === "windows" || p === "linux" ? p : "macos";
+    return p === "windows" || p === "linux" || p === "macos" ? p : "unknown";
   }
 
   /** Opens a new public issue on GitHub with what the person wrote; nothing is posted here. The text stays. */
   openFeedback(service, cx) {
-    const r = feedbackUrl({ service, text: this.feedback[service].value(), version: VERSION, system: this.system() });
+    let r;
+    try { r = feedbackUrl({ service, text: this.feedback[service].value(), version: VERSION, system: this.system() }); }
+    catch { r = { problem: FEEDBACK_FAILED }; } // a backstop: never a dead button
     this.feedbackProblem[service] = r.problem ?? "";
     if (r.url) {
       try { openLink(r.url, cx); } catch { this.feedbackProblem[service] = FEEDBACK_FAILED; }

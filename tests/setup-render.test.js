@@ -86,7 +86,7 @@ export const writeTextFile = (p, t, e) => (s.writeTextFile ? s.writeTextFile(p, 
 export const run = (...a) => { (s.log ??= []).push(["run", ...a]); return null; };
 export const notify = () => {};
 export const settings = () => s.settings ?? {};
-export const window = () => s.window ?? { platform: "macos", visible: true };
+export const window = () => (s.window !== undefined ? s.window : { platform: "macos", visible: true });
 export const layout = () => s.layout ?? null;
 export const panes = () => [];
 export const spaces = () => [];
@@ -697,4 +697,35 @@ test("No removes a Test's draft file; none is left after No, after No and Yes, a
   assert.ok(!existsSync(draftReal), "Finish leaves no draft behind");
   assert.equal(readFileSync(saved, "utf8"), '{"token":"saved-key-stays"}');
   assert.equal(removeCalls, 0, "a saved key is never touched");
+});
+
+test("a feedback text cut at 1000 keeps an emoji whole, and Open on GitHub still opens", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  const text = "a".repeat(999) + "😀"; // 1000 characters, 1001 UTF-16 units
+  type(w, ctx, "jira", text);
+  assert.equal(w.setup.feedback.jira.value(), text, "the emoji is not split in half");
+  assert.equal(w.setup.feedback.jira.value().isWellFormed(), true);
+  tree = draw(w.setup, ctx);
+  ctx.urls.length = 0;
+  await press(ctx, tree, "jira-feedback-open");
+  assert.equal(ctx.urls.length, 1, "the browser is asked to open the issue");
+  assert.equal(new URL(ctx.urls[0]).searchParams.get("body"), `${text}\n\nMeoworc ${(await import(pathToFileURL(join(temp, "mods/meoworc/version.js")))).VERSION} on macos`);
+  assert.equal(w.setup.feedbackProblem.jira, "", "no error sentence");
+  assert.equal(w.setup.feedback.jira.value(), text, "the text stays");
+  // One more character past 1000: the emoji is dropped whole, never cut in half.
+  type(w, ctx, "jira", "a".repeat(999) + "😀x");
+  assert.equal(w.setup.feedback.jira.value(), "a".repeat(999) + "😀");
+  type(w, ctx, "jira", "a".repeat(1000) + "😀");
+  assert.equal(w.setup.feedback.jira.value(), "a".repeat(1000));
+});
+
+test("without a window the feedback says unknown, not macos", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  herdr.__get().window = null;
+  w.setup.step = 2;
+  const tree = draw(w.setup, ctx);
+  assert.equal(w.setup.system(), "unknown");
+  assert.match(text(tree), /It adds Meoworc .* on unknown\./);
 });

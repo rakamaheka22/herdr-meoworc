@@ -561,6 +561,21 @@ test("feedback is refused when empty or too long, and never cut to fit", () => {
   assert.match(FEEDBACK_FAILED, /could not be opened/);
 });
 
+test("feedback counts characters, not UTF-16 units, and never throws on a lone surrogate", () => {
+  // 999 ASCII letters and one emoji: 1000 characters (1001 UTF-16 units) — accepted whole, not cut in half.
+  const emoji = "😀", exact = "a".repeat(FEEDBACK_TEXT_MAX - 1) + emoji;
+  const r = feedbackUrl({ service: "jira", text: exact, version: "1.1.0", system: "macos" });
+  assert.ok(r.url, JSON.stringify(r));
+  assert.equal(new URL(r.url).searchParams.get("body"), `${exact}\n\nMeoworc 1.1.0 on macos`);
+  assert.ok(exact.length > FEEDBACK_TEXT_MAX, "it is over 1000 UTF-16 units and still fits");
+  // 1001 characters do not fit.
+  assert.deepEqual(feedbackUrl({ service: "jira", text: `${exact}x`, version: "1.1.0", system: "macos" }), { problem: FEEDBACK_TOO_LONG });
+  // A stored value with half an emoji does not crash the button: it is made whole for the address.
+  const broken = feedbackUrl({ service: "slack", text: `Teams\ud83d`, version: "1.1.0", system: "windows" });
+  assert.ok(broken.url, JSON.stringify(broken));
+  assert.ok(new URL(broken.url).searchParams.get("body").startsWith("Teams\uFFFD"), "the lone half becomes a replacement character");
+});
+
 test("the switch, the step and Finish share one three-way rule: on, off, not known", () => {
   assert.equal(switchState({}, {}, undefined, "jira"), null); // lookup failed or never answered, untouched: not known
   assert.equal(switchState({ jira: { value: false, touched: false } }, {}, undefined, "jira"), null); // untouched false is not off
