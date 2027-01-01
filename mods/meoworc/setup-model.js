@@ -171,7 +171,7 @@ export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }
   const sentence = (service, answer) => (answer && answer.ok === false ? (service === "jira" ? jiraProblem(answer) : slackProblem(answer)) : FAILED[service] ?? "That did not work.");
   for (const [service, part] of [["jira", jira], ["slack", slack]]) {
     try {
-      if (part.on) {
+      if (part.on === true) {
         if (typedFields(service, part.fields)) {
           const made = await io.draft(service);
           if (made?.ok === false) return fail(sentence(service, made), service);
@@ -179,10 +179,11 @@ export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }
           const kept = await io.keep(service);
           if (kept?.ok === false) return fail(sentence(service, kept), service);
         }
-      } else {
+      } else if (part.on === false) {
         const dropped = await io.drop();
         if (dropped?.ok === false) return fail(sentence(service, dropped), service);
       }
+      // unknown (null or undefined): nothing is written, dropped or saved for it
     } catch {
       return fail(sentence(service, null), service);
     }
@@ -191,7 +192,11 @@ export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }
   try { made = await io.makeFolder(folder.vault, folder.name); } catch { return fail(FAILED.folder, "folder"); }
   if (made?.ok === false) return fail(made.problem || FAILED.folder, "folder");
   try {
-    await io.saveChoices({ lead: agents.lead ?? null, worker: agents.worker ?? null, jira: jira.on === true, slack: slack.on === true, closed: true });
+    const choices = { lead: agents.lead ?? null, worker: agents.worker ?? null };
+    if (typeof jira.on === "boolean") choices.jira = jira.on;
+    if (typeof slack.on === "boolean") choices.slack = slack.on;
+    choices.closed = true;
+    await io.saveChoices(choices);
   } catch {
     return fail(FAILED.agents, "agents");
   }
@@ -270,7 +275,7 @@ export const removeStep = (sources, service) => ({ sources, on: sources[service]
 
 /** Where the folder's list of agents is. An empty or relative folder is refused: never "/.agents". */
 export function agentsFile(folder) {
-  if (typeof folder !== "string" || !folder.startsWith("/")) throw new Error("The notes folder is not known.");
+  if (typeof folder !== "string" || !folder.startsWith("/") || folder === "/") throw new Error("The notes folder is not known.");
   return `${folder}/.agents`;
 }
 
@@ -329,7 +334,7 @@ export function agentsState(known, failed) {
 /** What the closing screen may offer for C.A.T: a start when an agent is installed or the list could
  *  not be read (so "install one first" is not said wrongly), and install only when none is installed. */
 export function closingAgent(known, failed, lead) {
-  if (failed) return "unknown";
+  if (failed || known === null || known === undefined) return "unknown"; // could not be read, or still loading
   return (known ?? []).some((a) => a?.installed) ? (lead ?? "agent") : null;
 }
 
@@ -339,4 +344,27 @@ export function draftLine({ kind, ticket, off = false, early = false, canSend: s
   if (off) return "Slack reply";
   if (early) return "Slack has to load once before this can go out.";
   return sendable ? "Slack reply, in your name" : "Slack reply, for you to paste and send";
+}
+
+
+/** The switches when the setup opens: seeded at once from a saved choice or a source already found,
+ *  so a 1.0.0 user sees Yes before any await. Unknown is No until the lookup answers. */
+export function initialSwitches(saved, found) {
+  return applyFound({ jira: { value: false, touched: false }, slack: { value: false, touched: false } }, saved, found);
+}
+
+/** What Finish saves for each service, after the first lookup has answered or failed:
+ *  a touched switch keeps what the person pressed; otherwise the saved choice, else the lookup's answer.
+ *  A service that is still unknown (no saved choice, lookup failed or never answered) is null:
+ *  it is left out of the saved choices, so it stays unknown instead of becoming No. */
+export function finishSwitches(switches, saved, found) {
+  const out = {};
+  for (const service of ["jira", "slack"]) {
+    const sw = switches?.[service];
+    if (sw?.touched) out[service] = sw.value === true;
+    else if (typeof saved?.[service] === "boolean") out[service] = saved[service];
+    else if (found !== undefined && found !== null) out[service] = Boolean(found[service]);
+    else out[service] = null;
+  }
+  return out;
 }

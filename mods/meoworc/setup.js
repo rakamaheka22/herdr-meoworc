@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, exec, home, knownAgents, openOverlay, 
 import { C } from "./palette.js";
 import { shortFolder } from "./model.js";
 import { createHarness, folderExists, harness, noteAgents, obsidianVaults, pickVault, setup } from "./harness.js";
-import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, folderChoice, folderToMake, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
+import { agentsState, applyFound, chosenAgent, closePlan, closingAgent, draftOf, endsWith, editedTest, finishSteps, finishSwitches, folderChoice, folderToMake, initialSwitches, removeStep, sendStart, setupMissing, setupStep, testFailed, testMissing } from "./setup-model.js";
 import { findServices, found, tools } from "./services.js";
 import { jiraProblem } from "./jira-model.js";
 import { slackProblem } from "./slack-model.js";
@@ -58,8 +58,11 @@ export class Setup {
     this.lead = null;
     this.worker = null;
     this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
-    // Unknown counts as No; findServices()'s answer (or a saved choice) fills an untouched switch below.
-    this.switches = { jira: { value: false, touched: false }, slack: { value: false, touched: false } };
+    // Seeded at once from a saved choice or a source already found (a 1.0.0 user sees Yes);
+    // unknown counts as No until findServices() answers and fills the untouched switches.
+    this.switches = initialSwitches(setup(), found());
+    this.loaded = false;
+    this.loadPromise = new Promise((resolve) => { this.markLoaded = resolve; });
     this.ownMode = { jira: false, slack: false }; // "Use a key of its own instead" for an outside source
     this.replace = { jira: false, slack: false }; // Replace on a saved key
     this.tested = { jira: null, slack: null }; // { ok, sentence }
@@ -77,26 +80,31 @@ export class Setup {
       state.on("change", (_e, cx) => { this.error = ""; if (this.tested[service]) this.tested = editedTest(this.tested, service); cx.notify(); });
     }
     this.folderName.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
-    if (checking()) return;
+    if (checking()) { this.loaded = true; this.markLoaded(); return; }
     cx.spawn(async (cx) => {
-      this.vaults = await obsidianVaults();
-      try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
-      const saved = setup(), knownList = this.known ?? [];
-      this.lead = chosenAgent("lead", saved, knownList)?.key ?? null;
-      this.worker = chosenAgent("worker", saved, knownList)?.key ?? null;
-      if (this.currentFolder) {
-        const choice = folderChoice(this.currentFolder, await folderExists(this.currentFolder));
-        this.folderLocked = choice.locked;
-        if (!choice.locked && this.currentFolder.includes("/")) {
-          this.vault = this.currentFolder.slice(0, this.currentFolder.lastIndexOf("/"));
-          this.folderName.set_value(this.currentFolder.slice(this.currentFolder.lastIndexOf("/") + 1));
+      try {
+        this.vaults = await obsidianVaults();
+        try { this.known = await knownAgents(); } catch { this.known = null; this.knownError = true; }
+        const saved = setup(), knownList = this.known ?? [];
+        this.lead = chosenAgent("lead", saved, knownList)?.key ?? null;
+        this.worker = chosenAgent("worker", saved, knownList)?.key ?? null;
+        if (this.currentFolder) {
+          const choice = folderChoice(this.currentFolder, await folderExists(this.currentFolder));
+          this.folderLocked = choice.locked;
+          if (!choice.locked && this.currentFolder.includes("/")) {
+            this.vault = this.currentFolder.slice(0, this.currentFolder.lastIndexOf("/"));
+            this.folderName.set_value(this.currentFolder.slice(this.currentFolder.lastIndexOf("/") + 1));
+          }
         }
+        await findServices();
+        this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
+        this.switches = applyFound(this.switches, setup(), found()); // untouched: saved choice or the source; failed lookup stays unknown
+        this.py = await exec("python3", ["--version"]).then((r) => r.code === 0).catch(() => false);
+      } finally {
+        this.loaded = true;
+        this.markLoaded();
+        cx.notify();
       }
-      await findServices();
-      this.sources = { jira: found()?.jira ?? null, slack: found()?.slack ?? null };
-      this.switches = applyFound(this.switches, saved, found()); // a 1.0.0 user sees Yes; a new user, or python3 missing, No
-      this.py = await exec("python3", ["--version"]).then((r) => r.code === 0).catch(() => false);
-      cx.notify();
     });
   }
 
@@ -207,12 +215,22 @@ export class Setup {
   }
 
   async finish(cx) {
+    if (!this.loaded) {
+      // The first lookup (sources, folder, agents) is still on its way: Finish waits for it rather than save a guess.
+      if (this.loading) return;
+      this.loading = true;
+      try { await this.loadPromise; } finally { this.loading = false; }
+      if (this.state.closed || this.state.activity) return;
+      this.switches = applyFound(this.switches, setup(), found());
+      cx.notify();
+    }
     const next = setupStep(this.state, "finish");
     if (!next) return; // already finishing, or closed
     const fields = { jira: this.fieldsOf("jira"), slack: this.fieldsOf("slack") };
+    const choices = finishSwitches(this.switches, setup(), found()); // unknown stays null: not saved as No
     const missing = setupMissing({
-      jira: { on: this.on("jira"), fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
-      slack: { on: this.on("slack"), fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
+      jira: { on: choices.jira, fields: fields.jira, source: this.sources.jira, own: this.ownMode.jira },
+      slack: { on: choices.slack, fields: fields.slack, source: this.sources.slack, own: this.ownMode.slack },
     });
     if (missing) {
       this.step = STEPS.indexOf(missing.at);
@@ -223,12 +241,12 @@ export class Setup {
     this.state = next;
     this.error = "";
     cx.notify();
-    const task = this.runFinish(fields, cx);
+    const task = this.runFinish(fields, choices, cx);
     this.task = task;
     await task;
   }
 
-  async runFinish(fields, cx) {
+  async runFinish(fields, choices, cx) {
     try {
       const io = {
         draft: (service) => keys("draft", service),
@@ -242,7 +260,7 @@ export class Setup {
         noteAgents: (folder) => noteAgents(folder),
       };
       const folder = folderToMake({ folderLocked: this.folderLocked, currentFolder: this.currentFolder, vault: this.vault, name: this.folderName.value() });
-      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: this.on("jira"), fields: fields.jira }, slack: { on: this.on("slack"), fields: fields.slack } }, io);
+      const r = await finishSteps({ folder, agents: { lead: this.lead, worker: this.worker }, jira: { on: choices.jira, fields: fields.jira }, slack: { on: choices.slack, fields: fields.slack } }, io);
       if (r.problem) {
         await dropDrafts(); // no draft is left behind by a Finish that failed
         this.step = STEPS.indexOf(r.at);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -401,7 +401,7 @@ test("Finish writes the folder's .agents inside the folder, never at /.agents, w
   assert.equal(io.noted, folder); // the folder from makeFolder, not ""
   assert.equal(readFileSync(join(folder, ".agents"), "utf8"), "Default for workers: opencode\nAgents a plan can use, by name:\n- claude (Claude Code)\n");
   // an empty or relative folder is refused: never "/.agents"
-  for (const bad of ["", undefined, "relative/notes", "notes"]) assert.throws(() => agentsFile(bad), /not known/, String(bad));
+  for (const bad of ["", undefined, "/", "relative/notes", "notes"]) assert.throws(() => agentsFile(bad), /not known/, String(bad));
   assert.equal(agentsFile("/v/My Notes"), "/v/My Notes/.agents");
 });
 
@@ -461,6 +461,8 @@ test("agents that could not be read are not said to be none installed, on the st
   assert.equal(endsWith(false, closingAgent([], false, "claude")), "install");
   assert.equal(closingAgent(null, true, "claude"), "unknown");
   assert.equal(endsWith(false, closingAgent(null, true, "claude")), "start");
+  assert.equal(closingAgent(null, false, "claude"), "unknown"); // still loading is not "none installed" either
+  assert.equal(endsWith(false, closingAgent(null, false, "claude")), "start");
   assert.equal(closingAgent([{ key: "claude", installed: true }], false, "claude"), "claude");
   assert.equal(closingAgent([{ key: "claude", installed: true }], false, null), "agent");
 });
@@ -471,4 +473,40 @@ test("the line above a text to send never says Slack has to load when Slack is o
   assert.equal(draftLine({ kind: "reply", off: false, early: false, canSend: true }), "Slack reply, in your name");
   assert.equal(draftLine({ kind: "reply", off: false, early: false, canSend: false }), "Slack reply, for you to paste and send");
   assert.equal(draftLine({ kind: "comment", ticket: "ABC-1", off: true, early: true }), "Comment on ABC-1, in your name");
+});
+
+
+test("the switches are seeded at once, and Finish never saves a guess before the lookup answers", () => {
+  // at once: a saved Yes, or a source already found
+  assert.deepEqual(initialSwitches({ jira: true }, undefined), { jira: { value: true, touched: false }, slack: { value: false, touched: false } });
+  const found = { jira: "opencode", slack: "watch" };
+  assert.deepEqual(initialSwitches({}, found), { jira: { value: true, touched: false }, slack: { value: true, touched: false } });
+  // Finish before the answer: an untouched switch is still unknown, never saved as No
+  const early = initialSwitches({}, undefined);
+  assert.deepEqual(finishSwitches(early, {}, undefined), { jira: null, slack: null });
+  // after the lookup answers, it is applied to the untouched switches, then what is saved is right
+  const answered = applyFound(early, {}, found);
+  assert.deepEqual(finishSwitches(answered, {}, found), { jira: true, slack: true });
+  // lookup failed and untouched: not saved at all, so it stays unknown instead of becoming No
+  assert.deepEqual(finishSwitches(early, {}, undefined), { jira: null, slack: null });
+  // lookup failed and touched: only what the person pressed is saved; a saved choice still stands
+  const touched = { jira: { value: true, touched: true }, slack: { value: false, touched: false } };
+  assert.deepEqual(finishSwitches(touched, {}, undefined), { jira: true, slack: null });
+  assert.deepEqual(finishSwitches(early, { slack: true }, undefined), { jira: null, slack: true });
+  // the persons own press wins over a saved choice and over the source
+  assert.deepEqual(finishSwitches(touched, { jira: false, slack: true }, found), { jira: true, slack: true });
+  // a lookup that failed after an earlier check still knows what that check found
+  assert.deepEqual(finishSwitches(early, {}, found), { jira: true, slack: true });
+});
+
+test("finishSteps leaves an unknown service unknown: not dropped, and not saved as No", async () => {
+  const io = finishIo();
+  const r = await finishSteps({ folder: { vault: "/home/mia", name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: null, fields: {} }, slack: { on: null, fields: {} } }, io);
+  assert.deepEqual(r, { problem: null, at: null });
+  assert.deepEqual(io.log, ["folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(io.saved, { lead: "claude", worker: "opencode", closed: true }); // no jira/slack keys at all
+  // one touched Yes and one unknown: only the touched one is saved
+  const two = finishIo();
+  await finishSteps({ folder: { vault: "/home/mia", name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: true, fields: {} }, slack: { on: null, fields: {} } }, two);
+  assert.deepEqual(two.saved, { lead: "claude", worker: "opencode", jira: true, closed: true });
 });

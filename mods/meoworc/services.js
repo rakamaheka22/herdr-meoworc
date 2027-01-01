@@ -21,17 +21,19 @@ export const slackOn = () => services().slack !== false;
 /** Asks keys.py where the sources are and saves what it found, only when it worked and changed.
  *  A failure leaves the last found state as it was. */
 export async function findServices() {
-  if (checking()) return;
-  let answer;
+  if (checking()) return false;
+  let answer, ok = false;
   try {
     const r = await exec("python3", [`${appHome()}/mods/meoworc/keys.py`, "status"], { timeout: 15_000 });
-    if (r.code !== 0) return;
-    answer = JSON.parse(r.stdout);
-  } catch { return; }
-  if (!answer || answer.ok !== true) { syncSprint(); return; }
-  const next = { jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true } };
-  if (JSON.stringify(shared(FOUND)) !== JSON.stringify(next)) setShared(FOUND, next);
+    if (r.code === 0) answer = JSON.parse(r.stdout);
+  } catch { /* not read: the last found state stays */ }
+  if (answer && answer.ok === true) {
+    ok = true;
+    const next = { jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true } };
+    if (JSON.stringify(shared(FOUND)) !== JSON.stringify(next)) setShared(FOUND, next);
+  }
   syncSprint();
+  return ok; // false when the sources could not be read
 }
 
 /** Shows or hides the Board's sprint card. */
