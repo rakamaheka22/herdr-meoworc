@@ -340,8 +340,9 @@ export function autoOpen(harness, saved) {
 }
 
 
-/** What a service's No/Yes switch starts on in the setup. Unknown (not read yet, or the check failed)
- *  counts as No; a saved choice wins over what was found. */
+/** The seed value of a service's No/Yes switch in the setup: a saved choice, else what was found, else false.
+ *  It is only for untouched switches; switchState() is the rule for what the switch, the step and Finish
+ *  show and save ("on", "off" or null when not known — never assumed off). */
 export function defaultOn(service, saved, found) {
   const choice = saved?.[service];
   if (typeof choice === "boolean") return choice;

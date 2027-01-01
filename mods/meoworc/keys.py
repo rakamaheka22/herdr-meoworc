@@ -4,7 +4,7 @@
   keys.py status                    where each service's source is, and whether uvx is installed
   keys.py draft <jira|slack>        makes an empty private draft, replacing an old one
   keys.py keep <jira|slack>         merges the draft over the saved file, then deletes the draft
-  keys.py drop                      deletes both drafts
+  keys.py drop [jira|slack]         deletes both drafts, or only that service's draft
   keys.py remove <jira|slack>       deletes that service's saved file and draft
 
 Prints JSON. A token is never printed, kept in an argument or left readable by others.
@@ -183,9 +183,10 @@ def keep(service):
     return {"path": saved}
 
 
-def drop():
-    for service in SERVICES:
-        path = draft_path(service)
+def drop(service=None):
+    """Deletes the drafts: one service's when named, else both. Never touches a saved key."""
+    for name in (SERVICES if service is None else (service,)):
+        path = draft_path(name)
         if os.path.lexists(path):
             try:
                 os.remove(path)
@@ -213,9 +214,11 @@ def main(args):
         return keep(args[1])
     if args == ["drop"]:
         return drop()
+    if len(args) == 2 and args[0] == "drop" and args[1] in SERVICES:
+        return drop(args[1])
     if len(args) == 2 and args[0] == "remove" and args[1] in SERVICES:
         return remove(args[1])
-    raise Problem("said", "Use: keys.py status | draft <jira|slack> | keep <jira|slack> | drop | remove <jira|slack>")
+    raise Problem("said", "Use: keys.py status | draft <jira|slack> | keep <jira|slack> | drop [jira|slack] | remove <jira|slack>")
 
 
 if __name__ == "__main__":
