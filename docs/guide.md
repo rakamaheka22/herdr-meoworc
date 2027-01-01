@@ -82,7 +82,9 @@ also needs `uvx` (`uv`).
 
 **Where the keys are kept.** A key of its own is kept in `~/.config/meoworc` (`XDG_CONFIG_HOME` is respected):
 `jira.json` holds `{ "url", "username", "token" }`, and `slack.json` is `slack-watch`'s config with `"token"` added.
-The folder can be read only by you (0700) and so can the files (0600). **They are plain text**, like the other
+The folder can be read only by you (0700) and so can the files (0600); on Windows they get rights for you only
+(with SYSTEM and Administrators, as Windows expects) with `icacls`, and the rights are read back: when they cannot be
+confirmed, the file is removed and its rights are said. **They are plain text**, like the other
 settings on this computer: programs running as you can read them. A key is never put in a command line, printed in an
 output, error or notice, or written to Herdr's `shared.json` or your notes. While you type, it goes to a draft file
 beside the saved one; Cancel, closing the dialog, or the next opening after a crash removes it.
@@ -199,4 +201,28 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
-- Made and tested on macOS. On Linux and Windows the layout does not draw window buttons yet.
+- Made and tested on macOS. On Linux and Windows the top bar draws the window's minimize, maximize and close buttons.
+
+## On Windows (beta)
+
+Meoworc runs on Windows 10 and 11 with [Git for Windows](https://git-scm.com/download/win): its `sh.exe` runs the
+scripts, and Claude Code's Bash tool runs in Git Bash when Git for Windows is installed. Python 3 from python.org or
+`winget install Python.Python.3` is needed for Statistics, conversations, Jira and Slack. The automatic tests run on
+Windows in GitHub Actions; nobody has used it in a real Herdr window yet.
+
+- **Keys:** `~/.config/meoworc` and the files in it get rights for you only, with SYSTEM and Administrators, as
+  Windows expects, with `icacls`. The rights are read back; a file whose rights cannot be confirmed is removed, and
+  Setup asks for the key again. The folder hands its rights down, so a draft that Herdr replaces stays private.
+  Numbers in `data/meoworc/usage` and the picked folder get the same folder rights.
+- **Briefs:** an agent's first message is the last word of its command, and on Windows that goes through PowerShell,
+  and through `cmd.exe` for an agent installed by npm. So the brief is saved in a private file under
+  `data/meoworc/picked` (removed after 7 days as picked entries are), and the agent gets one plain line that tells it
+  to read the file. An agent may ask you before it reads a file outside its project.
+- **Git Bash or PowerShell:** the brief gives both forms of each command. In PowerShell free text goes through a file
+  (`report.sh --file <path>`, `tell.sh <terminal> --file <path>`), and the scripts are run through Git for Windows'
+  `sh.exe` by its full path. `coordinator.md` says the same for C.A.T.
+- **Preview:** Chrome, Edge or Brave is looked for in its usual folder, and only the process whose command line holds
+  the preview's own profile is ended. The list of running dev servers stays empty (it needs `lsof`): type the address.
+  If the browser cannot be started, the panel says `The preview does not work on Windows yet.`
+- **Not supported yet:** Herdr's WSL mode (Setup says so once), network folders such as `\\server\share`, and
+  Windows on ARM. A plan's network folder and a network vault are refused with a sentence.

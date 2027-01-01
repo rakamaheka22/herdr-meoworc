@@ -4,9 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Windows (beta): the tests run on Windows in GitHub Actions, and the mod, its scripts and the installer work there with Git for Windows' Git Bash. Jira, Slack and the other Python helpers use Python 3 for Windows; the keys folder and the key files get rights for the person only with `icacls`, read back. The layout draws its own window buttons where the system draws none (Windows and Linux). The preview starts Chrome, Edge or Brave on Windows. The brief of a tab is a private file there, and the brief gives the Git Bash and PowerShell forms of each command.
+
 ### Changed
 
 - The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.
+- On Windows, Herdr's WSL mode, network folders and Windows on ARM are refused with a sentence.
 
 ## [1.1.0] - 2027-01-01
 

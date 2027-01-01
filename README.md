@@ -48,13 +48,15 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
 | OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |
-| `python3` | optional: Statistics, conversations, Jira and Slack |
+| `python3` | optional: Statistics, conversations, Jira and Slack (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
 | [`uv`](https://docs.astral.sh/uv/) (`uvx`) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) | optional: Jira and Confluence (chosen in Setup) |
 | A Slack user token | optional: Slack (chosen in Setup) |
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |
 | An Obsidian vault, or any folder | optional: C.A.T's notes and the Inbox; the default is `~/Meoworc` |
 
-Made and tested on macOS. It may work on Linux, but the layout does not draw window buttons there yet. Windows is not supported yet.
+Made and tested on macOS. It may work on Linux, and the layout draws its own window buttons there now.
+
+**Windows (beta)** needs [Git for Windows](https://git-scm.com/download/win), and Python 3 for Statistics, conversations, Jira and Slack. Run the commands below in Git Bash. The automatic tests run on Windows 10 and 11 in GitHub Actions: the mod, its scripts, the installer and the rights of the key files. Nobody has used it in a real Herdr window yet. Herdr's WSL mode, network folders (`\\server\...`) and Windows on ARM are not supported yet.
 
 ## Installation
 
@@ -64,7 +66,7 @@ Made and tested on macOS. It may work on Linux, but the layout does not draw win
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/rakamaheka22/herdr-meoworc
 ```
 
-**Or by hand:**
+**Or by hand** (on Windows, in Git Bash):
 
 ```sh
 git clone https://github.com/rakamaheka22/herdr-meoworc.git
@@ -73,7 +75,7 @@ sh install.sh
 herdr-app do layout.switch '{"name":"meoworc"}'
 ```
 
-**For agents:** clone the repository into a folder that stays, and install with `sh install.sh` instead of copying the files, because updating and uninstalling only work for a copy that the script made. Then run:
+**For agents:** clone the repository into a folder that stays, and install with `sh install.sh` instead of copying the files, because updating and uninstalling only work for a copy that the script made. On Windows, run it in Git for Windows' Git Bash, after installing Git for Windows and, where needed, Python 3. Then run:
 
 ```sh
 herdr-app check ~/.config/herdr-app/mods/meoworc
