@@ -1,0 +1,239 @@
+// Draws the sidebar with small stand-ins for gpui-kit, gpui-base and herdr: a folded space's
+// heading (minus/plus, count, needs-you mark, open-inside mark), its right-click menu, the
+// folded state kept across a restart with gone ids cleaned, and the New space button.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "bento sidebar "));
+mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+const pkg = (name, src) => {
+  mkdirSync(join(temp, "node_modules", name), { recursive: true });
+  writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
+  writeFileSync(join(temp, "node_modules", name, "index.js"), src);
+};
+pkg("gpui-kit", `
+export function __el(tag) {
+  const node = { tag, elId: null, kids: [], text: "", attrs: {}, handlers: {}, labels: [], inputState: null };
+  const api = new Proxy(node, {
+    get(t, p) {
+      if (p === "then" || p === "catch" || p === "finally") return undefined; // not a thenable when a test awaits a tree
+      if (p in t) return t[p];
+      if (p === "child") return (c) => { if (c == null) return api; if (typeof c === "string") t.text += c; else if (Array.isArray(c)) c.forEach((x) => x != null && t.kids.push(x)); else t.kids.push(c); return api; };
+      if (p === "children") return (list) => { for (const c of list ?? []) { if (c == null) continue; if (typeof c === "string") t.text += c; else t.kids.push(c); } return api; };
+      if (p === "when") return (cond, fn) => (cond ? (fn(api) ?? api) : api);
+      if (p === "id") return (v) => { t.elId = v; return api; };
+      if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
+      if (p === "on_mouse_down") return (btn, fn) => { t.handlers[btn === "right" ? "right" : "mouseDown"] = fn; return api; };
+      if (p === "on_key_down") return (fn) => { t.handlers.keyDown = fn; return api; };
+      if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
+      if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
+      if (p === "role") return (v) => { t.attrs.role = v; return api; };
+      if (p === "aria_selected") return (v) => { t.attrs.aria_selected = v; return api; };
+      if (p === "track_focus") return (v) => { t.attrs.track_focus = v; return api; };
+      if (p === "tab_index") return (v) => { t.attrs.tab_index = v; return api; };
+      if (p === "hover") return () => api;
+      return (...args) => { t.attrs[p] = args[0]; return api; };
+    },
+  });
+  return api;
+}
+export const div = () => __el("div");
+export const svg = () => __el("svg");
+export const image = () => __el("img");
+export class Background { }
+export class PathBuilder { }
+export class View { }
+`);
+pkg("gpui-base", `
+import { __el } from "gpui-kit";
+export const h_flex = () => __el("h_flex");
+export const v_flex = () => __el("v_flex");
+export class InputState {
+  constructor(opts = {}) { this._value = opts.value ?? ""; this.placeholder = opts.placeholder ?? ""; this.listeners = {}; }
+  static new(opts) { return new InputState(opts); }
+  value() { return this._value; }
+  set_value(v) { this._value = v; }
+  set_masked() {}
+  on(event, cb) { (this.listeners[event] ??= []).push(cb); }
+  focus() {}
+}
+export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
+export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
+export const TextView = { markdown: () => __el("textview") };
+`);
+pkg("herdr", `
+let s = {};
+export const __set = (next) => { s = next; };
+export const __get = () => s;
+export const appHome = () => "/app";
+export const home = () => "/home/mia";
+export const checking = () => s.checking === true;
+export const exec = (...a) => (s.exec ? s.exec(...a) : Promise.resolve({ code: 0, stdout: "", stderr: "" }));
+export const shared = (k) => (s.shared && Object.prototype.hasOwnProperty.call(s.shared, k) ? s.shared[k] : null);
+export const setShared = (k, v) => { (s.shared ??= {})[k] = v; (s.sharedWrites ??= []).push([k, v]); return null; };
+export const run = (cmd, args) => { (s.runs ??= []).push([cmd, args]); return null; };
+export const keys = (k) => { (s.keys ??= []).push(k); return null; };
+export const props = () => ({ overlay: "o1" });
+export const openOverlay = (spec) => { (s.overlays ??= []).push(spec); return null; };
+export const closeOverlay = () => null;
+export const notify = () => null;
+export const settings = () => s.settings ?? {};
+export const window = () => s.window ?? { platform: "macos", visible: true };
+export const layout = () => ({ id: "root", children: [{ id: "pages", active: s.page ?? "board" }] });
+export const panes = () => s.panes ?? [];
+export const spaces = () => s.spaces ?? [];
+export const agents = () => s.agents ?? [];
+export const machines = () => s.machines ?? [{ name: null }];
+export const terminals = () => s.terminals ?? [];
+export const focused = () => null;
+export const knownAgents = () => Promise.resolve([]);
+export const pickFolder = (opts) => { (s.picks ??= []).push(opts); return Promise.resolve((s.pickAnswers ?? []).shift() ?? null); };
+export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
+export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
+export const watchFolder = () => new Promise(() => {});
+export const setAgentOrder = () => null;
+export const hc = () => Promise.resolve({ code: 1, stdout: "" });
+`);
+
+const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
+const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+
+function context() {
+  const timers = [], pending = [];
+  const cx = {
+    spawn(fn) { const p = Promise.resolve().then(() => fn(cx)); p.catch(() => {}); pending.push(p); return p; },
+    notify() {},
+    stop_propagation() {},
+    focus_handle() { const h = { focused: false, focus() { h.focused = true; }, blur() { h.focused = false; }, is_focused: () => h.focused }; return h; },
+    timer: {
+      after(ms, fn) { timers.push({ ms, fn, once: true }); },
+      every(ms, fn) { timers.push({ ms, fn, once: false }); },
+    },
+  };
+  const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  const settle = async () => { await tick(); for (let i = 0; i < 20 && pending.length; i++) { const now = pending.splice(0); await Promise.allSettled(now); await tick(1); } };
+  return { cx, tick, settle };
+}
+
+const walk = (n, fn) => { if (!n || typeof n === "string") return; fn(n); for (const k of n.kids ?? []) walk(k, fn); };
+function byId(tree, id) { let found = null; walk(tree, (n) => { if (n.elId === id) found = n; }); return found; }
+function ids(tree) { const out = []; walk(tree, (n) => { if (n.elId) out.push(n.elId); }); return out; }
+function text(tree) { let out = ""; walk(tree, (n) => { out += n.text; }); return out; }
+
+const tab = (id, name, extra = {}) => ({ id, name, named: true, active: false, status: null, settled: false, ...extra });
+const pane = (tabId, name) => ({ tab: tabId, pane: `p-${tabId}`, terminal: `term-${tabId}`, status: null, title: "", name, program: { name: "shell", icon: "icons/terminal.svg", tint: true } });
+
+/** Two spaces, web (two tabs, one blocked) and api (one tab). */
+const twoSpaces = () => [
+  { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+  { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] },
+];
+const threePanes = () => [pane("t1", "Fix login"), pane("t2", "Tests"), pane("t3", "Docs")];
+
+function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [] } = {}) {
+  const state = {
+    spaces, panes: threePanes(), agents: [], terminals: [], machines: [{ name: null }],
+    page: "work", pickAnswers, runs: [], overlays: [], shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
+    exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+  };
+  herdr.__set(state);
+  const ctx = context();
+  const sidebar = new Sidebar(ctx.cx);
+  return { state, ctx, sidebar };
+}
+const draw = (sidebar, ctx) => sidebar.render(ctx.cx);
+const press = async (node, ctx) => { assert.equal(typeof node?.handlers.click, "function", "pressable"); node.handlers.click({}, ctx.cx); await ctx.settle(); };
+
+test("every space is open at first, and a space folds with its - button and opens with +", async () => {
+  const w = world();
+  let tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("space-")), ["space-s1", "space-fold-s1", "space-s2", "space-fold-s2"]);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t1", "tab-t2", "tab-t3"], "all open the first time");
+  assert.equal(byId(tree, "space-fold-s1").labels[0], "Fold space web");
+  assert.equal(text(byId(tree, "space-fold-s1")), "-");
+  assert.equal(byId(tree, "space-s1").labels[0], "Space web. Fold it.");
+
+  // Fold web with its - button.
+  await press(byId(tree, "space-fold-s1"), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "kept by space id");
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web's workers are hidden");
+  assert.equal(byId(tree, "space-fold-s1").labels[0], "Open space web");
+  assert.equal(text(byId(tree, "space-fold-s1")), "+");
+  assert.equal(byId(tree, "space-count-s1")?.text ?? text(byId(tree, "space-count-s1")), "2");
+  assert.ok(byId(tree, "space-needs-s1"), "a blocked worker inside is marked");
+  assert.equal(byId(tree, "space-needs-s1").labels[0], "Needs you");
+  assert.match(byId(tree, "space-s1").labels[0], /Space web, folded, 2 workers, needs you/);
+
+  // Open again with +.
+  await press(byId(tree, "space-fold-s1"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), []);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t1", "tab-t2", "tab-t3"]);
+
+  // The heading itself folds too, and its right-click menu is still there.
+  await press(byId(tree, "space-fold-s2"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s2"]);
+  await press(byId(tree, "space-s2"), w.ctx);
+  tree = draw(w.sidebar, w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), [], "the heading toggles its space as well");
+  byId(tree, "space-s2").handlers.right({}, w.ctx.cx);
+  assert.deepEqual(w.state.overlays.at(-1), { mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: "s2" } } });
+});
+
+test("a folded space stays folded after a restart, gone ids are cleaned, and an open worker inside does not unfold it", async () => {
+  const away = () => [
+    { id: "s1", name: "web", active: false, machine: null, tabs: [tab("t1", "Fix login", { status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+    { id: "s2", name: "api", active: true, machine: null, tabs: [tab("t3", "Docs", { active: true })] },
+  ];
+  const w = world({ shared: { "meoworc.folded": ["s1", "gone"] }, spaces: away() });
+  // Simulate a restart: a fresh Sidebar reading the same shared state.
+  let tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "web is still folded");
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "the id that is gone is cleaned");
+  assert.equal(byId(tree, "space-open-s1"), null, "nothing of web's is open yet");
+
+  // Someone opens a worker inside the folded space from elsewhere on Work: it stays folded, the heading marks it.
+  w.state.spaces = [
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
+    { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] },
+  ];
+  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"], "still folded, not unfolded");
+  assert.equal(byId(tree, "space-open-s1")?.labels[0], "Open tab inside");
+  assert.match(byId(tree, "space-s1").labels[0], /open inside/);
+
+  // A space that disappears takes its folded id with it.
+  w.state.spaces = [twoSpaces()[1]];
+  tree = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"]);
+  assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned on the next look");
+});
+
+test("the footer has New space below New worker, it picks a folder on this computer, and Cancel does nothing", async () => {
+  const w = world({ pickAnswers: ["/code/checkout"] });
+  const tree = draw(w.sidebar, w.ctx);
+  const all = ids(tree);
+  assert.ok(all.includes("new-worker") && all.includes("new-space"));
+  assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is below New worker, readable at 240 px");
+  assert.equal(byId(tree, "new-space").labels[0], "New space");
+  assert.equal(text(byId(tree, "new-space")), "New space");
+
+  await press(byId(tree, "new-space"), w.ctx);
+  assert.deepEqual(w.state.picks, [{ prompt: "Use this folder" }]);
+  assert.deepEqual(w.state.runs, [["space.new", { folder: "/code/checkout", machine: "" }]], "the space starts in the picked folder on this computer");
+
+  // Cancel: no new space.
+  w.state.runs = [];
+  await press(byId(draw(w.sidebar, w.ctx), "new-space"), w.ctx);
+  assert.deepEqual(w.state.runs, [], "Cancel makes nothing");
+});

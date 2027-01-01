@@ -201,5 +201,9 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - A terminal shows as plain until its program reports a status. Every terminal has an avatar.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
+- **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
+  folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
+  folded state is kept across restarts. **New space** at the bottom opens Herdr's folder picker and starts a space in
+  that folder on this computer; Cancel makes nothing.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
 - Made and tested on macOS. On Linux and Windows the layout does not draw window buttons yet.

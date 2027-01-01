@@ -1,8 +1,8 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { openOverlay, run, window } from "herdr";
+import { openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
 import { C } from "./palette.js";
-import { counts, withoutLead } from "./model.js";
+import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
 import { inboxWaiting } from "./board-todo-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
@@ -20,6 +20,7 @@ import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATU
 import { SharedView, sharedFeed } from "./shared-feed.js";
 
 const FACE = 48;
+const FOLDED = "meoworc.folded"; // space ids folded in the sidebar, kept across restarts
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
@@ -33,7 +34,31 @@ export class Sidebar {
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
   }
 
-  row(r) {
+  /** The folded space ids now: the ones still there, in order. Gone ids are dropped and the list saved. */
+  foldedNow() {
+    const saved = shared(FOLDED), list = foldedIds(saved, spaces());
+    if (Array.isArray(saved) && list.length !== saved.length) setShared(FOLDED, list); // cleaned up
+    return list;
+  }
+
+  /** Folds an open space's workers under its heading, or opens them again. */
+  toggleSpace(id, cx) {
+    cx.stop_propagation();
+    const now = foldedIds(shared(FOLDED), spaces());
+    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+    setShared(FOLDED, next);
+    cx.notify();
+  }
+
+  /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
+  async newSpace() {
+    let folder = null;
+    try { folder = await pickFolder({ prompt: "Use this folder" }); } catch { folder = null; }
+    if (!folder) return;
+    run("space.new", { folder, machine: "" });
+  }
+
+  row(r, summary, folded) {
     if (r.kind === "machine") {
       return div().px(12).pt(12).pb(2).text_size(11).text_color(C.muted).truncate().child(r.name);
     }
@@ -42,8 +67,25 @@ export class Sidebar {
       openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab, target } });
     };
     if (r.kind === "space") {
-      return div().id(`space-${r.id}`).px(12).pt(10).pb(4).text_size(12).font_semibold().text_color(C.muted).truncate()
-        .on_mouse_down("right", menu("space", { id: r.id })).child(r.name);
+      const shut = (folded ?? []).includes(r.id);
+      const sum = summary?.get(r.id) ?? { workers: 0, needs: false, open: false };
+      const count = `${sum.workers} ${sum.workers === 1 ? "worker" : "workers"}`;
+      const label = shut
+        ? `Space ${r.name}, folded, ${count}${sum.needs ? ", needs you" : ""}${sum.open ? ", open inside" : ""}. Open it.`
+        : `Space ${r.name}. Fold it.`;
+      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(12).pt(10).pb(4).cursor_pointer()
+        .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
+        .on_mouse_down("right", menu("space", { id: r.id }))
+        .child(h_flex().id(`space-fold-${r.id}`).size(18).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+          .hover((s) => s.bg(C.charcoalRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+          .on_click((_e, cx) => this.toggleSpace(r.id, cx))
+          .child(div().text_size(12).font_semibold().text_color(C.muted).child(shut ? "+" : "-")))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.muted).child(r.name))
+        .when(shut, (el) => el
+          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.charcoalRaised)
+            .text_size(10.5).font_semibold().text_color(C.muted).child(String(sum.workers)))
+          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(C.lime).accessibility_label("Needs you")))
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.card).accessibility_label("Open tab inside"))));
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
@@ -74,8 +116,10 @@ export class Sidebar {
   }
 
   /** A line ends each worker but the last. The names of spaces and machines have none. */
-  list(rows) {
-    return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1 ? this.row(r) : lined([this.row(r), div()], C.charcoalRaised)[0]));
+  list(rows, summary, folded) {
+    return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1
+      ? this.row(r, summary, folded)
+      : lined([this.row(r, summary, folded), div()], C.charcoalRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -115,11 +159,15 @@ export class Sidebar {
           .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
           .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
       .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
-      .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }));
+      .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }))
+      .child(pill("new-space", "New space", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: (_e, cx) => cx.spawn(async () => this.newSpace()) }));
   }
 
   render(cx) {
     const rows = crewRows();
+    const shown = withoutLead(rows, coordinator()?.address);
+    const summary = spaceCounts(shown);
+    const folded = this.foldedNow();
     const count = counts(everyone());
     this.commits.watch(rows, cx);
     this.cards.watch(cx);
@@ -137,7 +185,7 @@ export class Sidebar {
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(this.list(withoutLead(rows, coordinator()?.address))))
+        .on_mouse_down("left", stop).children(this.list(visibleRows(shown, folded), summary, folded)))
       .child(this.footer(count));
   }
 }
