@@ -25,6 +25,8 @@ import { Choice } from "./split-model.js";
 import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, tag, TextBox, waiting, waitingPart } from "./ui.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
+import { services } from "./services.js";
+import { filterWhenOff, isOff, offSentence, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
 const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
@@ -41,8 +43,8 @@ export class InboxPage extends Sized {
   constructor(cx) {
     super();
     this.cards = new Cards(cx);
-    this.tickets = new Feed(cx, ticketNews);
-    this.slack = new Feed(cx, messages);
+    this.tickets = new Feed(cx, ticketNews, () => services().jira !== false);
+    this.slack = new Feed(cx, messages, () => services().slack !== false);
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -237,8 +239,18 @@ export class InboxPage extends Sized {
     this.leave(item.key);
   }
 
+  /** The service a card belongs to, when that service is off. Its text stays readable, and cannot be sent. */
+  offOf(item) {
+    const svc = services();
+    if (item?.kind === "comment") return isOff(svc, "jira") ? "jira" : null;
+    if (item?.kind === "reply") return isOff(svc, "slack") ? "slack" : null;
+    if (item?.ticket && isOff(svc, "jira")) return "jira";
+    if (item?.slack && isOff(svc, "slack")) return "slack";
+    return null;
+  }
+
   /** Whether words can be sent about an item: an agent's own prompt is answered in its terminal only. */
-  takesWords(item) { return !this.choice.gone && !item.broken && item.kind !== "waiting" && !item.sending; }
+  takesWords(item) { return !this.choice.gone && !item.broken && item.kind !== "waiting" && !item.sending && !this.offOf(item); }
 
   reply(cx) {
     const { item } = this.choice, text = this.box.value;
@@ -256,6 +268,11 @@ export class InboxPage extends Sized {
     const answer = (text) => (_e, cx) => { this.keep(); const words = this.choice.item?.key === item.key ? this.choice.text : ""; this.act(item, cx, (a) => a.answer(item, withWords(text, words)), words); };
     const alone = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) work(cx); }; // for what cannot carry words
     const dismiss = (label) => b("dismiss", label, alone((cx) => this.act(item, cx, (a) => a.dismiss(item))));
+    const off = this.offOf(item);
+    if (off) {
+      if (kindOf(item) === "draft") return [b("dismiss", "Do not send", alone((cx) => this.act(item, cx, (a) => a.dismiss(item))))];
+      return [b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
+    }
     if (item.kind === "jira") return [b("do", "Do this ticket", (_e, cx) => this.hand(item, "ticket", cx), true), this.rca.button(item.ticket, `${item.key}-rca`),
       b("open", "Open in Jira", (_e, cx) => openLink(item.ticket.url, cx)), b("done", "Done", alone((cx) => { this.done(item); cx.notify(); }))];
     if (item.slack) return [b("draft", "Draft a reply", (_e, cx) => this.hand(item, "draft", cx), true), b("handoff", "Give to a worker", (_e, cx) => this.hand(item, "handoff", cx)), this.rca.button(item.slack, `${item.key}-rca`),
@@ -281,14 +298,16 @@ export class InboxPage extends Sized {
   result(item, a, b, answer) {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
     const open = b("report", "Open report", (_e, cx) => cx.spawn(async (cx) => { try { await openReport(a); this.errors.delete(item.key); } catch (e) { this.errors.set(item.key, e.message); } cx.notify(); }), a.output === "html");
+    const jiraOff = services().jira === false;
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Creating the page…", null)];
     if (item.sending) return [open, b("arrived", "The page is there", act((x) => x.arrived(item))), b("again", "Create it again", act((x) => x.again(item)))];
-    return [...(a.output === "confluence" ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
+    return [...(a.output === "confluence" && !jiraOff ? [b("page", `Create page in ${a.space}`, act((x) => x.send(item)), true)] : []), open, b("ok", a.output === "confluence" ? "No page" : "OK", answer("OK"))];
   }
 
   /** The buttons of a text to send. */
   sending(item, b, dismiss) {
     const act = (work) => (_e, cx) => { if (!this.holdsBack(item, cx)) this.act(item, cx, work); };
+    if (this.offOf(item)) return [dismiss("Do not send")]; // off: its text stays readable, and cannot be sent
     const comment = item.kind === "comment", url = comment ? ticketUrl(item.ticket) : linkOf(item);
     const look = b("look", comment ? "Open in Jira" : "Open thread", url && ((_e, cx) => openLink(url, cx)));
     if (item.sending && Date.now() - item.sending < ONWAY) return [b("sending", "Sending…", null)];
@@ -357,6 +376,7 @@ export class InboxPage extends Sized {
         ...this.before(item, now),
       ],
       foot: gone ? [div().flex_none().text_size(12.5).text_color(C.label).child(["This is not in the Inbox any more.", this.choice.text.trim() && `Not sent: ${this.choice.text.trim()}`].filter(Boolean).join(" ")), h_flex().flex_none().child(button("inbox-next", "Next", { strong: true, onClick: (_e, cx) => { this.leave(item.key); cx.notify(); } }))] : [
+        ...(this.offOf(item) ? [div().flex_none().text_size(12.5).font_medium().child(offSentence(this.offOf(item)))] : []),
         ...(error ? [div().flex_none().text_size(12.5).font_medium().child(error)] : []),
         ...(item.ticket?.key || item.slack ? this.rca.choice(item.ticket ?? item.slack) : []),
         ...(words ? [h_flex().flex_none().gap(8).items_center().child(this.box.draw().flex_1()).child(this.button(item, "send", "Send", { onClick: (_e, cx) => this.reply(cx) }))] : []),
@@ -390,6 +410,10 @@ export class InboxPage extends Sized {
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing
     this.sent();
     const now = Date.now();
+    const svc = services();
+    // Filters and feeds name only the services that are on; a filter that disappeared goes back to All.
+    const view = shownFor({ jira: svc.jira, slack: svc.slack, words: svc.words, sending: kindOf(this.choice.item) === "draft" });
+    this.filter = filterWhenOff(this.filter, view.filters);
     const pool = this.filter === "watched" ? others : this.items;
     const shown = pool.filter((i) => this.filter === "all" || kindOf(i) === this.filter);
     const { choice } = this, open = choice.item && [...this.items, ...others].find((i) => i.key === choice.item.key);
@@ -398,12 +422,15 @@ export class InboxPage extends Sized {
     choice.items(shown);
     if (choice.gone && open) { choice.item = open; choice.gone = false; } // another filter hides it
     if (choice.item?.key !== before && this.box.value !== choice.text) this.box.value = choice.text;
-    const pills = Object.entries(FILTERS).map(([key, label]) => {
+    const pills = Object.entries(FILTERS).filter(([key]) => view.filters.includes(key)).map(([key, label]) => {
       const on = key === this.filter;
       const n = key === "all" ? this.items.length : key === "watched" ? others.length : this.items.filter((i) => kindOf(i) === key).length;
       return filterPill(`filter-${key}`, label, n, on, (_e, cx) => { this.turn(() => { this.filter = key; if (!this.holds(key)) this.choice.item = null; this.choice.listing = true; }); cx.notify(); });
     });
-    const feeds = { all: [this.tickets, this.slack], jira: [this.tickets], slack: [this.slack], watched: [this.slack] }[this.filter] ?? [];
+    const feeds = {
+      all: [svc.jira !== false && this.tickets, svc.slack !== false && this.slack].filter(Boolean),
+      jira: svc.jira !== false ? [this.tickets] : [], slack: svc.slack !== false ? [this.slack] : [], watched: svc.slack !== false ? [this.slack] : [],
+    }[this.filter] ?? [];
     const from = this.filter === "all" ? null : feeds[0]?.state;
     const outside = outsideState(feeds.map((f) => f.state), this.filter !== "all");
     const age = outside.loading ? "Loading…" : outside.asOf ? `as of ${clock(outside.asOf)}` : "";

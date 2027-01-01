@@ -13,6 +13,7 @@ import { newTickets, ticketNews } from "./jira.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { Progress } from "./progress.js";
 import { mentions, messages } from "./slack.js";
+import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { face } from "./avatar.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
@@ -26,8 +27,8 @@ export class Sidebar {
     this.progress = new Progress(cx);
     this.cards = new Cards(cx);
     this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
-    this.tickets = new Feed(cx, ticketNews);
-    this.slack = new Feed(cx, messages);
+    this.tickets = new Feed(cx, ticketNews, () => jiraOn());
+    this.slack = new Feed(cx, messages, () => slackOn());
   }
 
   row(r) {

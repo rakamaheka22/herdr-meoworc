@@ -7,6 +7,8 @@ import { goodSpace, RCA } from "./investigation-model.js";
 import { lastSpace } from "./investigations.js";
 import { LEAD } from "./names.js";
 import { button, TextBox } from "./ui.js";
+import { services } from "./services.js";
+import { offSentence } from "./setup-model.js";
 
 export class Investigate {
   /** `asking`: the page's Asking. `words()`: what the person typed about the item. `after(item, notice, problem, cx)`. */
@@ -28,6 +30,7 @@ export class Investigate {
   send(item, output, cx) {
     const space = output === "confluence" ? this.space.value.trim() : null;
     if (!item || this.key !== item.key) return;
+    if (output === "confluence" && services().jira === false) { this.says = offSentence("jira"); return cx.notify(); }
     if (space !== null && !goodSpace(space)) { this.says = "Write the key of the Confluence space first. It stands in the space's address, after /spaces/."; return cx.notify(); }
     this.key = null;
     const words = this.words(item);
@@ -38,15 +41,16 @@ export class Investigate {
     });
   }
 
-  /** The choice, while it is open for this item. */
+  /** The choice, while it is open for this item. Without Jira, only an HTML report. */
   choice(item) {
     if (this.key !== item.key) return [];
+    const jira = services().jira !== false;
     return [v_flex().id("rca-choice").flex_none().p(12).gap(9).rounded(16).border_1().border_color(C.line)
       .child(div().text_size(13).font_semibold().child("Where should the result go?"))
       .child(h_flex().flex_wrap().gap(8).items_center()
         .child(button("rca-html", "HTML report", { strong: true, onClick: (_e, cx) => this.send(item, "html", cx) }))
-        .child(button("rca-page", "Confluence page", { onClick: (_e, cx) => this.send(item, "confluence", cx) }))
-        .child(this.space.draw().w(210).flex_none()))
-      .child(div().text_size(12).text_color(C.label).child(this.says ?? "You read the text first: a Confluence page is made when you press its button in the Inbox."))];
+        .when(jira, (el) => el.child(button("rca-page", "Confluence page", { onClick: (_e, cx) => this.send(item, "confluence", cx) }))
+          .child(this.space.draw().w(210).flex_none())))
+      .child(div().text_size(12).text_color(C.label).child(this.says ?? (jira ? "You read the text first: a Confluence page is made when you press its button in the Inbox." : "Jira is off, so the result is an HTML report only.")))];
   }
 }

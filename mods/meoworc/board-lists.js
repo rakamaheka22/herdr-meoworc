@@ -10,6 +10,7 @@ import { MINE, readMine } from "./github-model.js";
 import { sprint } from "./jira.js";
 import { sprintLabel } from "./jira-model.js";
 import { ago, stamp } from "./model.js";
+import { jiraOn } from "./services.js";
 import { canOpen, cardHeader, clock, icon, lined, linkBadge, openLink, page, Sized, tag, waiting } from "./ui.js";
 
 const small = (text) => div().text_size(11.5).text_color(C.label).child(text);
@@ -40,7 +41,7 @@ const linkRow = (item, label) => {
 const PHASE = { todo: C.canvas, doing: C.lavender, done: C.lime };
 
 export class SprintCard extends Sized {
-  constructor(cx) { super(); this.feed = new Feed(cx, sprint, () => page() === "board"); }
+  constructor(cx) { super(); this.feed = new Feed(cx, sprint, () => page() === "board" && jiraOn()); }
 
   row(t) {
     return linkRow(t, `${t.key}, ${t.title}, ${t.status}`)

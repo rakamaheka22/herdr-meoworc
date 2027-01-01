@@ -1,0 +1,46 @@
+// Whether Jira and Slack are on, live: the person's choices of the setup over what was found here.
+import { appHome, checking, exec, run, setShared, shared } from "herdr";
+import { serviceOn, sprintStep } from "./setup-model.js";
+
+const SETUP = "meoworc.setup", FOUND = "meoworc.found", SPRINT = "meoworc.sprint";
+const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
+
+/** What keys.py status found on this computer, or undefined before it was looked for. */
+export const found = () => obj(shared(FOUND)) ?? undefined;
+/** Whether uvx is installed, once found; null before. */
+export const tools = () => found()?.tools ?? null;
+
+/** Whether Jira, Slack and their watched words are on: boolean, or null while not checked yet. */
+export function services() {
+  const saved = obj(shared(SETUP)) ?? {}, f = found();
+  return { jira: serviceOn("jira", saved, f), slack: serviceOn("slack", saved, f), words: f === undefined ? undefined : f.words === true };
+}
+export const jiraOn = () => services().jira !== false;
+export const slackOn = () => services().slack !== false;
+
+/** Asks keys.py where the sources are and saves what it found, only when it worked and changed.
+ *  A failure leaves the last found state as it was. */
+export async function findServices() {
+  if (checking()) return;
+  let answer;
+  try {
+    const r = await exec("python3", [`${appHome()}/mods/meoworc/keys.py`, "status"], { timeout: 15_000 });
+    if (r.code !== 0) return;
+    answer = JSON.parse(r.stdout);
+  } catch { return; }
+  if (!answer || answer.ok !== true) return;
+  const next = { jira: answer.jira ?? null, slack: answer.slack ?? null, words: answer.words === true, tools: { uvx: answer.tools?.uvx === true } };
+  if (JSON.stringify(shared(FOUND)) !== JSON.stringify(next)) setShared(FOUND, next);
+}
+
+/** Shows or hides the Board's sprint card. */
+export const showSprint = (on) => run(on ? "layout.show" : "layout.hide", { id: "card-sprint" });
+
+/** Applies the sprint card only when the Jira on/off value differs from the one applied last. */
+export function syncSprint() {
+  if (checking()) return;
+  const step = sprintStep(services().jira, shared(SPRINT));
+  if (!step.apply) return;
+  showSprint(step.on);
+  setShared(SPRINT, step.on);
+}

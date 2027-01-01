@@ -6,6 +6,7 @@ import { postComment, postPage } from "./jira.js";
 import { pickedFolder } from "./picked.js";
 import { localSpace } from "./model.js";
 import { postReply } from "./slack.js";
+import { services } from "./services.js";
 
 const KEY = "meoworc.harness";
 const script = () => `${appHome()}/mods/meoworc/harness.sh`;
@@ -184,7 +185,7 @@ async function makePage(card) {
 export function cardActions() {
   const { folder } = harness();
   return makeActions({
-    folder, now: Date.now, worker: () => workerDefault(),
+    folder, now: Date.now, worker: () => workerDefault(), services: () => services(),
     running: () => running(Date.now()).length,
     read: (name) => readTextFile(`${inbox(folder)}/${name}`),
     write: (name, text, expected) => writeTextFile(`${inbox(folder)}/${name}`, text, expected),

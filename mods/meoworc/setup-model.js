@@ -74,3 +74,23 @@ export function shownFor({ jira, slack, words, sending } = {}) {
     confluence: j,
   };
 }
+
+
+/** What to do with the Board's sprint card for a Jira state: only a change is applied.
+ *  A missing last value counts as on (as it was in 1.0.0); an unknown state does nothing. */
+export function sprintStep(jira, last) {
+  if (jira === null || jira === undefined) return { apply: false };
+  const on = jira === true;
+  const was = last === undefined ? true : last === true;
+  return on === was ? { apply: false } : { apply: true, on };
+}
+
+/** An Inbox filter that disappears becomes "all"; an Issues source that disappears becomes GitHub. */
+export const filterWhenOff = (filter, filters) => (filters.includes(filter) ? filter : "all");
+export const sourceWhenOff = (source, sources) => (sources.includes(source) ? source : "github");
+
+/** Whether a service is off: only a known No is off; unknown (null) or on is not. */
+export const isOff = (services, name) => services?.[name] === false;
+
+/** The sentence beside a card of a service that is off. */
+export const offSentence = (service) => `${service === "jira" ? "Jira" : "Slack"} is off. Turn it on in Setup to send this.`;

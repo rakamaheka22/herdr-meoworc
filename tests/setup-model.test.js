@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenAgent, draftOf, isFirst, serviceOn, shownFor, siteAddress } from "../mods/meoworc/setup-model.js";
+import { chosenAgent, draftOf, filterWhenOff, isFirst, isOff, offSentence, serviceOn, shownFor, siteAddress, sourceWhenOff, sprintStep } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -82,4 +82,52 @@ test("without words there is no Watched filter, and To send stays while a card i
 test("a service not checked yet counts as on", () => {
   assert.deepEqual(shownFor({ jira: null, slack: null, words: null, sending: false }), shownFor({ jira: true, slack: true, words: true, sending: false }));
   assert.deepEqual(shownFor({}), shownFor({ jira: true, slack: true, words: true, sending: false }));
+});
+
+
+test("while the services were not checked yet, nothing is hidden or changed (a 1.0.0 user's first start)", () => {
+  const found = undefined, saved = {};
+  const svc = { jira: serviceOn("jira", saved, found), slack: serviceOn("slack", saved, found), words: found?.words };
+  assert.deepEqual([svc.jira, svc.slack, svc.words], [null, null, undefined]);
+  const show = shownFor({ ...svc, sending: false });
+  assert.deepEqual(show, shownFor({ jira: true, slack: true, words: true, sending: false }));
+  for (const filter of ["jira", "slack", "watched", "draft"]) assert.equal(filterWhenOff(filter, show.filters), filter, filter);
+  assert.equal(sourceWhenOff("jira", show.sources), "jira");
+  assert.deepEqual(sprintStep(svc.jira, undefined), { apply: false });
+  assert.equal(isOff(svc, "jira"), false);
+  assert.equal(isOff(svc, "slack"), false);
+});
+
+test("an active filter or Issues source that disappears falls back", () => {
+  const noJira = shownFor({ jira: false, slack: true, words: false, sending: false });
+  assert.equal(filterWhenOff("jira", noJira.filters), "all");
+  assert.equal(filterWhenOff("slack", noJira.filters), "slack");
+  assert.equal(filterWhenOff("all", noJira.filters), "all");
+  assert.equal(sourceWhenOff("jira", noJira.sources), "github");
+  const noWords = shownFor({ jira: true, slack: true, words: false, sending: false });
+  assert.equal(filterWhenOff("watched", noWords.filters), "all");
+  assert.equal(sourceWhenOff("jira", noWords.sources), "jira");
+  assert.equal(filterWhenOff("draft", shownFor({ jira: false, slack: false, sending: false }).filters), "all");
+  assert.equal(filterWhenOff("draft", shownFor({ jira: false, slack: false, sending: true }).filters), "draft");
+});
+
+test("the sprint card is shown or hidden only when the Jira value changes", () => {
+  assert.deepEqual(sprintStep(false, undefined), { apply: true, on: false }); // a missing value counts as on
+  assert.deepEqual(sprintStep(true, undefined), { apply: false });
+  assert.deepEqual(sprintStep(false, true), { apply: true, on: false });
+  assert.deepEqual(sprintStep(true, false), { apply: true, on: true });
+  assert.deepEqual(sprintStep(false, false), { apply: false });
+  assert.deepEqual(sprintStep(true, true), { apply: false });
+  for (const unknown of [null, undefined]) {
+    assert.deepEqual(sprintStep(unknown, undefined), { apply: false });
+    assert.deepEqual(sprintStep(unknown, false), { apply: false });
+    assert.deepEqual(sprintStep(unknown, true), { apply: false });
+  }
+});
+
+test("the sentence of a service that is off, and when a service counts as off", () => {
+  assert.equal(offSentence("jira"), "Jira is off. Turn it on in Setup to send this.");
+  assert.equal(offSentence("slack"), "Slack is off. Turn it on in Setup to send this.");
+  assert.equal(isOff({ jira: false }, "jira"), true);
+  for (const services of [{ jira: true }, { jira: null }, {}, undefined]) assert.equal(isOff(services, "jira"), false);
 });

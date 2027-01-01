@@ -10,9 +10,12 @@ export class Feed {
     this.load = load;
     this.state = { lists: null, asOf: null, loading: false, problem: null };
     this.tried = 0;
-    /** Loads when the last time was long ago and somebody would see it. */
+    /** Loads when the last time was long ago and somebody would see it. A service that is off is
+     *  not asked at all; when it is turned on again it loads on the next look, without the wait. */
     this.look = (cx) => {
-      if (checking() || !wanted() || window()?.visible === false || Date.now() - this.tried < EVERY) return;
+      if (checking()) return;
+      if (!wanted()) { this.tried = 0; return; }
+      if (window()?.visible === false || Date.now() - this.tried < EVERY) return;
       this.refresh(cx);
     };
     cx.timer.after(500, this.look);

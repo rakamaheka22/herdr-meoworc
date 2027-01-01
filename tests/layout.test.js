@@ -53,3 +53,10 @@ test("the font ships with its licence, and the preview exists", () => {
   assert.match(read("mods/meoworc/fonts/OFL.txt"), /SIL OPEN FONT LICENSE/i);
   assert.ok(existsSync(new URL(layout().preview, root)));
 });
+
+
+test("the two Board cards share the height by weight, so the agents card takes the free height", () => {
+  const left = nodes(layout()).find((n) => n.id === "board-left");
+  const byPart = Object.fromEntries(left.children.map((c) => [c.content.props.part, c]));
+  assert.deepEqual([byPart.agents.size, byPart.sprint.size], [{ weight: 1 }, { weight: 1 }]);
+});

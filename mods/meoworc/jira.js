@@ -5,6 +5,7 @@ import { sites } from "./ui.js";
 import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, TICKETS } from "./jira-model.js";
 import { jiraDone, jiraItems, jiraNews } from "./news.js";
 import { savePicked } from "./picked.js";
+import { services } from "./services.js";
 
 const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/meoworc/jira.py`, ...args], { timeout: 50_000 })).stdout);
 
@@ -45,7 +46,7 @@ export async function ticketNews() {
   }
   return { ...r, note: list?.more ? "You have more than 200 open tickets. Only the 200 updated last are watched for news." : null };
 }
-export const newTickets = (feed) => jiraItems(known(), feed.state.lists?.news?.items ?? []);
+export const newTickets = (feed) => (services().jira === false ? [] : jiraItems(known(), feed.state.lists?.news?.items ?? []));
 export const ticketDone = (key) => remember(jiraDone(known(), key));
 
 /** One ticket's text and comments. */

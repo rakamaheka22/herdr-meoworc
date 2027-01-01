@@ -5,6 +5,7 @@ import { slackDone, slackItems } from "./news.js";
 import { savePicked } from "./picked.js";
 import { readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "./slack-model.js";
 import { sites } from "./ui.js";
+import { services } from "./services.js";
 
 const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/meoworc/slack.py`, ...args], { timeout: 50_000 })).stdout);
 const asError = (e) => (e instanceof Error ? e : new Error(String(e)));
@@ -24,7 +25,7 @@ export async function messages() {
     return { lists: {}, problem: slackProblem(asError(e)) };
   }
 }
-const items = (feed, list, kind) => slackItems(shared(NEWS)?.slack, feed.state.lists?.[list]?.items ?? [], kind);
+const items = (feed, list, kind) => (services().slack === false ? [] : slackItems(shared(NEWS)?.slack, feed.state.lists?.[list]?.items ?? [], kind));
 export const mentions = (feed) => items(feed, "mentions", "slack");
 export const watched = (feed) => items(feed, "watched", "watched");
 export const threadDone = (item) => setShared(NEWS, { ...shared(NEWS), slack: slackDone(shared(NEWS)?.slack, item, Date.now()) });
