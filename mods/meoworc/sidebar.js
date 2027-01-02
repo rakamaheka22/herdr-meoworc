@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, openOverlay, run, setShared, settings, shared, spaces, window } from "herdr";
+import { checking, openOverlay, run, setShared, shared, spaces, window } from "herdr";
 import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
 import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
@@ -19,7 +19,7 @@ import { openSetup } from "./setup.js";
 import { coordinatorPicture, face, photoOf } from "./avatar.js";
 import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT, APPEARANCE_WIDTH, APPEARANCE_SAFE_WIDTH, windowWidthNow } from "./appearance.js";
 import { photoSignature, Redraws } from "./photos.js";
-import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
+import { icon, newWorker, page, pill, programIcon, progressMark, scriptPx, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
 import { liveAgents, usageFeed } from "./usage.js";
 import { sessionTokens, sessionWords, tokens } from "./stats-model.js";
@@ -87,14 +87,14 @@ export class Sidebar {
 
   /** Opens the Appearance dialog (part "appearance" of this mod): Colours and Sounds. It takes the size its rows
    *  need; in a smaller window it shrinks to fit (the body scrolls, the buttons stay below) and is never wider
-   *  than the window less the 20 px margin. Sizes come in zoomed px as topbar.resized reads them: divided by
-   *  settings().zoom. The height is the sidebar's own (the window's less the padding); the width is the top
-   *  bar's, shared through the appearance module. When either is unknown, a safe smaller size is used. */
+   *  than the window less the 20 px margin. Sizes are script px: the window px Herdr reports are divided by
+   *  settings().zoom with scriptPx as they come in. The height is the sidebar's own (the window's less the
+   *  padding); the width is the top bar's, shared through the appearance module. When either is unknown, a safe
+   *  smaller size is used. */
   openAppearance() {
-    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
     const fit = (want, room, least) => (room > 0 ? Math.max(Math.min(least, room), Math.min(want, room)) : want);
-    const height = this.height ? fit(APPEARANCE_HEIGHT, this.height / zoom - 20, 260) : APPEARANCE_SAFE_HEIGHT;
-    const width = windowWidthNow() ? fit(APPEARANCE_WIDTH, windowWidthNow() / zoom - 20, 340) : APPEARANCE_SAFE_WIDTH;
+    const height = this.height ? fit(APPEARANCE_HEIGHT, this.height - 20, 260) : APPEARANCE_SAFE_HEIGHT;
+    const width = windowWidthNow() ? fit(APPEARANCE_WIDTH, windowWidthNow() - 20, 340) : APPEARANCE_SAFE_WIDTH;
     openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width, height, props: { part: "appearance" } });
   }
 
@@ -278,7 +278,7 @@ export class Sidebar {
       inbox: inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).length,
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
-    return v_flex().id("sidebar-root").size_full().min_h(0).on_size_change(({ height }) => { this.height = height; })
+    return v_flex().id("sidebar-root").size_full().min_h(0).on_size_change(({ height }) => { this.height = scriptPx(height); })
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
         .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))

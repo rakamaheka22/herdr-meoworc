@@ -331,12 +331,6 @@
                       "id": "panel",
                       "type": "column",
                       "hidden": true,
-                      "background": "#1E1E1E",
-                      "radius": 22,
-                      "padding": [
-                        8,
-                        8
-                      ],
                       "size": {
                         "px": 368
                       },
@@ -351,6 +345,12 @@
                             {
                               "id": "files",
                               "type": "block",
+                              "background": "#1E1E1E",
+                              "radius": 22,
+                              "padding": [
+                                8,
+                                8
+                              ],
                               "content": {
                                 "mod": "files",
                                 "props": {
@@ -361,10 +361,26 @@
                             {
                               "id": "changes",
                               "type": "block",
+                              "background": "#1E1E1E",
+                              "radius": 22,
+                              "padding": [
+                                8,
+                                8
+                              ],
                               "content": {
                                 "mod": "changes",
                                 "props": {
                                   "bare": true
+                                }
+                              }
+                            },
+                            {
+                              "id": "git",
+                              "type": "block",
+                              "content": {
+                                "mod": "meoworc",
+                                "props": {
+                                  "part": "git"
                                 }
                               }
                             }

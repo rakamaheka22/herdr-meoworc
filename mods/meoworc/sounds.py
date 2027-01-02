@@ -11,7 +11,8 @@ and tidying our old copies. Herdr plays the sounds itself.
 Prints JSON. A path is always an argument, never part of a command string. Nothing leaves the computer.
 """
 import json, os, re, sys
-sys.dont_write_bytecode = True
+sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
+from copies import discard as discard_named, prune as prune_ours, read_head
 
 MAX_BYTES = 5 * 1024 * 1024
 MIN_FRAMES = 2  # the start frame and a following one: enough to know it is a playable MP3
@@ -75,16 +76,10 @@ def is_mp3(b):
     return True
 
 
-def read_head(path):
-    """Up to MAX_BYTES + 1 bytes of the file (so an over-long one is known by its size, not read whole)."""
-    with open(path, "rb") as f:
-        return f.read(MAX_BYTES + 1)
-
-
 def inspect(path):
     """(problem, data): None and the bytes when it is a fine MP3; else a problem and None."""
     try:
-        data = read_head(path)
+        data = read_head(path, MAX_BYTES)
     except OSError:
         return "unreadable", None
     if len(data) > MAX_BYTES:
@@ -143,52 +138,15 @@ def exists(paths):
     return [os.path.exists(p) for p in paths]
 
 
-def _own_file(folder, name):
-    """The full path when `name` is one of our own copies in `folder` (a regular file, not a symlink), else None."""
-    if not OWN_NAME.match(name):
-        return None
-    full = os.path.join(folder, name)
-    if os.path.islink(full) or not os.path.isfile(full):
-        return None
-    return full
-
-
 def discard(folder, names):
     """Delete exactly the named copies of ours (fresh copies of a Save that did not finish). Nothing else."""
-    removed = []
-    for name in names:
-        full = _own_file(folder, name)
-        if not full:
-            continue
-        try:
-            os.remove(full)
-            removed.append(name)
-        except OSError:
-            pass
-    return {"ok": True, "removed": removed}
+    return {"ok": True, "removed": discard_named(folder, names, OWN_NAME)}
 
 
 def prune(folder, keep):
     """Delete only our own meoworc-... copies in `folder` whose names are not in `keep` (compared without case,
     for Windows). Never a symlink, a folder or anything that is not our own name."""
-    kept = {name.lower() for name in keep}
-    removed = []
-    try:
-        names = sorted(os.listdir(folder))
-    except OSError:
-        names = []
-    for name in names:
-        if name.lower() in kept:
-            continue
-        full = _own_file(folder, name)
-        if not full:
-            continue
-        try:
-            os.remove(full)
-            removed.append(name)
-        except OSError:
-            pass
-    return {"ok": True, "removed": removed}
+    return {"ok": True, "removed": prune_ours(folder, keep, OWN_NAME)}
 
 
 def main(argv):

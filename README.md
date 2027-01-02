@@ -21,17 +21,25 @@
 
 <p align="center"><img src="docs/images/sidebar.png" alt="The sidebar: C.A.T and three workers, each with its photo, status, task, progress and tokens" width="300"></p>
 
-**Dark pages** (the moon button) and **Appearance** (three own colours and Herdr's attention sounds):
+**Dark pages** (the moon button) and **Appearance** (three own colours, Herdr's attention sounds and the worker photos):
 
 | Dark pages | Appearance |
 | --- | --- |
-| ![The Board in light pages, then dark pages, Statistics in dark pages, and back to light](docs/images/dark-mode.gif) | ![The Appearance dialog: a Main, Second and Links swatch chosen, the example following, the Sounds files, and the page in the new colours](docs/images/appearance.gif) |
+| ![The Board in light pages, then dark pages, Statistics in dark pages, and back to light](docs/images/dark-mode.gif) | ![The Board, then Appearance opened over it: Main, Second and Links chosen in turn with the example following, the Sounds chime.mp3 and bell.mp3, a worker photo removed and a new one added at the end of the row, Save, and the Board in the new colours and photos](docs/images/appearance.gif) |
+
+**Git panel** (the round Git button beside Changes on Work, one repository per worker): the graph, a commit's files, a file's + and − changes, Branches, Stashes and Push with a question; and a recording of them below.
+
+![The Git panel recording: graph and a commit's files, receipt and styles changes with next and wide, another worker's repository, Branches, Stash changes and Pop](docs/images/git-panel.gif)
+
+| Git panel | A file's changes, wider |
+| --- | --- |
+| ![The Git panel: head card with the branch, tabs, graph with lanes and labels, and a commit's detail and changed files](docs/images/git-panel.png) | ![A file's changes in the wide panel: removed and added lines with signs, green and red grounds, and changed words marked stronger](docs/images/git-panel-diff.png) |
 
 All names, tickets and numbers in these pictures and recordings are made up.
 
 ### Avatars
 
-C.A.T, the coordinator, has its own avatar. Every worker gets one of the ten others and keeps it; the small mark on it shows which program runs.
+C.A.T, the coordinator, has its own avatar. Every worker gets one of the ten others and keeps it; the small mark on it shows which program runs. In Appearance you can use your own worker photos instead; they are copied into the app's folder and shown in the sidebar and on the Board.
 
 ![The eleven avatars: C.A.T and ten workers](docs/images/avatars.png)
 
@@ -46,7 +54,8 @@ C.A.T, the coordinator, has its own avatar. Every worker gets one of the ten oth
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, with descriptions and commits.
 - **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills. Its numbers count what was used in the chosen time (Today, 7 days or 30 days), and C.A.T's row there is all its sessions together; a sidebar row shows the whole session in that terminal, while the records loaded reach back 31 days.
 - **Dark pages:** the moon button beside the logo turns the pages dark; press it again for light. The sidebar, terminals and Herdr's own menus keep their colours.
-- **Appearance** (the palette button beside the moon): own **Main** and **Second** colours for the pages and a **Links** colour for link buttons and badges, shown live in a small example, and Herdr's own attention sounds (**Needs you**, **Done**) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
+- **Appearance** (the palette button beside the moon): three parts. **Colours** sets the pages' Main, Second and Links colours with a live example; **Sounds** chooses Herdr's Needs you and Done sounds from your MP3 files (Play, Choose file…, Original; a setting for all of Herdr); **Worker photos** keeps the ten originals or your own square JPG or PNG pictures, up to 30, with **+** to add, **Remove photo N** (click or keyboard) and Back to the original photos. **Save** applies colours, sounds and photos at once; Cancel changes nothing. Your chosen files are copied into the app's folder, so your own file may move or go. The [guide](docs/guide.md) has the details and limits.
+- **Git panel** (the round Git button beside Changes, on Work — one repository per worker; C.A.T, an agent or a plain shell): it follows the focused worker's folder and each worker keeps its own place. **Graph** with lanes, branch and tag labels and the uncommitted row; **detail** of a commit or the uncommitted changes with its files; **a file's changes** with old and new line numbers, + and − lines on green and red grounds, stronger marks on changed words, wrapping or sideways scrolling, previous/next and a wider panel. **Branches** with search, last commit, ahead/behind and Switch; **Stashes** with each stash's files and changes, Stash changes (untracked optional) and Pop; **Fetch** and **Pull**; **Push** with a question first, naming the remote, both branches and the commits (Pull — like Switch, Stash changes and Pop — asks first only when a worker is working in that repository). Reading runs none of the repository's scripts. Writing runs your own hooks, filters and signing, never asks for a sign-in, reads the state again before each action, asks first when a worker is working in that repository, and stops at a generous time limit with an honest report of what is left. **What it does not do:** commits are made in Changes; there is no discard, delete, force, merge or rebase in the panel — use the terminal or ask a worker. The [guide](docs/guide.md) has the details.
 - **Browser preview:** a web page beside any page, such as the app a worker is building.
 
 Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction, and how the numbers and settings work.
@@ -56,7 +65,7 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | Tool | Needed for |
 | --- | --- |
 | [Herdr](https://herdr.dev) desktop app, opened once | everything |
-| `git` | cloning this repository, and the commits and branches of workers |
+| `git` | cloning this repository, the Git panel, and the commits and branches of workers |
 | [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
 | OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |

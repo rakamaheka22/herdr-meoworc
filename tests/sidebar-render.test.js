@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { python } from "./helpers.mjs";
+import { png } from "./stand-ins/pictures.mjs";
 
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento sidebar "));
@@ -84,6 +85,7 @@ export class InputState {
   focus() {}
 }
 export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const ScrollHandle = { new: () => ({ last: null, calls: [], scroll_to_item(i) { this.last = i; this.calls.push(i); }, release() { return true; } }) };
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
 export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: () => __el("textview") };
@@ -139,7 +141,8 @@ const { C, ORIGINAL, contrast, inkOnColour, linkColours, originalLink, setLook }
 const { LOOK_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/look.js")));
 const { face } = await import(pathToFileURL(join(temp, "mods/meoworc/avatar.js")));
 const { TerminalHead } = await import(pathToFileURL(join(temp, "mods/meoworc/cards.js")));
-const { faceOf } = await import(pathToFileURL(join(temp, "mods/meoworc/names.js")));
+const { faceFrom, faceOf, ORIGINAL_PHOTOS } = await import(pathToFileURL(join(temp, "mods/meoworc/names.js")));
+const { FULL_LIST, KEEP_ONE, MAX_PHOTOS, PHOTO_NOTE, PHOTO_RULE, ownName, photoPath } = await import(pathToFileURL(join(temp, "mods/meoworc/avatar-model.js")));
 const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
@@ -183,9 +186,10 @@ function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [], pic
     shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
     exec: async (cmd, args) => {
       (state.execs ??= []).push([cmd, args]);
-      if (/python/i.test(String(cmd)) && Array.isArray(args) && String(args[0]).endsWith("sounds.py")) {
-        // The app's mods folder is the test copy: /app/mods/meoworc/sounds.py -> <temp>/mods/meoworc/sounds.py.
-        const runner = String(args[0]).replace(/^.*sounds\.py$/, "sounds.py").replace(/^sounds\.py$/, join(temp, "mods/meoworc/sounds.py"));
+      if (/python/i.test(String(cmd)) && Array.isArray(args) && /(?:sounds|avatars)\.py$/.test(String(args[0]))) {
+        // The app's mods folder is the test copy: <app home>/mods/meoworc/<name>.py -> <temp>/mods/meoworc/<name>.py.
+        const base = String(args[0]).split(/[\\/]/).pop();
+        const runner = join(temp, "mods/meoworc", base);
         const r = python([runner, ...args.slice(1)]);
         return { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
       }
@@ -432,6 +436,8 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   // stands beside the colours.
   const body = byId(d, "appearance-body");
   assert.ok(body && body.attrs.min_h === 0 && "flex_1" in body.attrs && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the body scrolls and shows its bar when it does");
+  assert.ok(byId(body, "avatars-section") && byId(body, "avatar-row") && byId(body, "avatars-rule") && byId(body, "avatars-note") && byId(body, "avatars-original"), "the three parts stand in the scrollable body: Colours, Sounds, Worker photos");
+  assert.ok("overflow_x_scroll" in byId(body, "avatar-row").attrs, "the photo row scrolls sideways inside the body");
   const twoUp = body.kids.find((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
   assert.ok(twoUp, "the example sits beside the colours, which saves height");
   assert.ok(byId(d, "example-button") && byId(d, "example-tag") && byId(d, "example-link"), "the example has a button, a tag and a link");
@@ -1304,4 +1310,266 @@ test("sidebar: C.A.T's row shows its session's tokens on the same line, and noth
   assert.ok(tok3, "on this computer the same worker shows its number");
   assert.equal(text(tok3), "5K");
   useUsage(w.sidebar, null);
+});
+
+// --- Worker photos in Appearance: the person's own photos, the original ten, remove/add, Save and the sweep. ---
+const imgPaths = (tree) => { const out = []; walk(tree, (n) => { if (n.tag === "img") out.push(n.attrs.path); }); return out; };
+
+test("Appearance: Worker photos — the ten in a sideways row, each with a labelled remove button that works by keyboard, the +, the rule, the note and Back to the original photos", async () => {
+  setLook({ dark: false, colours: null });
+  const w = world({ files: { "/app/settings.json": "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  let d = dialog.render(w.ctx.cx);
+  const order = ids(d);
+  assert.ok(order.indexOf("colours-section") < order.indexOf("sounds-section") && order.indexOf("sounds-section") < order.indexOf("avatars-section"), "Worker photos is the third part, after Colours and Sounds");
+  assert.equal(byId(d, "avatars-section").text, "Worker photos");
+  const row = byId(d, "avatar-row"), bar = byId(d, "avatar-bar");
+  assert.ok(row && "overflow_x_scroll" in row.attrs, "one horizontal row that scrolls sideways");
+  assert.equal(row.kids.length, ORIGINAL_PHOTOS.length, "the ten photos are the scrolled row");
+  assert.deepEqual(bar.kids.map((k) => k.elId), ["avatar-row", "avatars-add"], "the + stands at the right end, outside the scrolled part");
+  assert.ok("flex_1" in row.attrs && row.attrs.min_w === 0, "the row takes the room that is left, so a photo is cut at the edge when more follow");
+  assert.ok(row.attrs.track_scroll, "its scroll position can be moved to the new photos");
+  assert.ok("flex_none" in byId(d, "avatars-add").attrs, "the + never shrinks or scrolls away");
+  assert.equal(byId(d, "avatars-head").kids[0].elId, "avatars-section");
+  assert.equal(byId(d, "avatars-head").kids[0].text, "Worker photos");
+  assert.ok("truncate" in byId(d, "avatars-section").attrs && byId(d, "avatars-section").attrs.min_w === 0, "a long heading truncates in a 340-px dialog instead of wrapping beside the pill");
+  const besideHead = byId(d, "avatars-head").kids[1];
+  assert.ok(byId(besideHead, "avatars-original"), "Back to the original photos stands beside the Worker photos heading");
+  assert.ok("flex_none" in besideHead.attrs, "the pill never shrinks");
+  for (let i = 0; i < ORIGINAL_PHOTOS.length; i++) {
+    const cell = byId(d, `avatar-${i}`);
+    let img = null; walk(cell, (n) => { if (n.tag === "img") img = n; });
+    assert.equal(img?.attrs.path, `mods/meoworc/icons/avatars/${ORIGINAL_PHOTOS[i]}.jpg`, "the original ten, in order; C.A.T's cat is not in this list");
+    assert.equal(img.attrs.size, 48, "round, about 48 px");
+    assert.ok("rounded_full" in img.attrs);
+    const fallback = byId(d, `avatar-fallback-${i}`);
+    assert.ok(fallback && fallback.attrs.bg === C.soft, "a soft circle stands behind every photo, so a file that cannot be drawn shows a neutral placeholder");
+    let mark = false; walk(fallback, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/photo.svg")) mark = true; });
+    assert.ok(mark, "with a picture mark");
+    const rm = byId(d, `avatar-remove-${i}`);
+    assert.equal(rm.labels[0], `Remove photo ${i + 1}`, "each remove button is labelled with its place");
+    assert.equal(rm.attrs.tooltip, `Remove photo ${i + 1}`);
+    assert.equal(typeof rm.handlers.click, "function");
+    assert.equal(typeof rm.handlers.keyDown, "function", "it also works with the keyboard");
+    assert.equal(rm.attrs.tab_index, 0);
+  }
+  const plus = byId(d, "avatars-add");
+  assert.equal(plus.labels[0], "Add photos");
+  assert.equal(plus.attrs.size, 48); assert.ok("rounded_full" in plus.attrs);
+  assert.equal(typeof plus.handlers.click, "function", "the + opens the file picker");
+  assert.equal(byId(d, "avatars-rule").text, "JPG or PNG, square, 128 to 1024 px, at most 500 KB.");
+  assert.equal(byId(d, "avatars-rule").text, PHOTO_RULE);
+  assert.equal(byId(d, "avatars-note").text, "Workers may get a different photo after a change.");
+  assert.equal(byId(d, "avatars-note").text, PHOTO_NOTE);
+  assert.equal(byId(d, "avatars-original").labels[0], "Back to the original photos");
+  assert.equal(text(byId(d, "avatars-original")), "Back to the original photos");
+  assert.equal(byId(d, "avatars-keep-one"), null, "ten photos: no reason to show");
+  // The heads stand out (ink, semibold 12.5), with a hairline and air between the parts; each Back to the original
+  // lives in its own part and the footer keeps only Cancel and Save.
+  for (const id of ["colours-section", "sounds-section", "avatars-section"]) {
+    assert.equal(byId(d, id).attrs.text_color, C.ink, `${id}: ink like the rows' text, not the quiet label grey`);
+    assert.ok("font_semibold" in byId(d, id).attrs, `${id}: semibold`);
+    assert.equal(byId(d, id).attrs.text_size, 12.5, `${id}: a touch larger than the rows`);
+  }
+  for (const id of ["part-line-sounds", "part-line-avatars"]) assert.ok(byId(d, id) && byId(d, id).attrs.h === 1 && byId(d, id).attrs.bg === C.line, `${id}: a hairline between parts`);
+  const all = ids(d);
+  assert.ok(all.indexOf("colours-section") < all.indexOf("appearance-reset") && all.indexOf("appearance-reset") < all.indexOf("part-line-sounds"), "Back to the original colours sits under the Colours part, before the line to Sounds");
+  assert.ok(all.indexOf("part-line-sounds") < all.indexOf("sounds-section") && all.indexOf("sounds-section") < all.indexOf("part-line-avatars") && all.indexOf("part-line-avatars") < all.indexOf("avatars-head"), "a line and air separate the three parts");
+  assert.ok(all.indexOf("avatars-head") < all.indexOf("avatar-bar") && all.indexOf("avatar-bar") < all.indexOf("avatars-rule"), "the heading row, then the photos, then the rule");
+  assert.deepEqual(byId(d, "appearance-buttons").kids.filter((k) => k.elId).map((k) => k.elId), ["appearance-cancel", "appearance-save"], "the footer keeps only Cancel and Save");
+  assert.equal(byId(byId(d, "appearance-buttons"), "appearance-reset"), null);
+  assert.equal(byId(byId(d, "appearance-buttons"), "avatars-original"), null);
+
+  // Remove photo 3: out of the draft at once; nothing is saved yet (no shared state, no list written).
+  await press(byId(d, "avatar-remove-2"), w.ctx);
+  d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS.filter((_p, i) => i !== 2));
+  assert.equal(byId(d, "avatar-row").kids.length, ORIGINAL_PHOTOS.length - 1, "nine photos in the scrolled row, the + still outside it");
+  assert.equal(byId(d, "avatar-remove-2").labels[0], "Remove photo 3", "the labels count from one again");
+  assert.ok(imgPaths(byId(d, "avatar-2"))[0].endsWith("/worker-4.jpg"), "photo 3 is now the fourth worker photo");
+  assert.equal(shared("meoworc.avatars"), null, "nothing is saved before Save");
+  assert.equal(w.state.sharedWrites?.some(([k]) => k === "meoworc.avatars") ?? false, false);
+
+  // The keyboard removes too: Enter and Space on the focused button.
+  byId(d, "avatar-remove-0").handlers.keyDown({ key: "enter" }, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS.filter((p) => p !== "worker-1" && p !== "worker-3"), "Enter on Remove photo 1 removes it");
+  byId(d, "avatar-remove-0").handlers.keyDown({ key: "space" }, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS.filter((p) => !["worker-1", "worker-2", "worker-3"].includes(p)), "Space too");
+  byId(d, "avatar-remove-0").handlers.keyDown({ key: "a" }, w.ctx.cx);
+  assert.equal(dialog.avatars.length, ORIGINAL_PHOTOS.length - 3, "other keys do nothing");
+
+  // One photo stays: the last one has no remove button, and the reason is said.
+  while (dialog.avatars.length > 1) dialog.removeAvatar(0, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars, [ORIGINAL_PHOTOS.at(-1)]);
+  assert.equal(byId(d, "avatar-remove-0"), null, "the last photo has no remove button");
+  assert.equal(byId(d, "avatars-keep-one").text, "At least one photo stays.");
+  assert.equal(byId(d, "avatars-keep-one").text, KEEP_ONE);
+  dialog.removeAvatar(0, w.ctx.cx);
+  assert.equal(dialog.avatars.length, 1, "the last photo cannot be removed");
+
+  // Back to the original photos: the ten of today, again a draft until Save.
+  await press(byId(d, "avatars-original"), w.ctx);
+  d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS);
+  assert.equal(byId(d, "avatars-keep-one"), null);
+  assert.equal(dialog.avatarScroll.last, 0, "Back to the original photos brings the row back to its start");
+  // While photos are being added, Remove, Cancel and Save wait.
+  dialog.avatarBusy = true;
+  const held = dialog.avatars.slice();
+  dialog.removeAvatar(0, w.ctx.cx);
+  assert.deepEqual(dialog.avatars, held, "Remove waits while photos are being added");
+  dialog.cancel(w.ctx.cx);
+  assert.equal(w.state.closes, undefined, "Cancel waits while photos are being added");
+  dialog.save(w.ctx.cx);
+  assert.equal(w.state.closes, undefined, "Save waits too");
+  dialog.avatarBusy = false;
+  // Cancel changes nothing: the draft goes, the saved list (none) stays.
+  await press(byId(d, "avatar-remove-0"), w.ctx);
+  await press(byId(d, "appearance-cancel"), w.ctx);
+  assert.equal(shared("meoworc.avatars"), null);
+});
+
+test("Appearance: a photo whose file cannot be drawn shows a neutral placeholder", async () => {
+  setLook({ dark: false, colours: null });
+  const own = ownName("0123456789abcdef", "jpg");
+  const w = world({ shared: { "meoworc.avatars": { photos: [own] } }, files: { "/app/settings.json": "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  const d = dialog.render(w.ctx.cx);
+  const fb = byId(d, "avatar-fallback-0");
+  assert.ok(fb && fb.attrs.bg === C.soft, "a soft circle stands behind the photo");
+  let mark = false; walk(fb, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/photo.svg")) mark = true; });
+  assert.ok(mark, "a neutral picture mark shows when the file is missing");
+  assert.ok(imgPaths(d).includes(`data/meoworc/avatars/${own}`), "the photo is still tried on top of it");
+  assert.equal(byId(d, "avatars-keep-one").text, KEEP_ONE, "one photo stays");
+});
+
+test("Appearance: choosing photos takes good files, refuses bad ones by name and reason, counts a picture once, at most 30; Save copies and sweeps, Cancel and a failed Save tidy fresh copies", async () => {
+  setLook({ dark: false, colours: null });
+  const app = mkdtempSync(join(tmpdir(), "bento avatar dlg ")), src = mkdtempSync(join(tmpdir(), "bento avatar src "));
+  const good = join(src, "pick one.jpg"), good2 = join(src, "pick two.jpg");
+  copyFileSync(join(modsDir, "icons/avatars/worker-5.jpg"), good);
+  copyFileSync(join(modsDir, "icons/avatars/worker-4.jpg"), good2);
+  const badPng = join(src, "photo.png"), badTxt = join(src, "notes.txt");
+  writeFileSync(badPng, png({ w: 2048 })); writeFileSync(badTxt, "just words");
+  const folder = join(app, "data/meoworc/avatars");
+  const w = world({ appHome: app, files: { [`${app}/settings.json`]: "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  // One choice with good files and bad ones mixed: the good ones are taken, the bad ones refused with name and reason.
+  w.state.pickSoundAnswers.push([good, badPng, good, badTxt, good2]);
+  await press(byId(dialog.render(w.ctx.cx), "avatars-add"), w.ctx);
+  assert.equal(w.state.soundPicks.at(-1).multiple, true, "the picker takes several at once");
+  let d = dialog.render(w.ctx.cx);
+  assert.deepEqual(dialog.avatars.slice(0, ORIGINAL_PHOTOS.length), ORIGINAL_PHOTOS, "the originals are still at the front");
+  assert.equal(dialog.avatars.length, ORIGINAL_PHOTOS.length + 2, "two good pictures added; the same picture twice is counted once");
+  const own = dialog.avatars.slice(ORIGINAL_PHOTOS.length);
+  assert.equal(own.length, 2); assert.notEqual(own[0], own[1]);
+  for (const o of own) { assert.match(o, /^meoworc-avatar-[0-9a-f]{16}\.jpg$/); assert.ok(existsSync(join(folder, o)), "our copy is in the app's data folder"); }
+  assert.equal(byId(d, "avatars-error-0").text, "photo.png is 2048 x 2048 px; the most is 1024.");
+  assert.equal(byId(d, "avatars-error-1").text, "notes.txt is not a JPG or PNG.");
+  assert.equal(byId(d, "avatars-error-2"), null);
+  assert.equal(imgPaths(byId(d, "avatar-11"))[0], `data/meoworc/avatars/${own[1]}`, "the row shows our copy");
+  assert.equal(dialog.avatarScroll.last, dialog.avatars.length - 1, "new photos are scrolled into view");
+  assert.equal(shared("meoworc.avatars"), null, "nothing is saved before Save");
+
+  // Cancel: the draft goes and copies made for it are tidied away; the saved list stays empty.
+  await press(byId(d, "appearance-cancel"), w.ctx);
+  assert.equal(shared("meoworc.avatars"), null);
+  assert.deepEqual(readdirSync(folder), [], "fresh copies made for the draft are removed on Cancel");
+
+  // Choose again, hide a built-in photo, Save: the list is saved, our copy stays, the shipped file is never deleted.
+  const dialog2 = new Appearance(w.ctx.cx); await w.ctx.settle();
+  w.state.pickSoundAnswers.push([good]);
+  await press(byId(dialog2.render(w.ctx.cx), "avatars-add"), w.ctx);
+  const ownFile = dialog2.avatars.at(-1);
+  d = dialog2.render(w.ctx.cx);
+  await press(byId(d, "avatar-remove-1"), w.ctx); // hide worker-2
+  assert.deepEqual(dialog2.avatars, [...ORIGINAL_PHOTOS.filter((p) => p !== "worker-2"), ownFile]);
+  await press(byId(dialog2.render(w.ctx.cx), "appearance-save"), w.ctx);
+  assert.deepEqual(shared("meoworc.avatars"), { photos: [...ORIGINAL_PHOTOS.filter((p) => p !== "worker-2"), ownFile] });
+  assert.ok(existsSync(join(folder, ownFile)), "the saved own copy stays");
+  assert.ok(existsSync(join(modsDir, "icons/avatars/worker-2.jpg")), "removing a built-in photo only hides it; the shipped file is never deleted");
+
+  // Follow at once: with only the own photo in the list, every worker row of the sidebar draws our copy, and its
+  // photo signature changes (which starts the redraw burst).
+  const dialog3 = new Appearance(w.ctx.cx); await w.ctx.settle();
+  for (let i = 0; i < ORIGINAL_PHOTOS.length - 1; i++) await press(byId(dialog3.render(w.ctx.cx), "avatar-remove-0"), w.ctx);
+  assert.deepEqual(dialog3.avatars, [ownFile], "the last photo stays");
+  await press(byId(dialog3.render(w.ctx.cx), "appearance-save"), w.ctx);
+  assert.deepEqual(shared("meoworc.avatars"), { photos: [ownFile] });
+  const sideTree = draw(w.sidebar, w.ctx);
+  assert.ok(imgPaths(sideTree).includes(`data/meoworc/avatars/${ownFile}`), "sidebar rows follow the saved list at once");
+  assert.ok(w.sidebar.photos.seen.includes(ownFile), "the photo signature changes, so the redraw burst starts");
+
+  // Removing an own photo deletes our copy only after a successful Save, and only when no longer used.
+  const dialog4 = new Appearance(w.ctx.cx); await w.ctx.settle();
+  assert.deepEqual(dialog4.avatars, [ownFile]);
+  await press(byId(dialog4.render(w.ctx.cx), "avatars-original"), w.ctx);
+  assert.ok(existsSync(join(folder, ownFile)), "not deleted before Save");
+  assert.deepEqual(shared("meoworc.avatars"), { photos: [ownFile] }, "nor the saved list");
+  await press(byId(dialog4.render(w.ctx.cx), "appearance-save"), w.ctx);
+  assert.deepEqual(shared("meoworc.avatars"), { photos: ORIGINAL_PHOTOS });
+  assert.equal(existsSync(join(folder, ownFile)), false, "our copy is swept after the successful Save");
+  assert.ok(existsSync(join(modsDir, "icons/avatars/worker-1.jpg")));
+
+  // A failed Save (settings.json is not JSON): the avatar list stays, only unsaved copies go.
+  const app2 = mkdtempSync(join(tmpdir(), "bento avatar fail ")), mp3 = join(src, "chime.mp3");
+  const f = Buffer.alloc(417); f[0] = 0xff; f[1] = 0xfb; f[2] = 0x90; writeFileSync(mp3, Buffer.concat([f, f, f]));
+  const w2 = world({ appHome: app2, files: { [`${app2}/settings.json`]: "{ nope" } });
+  const dlg5 = new Appearance(w2.ctx.cx); await w2.ctx.settle();
+  w2.state.pickSoundAnswers.push([good]);
+  await press(byId(dlg5.render(w2.ctx.cx), "avatars-add"), w2.ctx);
+  const fresh = dlg5.avatars.at(-1);
+  const folder2 = join(app2, "data/meoworc/avatars");
+  assert.ok(existsSync(join(folder2, fresh)));
+  dlg5.sound.done.choice = { kind: "own", file: { path: mp3, name: "chime.mp3" } };
+  await press(byId(dlg5.render(w2.ctx.cx), "appearance-save"), w2.ctx);
+  assert.equal(byId(dlg5.render(w2.ctx.cx), "appearance-error").text, "The sound could not be saved. Check settings.json and the app's folder and try again.");
+  assert.equal(shared("meoworc.avatars"), null, "a failed Save leaves the list as it was");
+  assert.deepEqual(readdirSync(folder2), [], "only copies that were in no saved list are tidied away");
+
+  // At most 30: with 29 photos, a choice of two adds one and says why the other does not fit; the + then rests.
+  const many = Array.from({ length: MAX_PHOTOS - 1 }, (_x, i) => ownName(i.toString(16).padStart(16, "0"), "jpg"));
+  const app3 = mkdtempSync(join(tmpdir(), "bento avatar max "));
+  const w3 = world({ appHome: app3, shared: { "meoworc.avatars": { photos: many } }, files: { [`${app3}/settings.json`]: "{}" } });
+  const dlg6 = new Appearance(w3.ctx.cx); await w3.ctx.settle();
+  w3.state.pickSoundAnswers.push([good, good2]);
+  await press(byId(dlg6.render(w3.ctx.cx), "avatars-add"), w3.ctx);
+  assert.equal(dlg6.avatars.length, MAX_PHOTOS);
+  assert.equal(byId(dlg6.render(w3.ctx.cx), "avatars-error-0").text, FULL_LIST);
+  d = dlg6.render(w3.ctx.cx);
+  assert.equal(byId(d, "avatar-row").kids.length, MAX_PHOTOS, "30 photos in the scrolled row");
+  assert.equal(byId(d, "avatar-bar").kids.at(-1).elId, "avatars-add", "the + stays at the right end outside it");
+  const fullPlus = byId(d, "avatars-add");
+  assert.equal(fullPlus.handlers.click, undefined, "the + rests at 30");
+  assert.equal(fullPlus.labels[0], FULL_LIST);
+  const picksBefore = w3.state.soundPicks?.length ?? 0;
+  dlg6.addPhotos(w3.ctx.cx);
+  await w3.ctx.settle();
+  assert.equal(w3.state.soundPicks?.length ?? 0, picksBefore, "pressing + at 30 opens no picker");
+});
+
+test("worker faces follow the saved photo list at once; a missing own photo shows the initials, never an empty circle", async () => {
+  const w = world({ files: { "/app/settings.json": "{}" } });
+  const own = ownName("0123456789abcdef", "jpg");
+  setShared("meoworc.avatars", { photos: [own] });
+  const program = { name: "OpenCode", icon: "icons/opencode.svg", tint: true };
+  const tree = face("term-t1", program, 48, { name: "Worker One" });
+  assert.ok(imgPaths(tree).includes(`data/meoworc/avatars/${own}`), "the photo is the person's own copy");
+  // The drawn initial is always underneath: a file that is missing (swept, or after an uninstall) shows the initials.
+  let letters = ""; walk(tree, (n) => { if (n.text && n.text.trim()) letters += n.text; });
+  assert.ok(letters.trim().length > 0, "an initial stands in when the picture cannot be drawn");
+  const labels = []; walk(tree, (n) => { if (n.labels?.length) labels.push(...n.labels); });
+  assert.ok(labels.includes("Worker One"), "screen readers get the name");
+  // The sidebar follows: with the own list its rows draw our copy; back to the original ten, the shipped ones.
+  let side = draw(w.sidebar, w.ctx);
+  assert.ok(imgPaths(side).some((p) => p.startsWith("data/meoworc/avatars/")), "the sidebar rows use the own copy");
+  const seenOwn = w.sidebar.photos.seen;
+  setShared("meoworc.avatars", { photos: ORIGINAL_PHOTOS.slice() });
+  side = draw(w.sidebar, w.ctx);
+  const imgs = imgPaths(side).filter((p) => p.includes("/avatars/"));
+  assert.ok(imgs.length > 0 && imgs.every((p) => p.startsWith("mods/meoworc/icons/avatars/")), "the original ten give the shipped photos");
+  assert.notEqual(w.sidebar.photos.seen, seenOwn, "the photo signature changes, so the redraw burst starts");
 });

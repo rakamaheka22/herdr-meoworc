@@ -1,14 +1,20 @@
 import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { shared } from "herdr";
 import { C } from "./palette.js";
 import { coordinator } from "./coordinator.js";
-import { faceOf, LEAD } from "./names.js";
+import { faceFrom, LEAD } from "./names.js";
+import { photoPath, photosFrom } from "./avatar-model.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { programIcon } from "./ui.js";
 
-/** The photo chosen for an address: a worker's worker-1..10.jpg chosen from its terminal address, always the
- *  same for that worker, or C.A.T's cat.jpg; null without an address. */
-export const photoOf = (address) => (address ? faceOf(address, coordinator()?.address) : null);
+/** The worker photos now: the person's list saved in Appearance, or the original ten. */
+export const workerPhotos = () => photosFrom(shared("meoworc.avatars"));
+
+/** The photo chosen for an address: one of the worker photos (the original ten, or the person's own), chosen from
+ *  its terminal address and always the same for that worker while the list stays the same, or C.A.T's cat.jpg;
+ *  null without an address. */
+export const photoOf = (address) => (address ? faceFrom(address, workerPhotos(), coordinator()?.address) : null);
 
 /** The small program icon in the corner, when there is room for it. */
 function programMark(program, size) {
@@ -29,10 +35,11 @@ export function coordinatorPicture(size, program = null) {
   return el.when(size >= 32 && Boolean(program?.icon), (e2) => e2.child(programMark(program, size)));
 }
 
-/** The picture of an agent: C.A.T's own picture over its initial; a worker's photo as in 1.1.0 (chosen from its
- *  terminal address, always the same for that worker) over a drawn initial, which stands in until the photo is
- *  drawn or if it cannot be; with its program's icon in the corner when there is room. Screen readers get the
- *  full name. `program` has `icon`, `tint` and often `name`. */
+/** The picture of an agent: C.A.T's own picture over its initial; a worker's photo (chosen from its terminal
+ *  address, always the same for that worker while the photo list stays the same) over a drawn initial, which
+ *  stands in until the photo is drawn or if it cannot be (a missing own photo shows the initial, never an empty
+ *  circle); with its program's icon in the corner when there is room. Screen readers get the full name.
+ *  `program` has `icon`, `tint` and often `name`. */
 export function face(address, program, size, { name = null, agent = null } = {}) {
   if (address && address === coordinator()?.address) return coordinatorPicture(size, program);
   const who = agent ?? (typeof program?.name === "string" && program.name ? program.name : null) ??
@@ -47,6 +54,6 @@ export function face(address, program, size, { name = null, agent = null } = {})
       .accessibility_label(String(shown ?? ""))
       .child(div().flex_none().child(letters)))
     .when(Boolean(photo), (el) => el.child(h_flex().absolute().inset_0().size(size)
-      .child(image(`mods/meoworc/icons/avatars/${photo}.jpg`).size(size).rounded_full())))
+      .child(image(photoPath(photo)).size(size).rounded_full())))
     .when(size >= 32 && Boolean(program?.icon), (el) => el.child(programMark(program, size)));
 }

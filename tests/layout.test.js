@@ -33,8 +33,31 @@ test("every part the layout asks for is one the mod has", () => {
   const parts = [...read("mods/meoworc/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
   const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
   const used = contents.filter((c) => c?.mod === "meoworc").map((c) => c.props.part);
-  assert.equal(used.length, 15);
+  assert.equal(used.length, 16);
   for (const part of used) assert.ok(parts.includes(part), part);
+});
+
+test("the side panel has no black frame: Files and Changes keep their dark card, Git draws its cards on the canvas", () => {
+  const all = nodes(layout());
+  const panel = all.find((n) => n.id === "panel"), files = all.find((n) => n.id === "files"), changes = all.find((n) => n.id === "changes"), git = all.find((n) => n.id === "git");
+  assert.deepEqual([panel.background, panel.padding, panel.radius], [undefined, undefined, undefined], "the column itself paints nothing");
+  for (const block of [files, changes]) {
+    assert.deepEqual([block.background, block.radius, block.padding], ["#1E1E1E", 22, [8, 8]], `${block.id} keeps the dark panel it had`);
+  }
+  assert.deepEqual([git.background, git.radius, git.padding], [undefined, undefined, undefined], "the Git block sits on the canvas");
+  assert.equal(git.content.props.part, "git");
+  assert.deepEqual(panel.children[0].children.map((c) => c.id), ["files", "changes", "git"]);
+});
+
+test("Git has the branch-graph icon and Changes a file with plus and minus; the other controls have icons too", () => {
+  const git = read("mods/meoworc/icons/git.svg"), changes = read("mods/meoworc/icons/changes.svg");
+  assert.notEqual(git, changes);
+  assert.equal((git.match(/<circle\b/g) ?? []).length, 3, "the branch graph's nodes");
+  assert.ok(git.includes("<path d=\"M7 8v8M17 11c0 3-4 3-8 5\"/>"), "a line with two nodes and a side branch");
+  assert.equal((changes.match(/<circle\b/g) ?? []).length, 0, "Changes is a file, not a graph");
+  assert.ok(changes.includes('M9 11.5h4M11 9.5v4') && changes.includes('M9 17h4'), "a file with a plus and a minus");
+  for (const name of ["chevron-left", "chevron-right", "wide", "narrow", "wrap", "copy"]) assert.ok(read(`mods/meoworc/icons/${name}.svg`).includes("<svg"), name);
+  assert.equal(existsSync(new URL("../mods/meoworc/icons/scroll.svg", import.meta.url)), false, "no second arrows icon for wrap: it uses the wrap-text icon");
 });
 
 test("no terminal of this machine is named in the layout", () =>

@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, keys, layout, panes, run, setShared, settings, spaces, window } from "herdr";
+import { agents, checking, keys, layout, panes, run, setShared, spaces, window } from "herdr";
 import { C } from "./palette.js";
 import { paneName, shortcut } from "./model.js";
 import { crewRows } from "./crew.js";
@@ -14,7 +14,7 @@ import { LEAD_TITLE, PAGES } from "./names.js";
 import { face, photoOf } from "./avatar.js";
 import { photoSignature, Redraws } from "./photos.js";
 import { previewOpen, togglePreview } from "./preview.js";
-import { findNode, icon, page, stop } from "./ui.js";
+import { findNode, icon, page, scriptPx, stop } from "./ui.js";
 import { findServices, syncSprint } from "./services.js";
 import { autoOpen } from "./setup-model.js";
 import { openSetup, sweepDrafts } from "./setup.js";
@@ -53,7 +53,7 @@ export class TopBar {
   /** Hides the Activity card when the pages are narrow. Runs only when the line is crossed. */
   resized(width, preview = previewOpen()) {
     this.width = width;
-    const wide = width / (settings().zoom ?? 1) - (preview ? PREVIEW : 0) >= ACTIVITY_NEEDS;
+    const wide = scriptPx(width) - (preview ? PREVIEW : 0) >= ACTIVITY_NEEDS;
     if (wide === this.wide || checking()) return;
     this.wide = wide;
     run(wide ? "layout.show" : "layout.hide", { id: "card-activity" });
@@ -117,7 +117,7 @@ export class TopBar {
         .when(Boolean(task || branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)
           .when(Boolean(task), (el) => el.child(div().min_w(0).truncate().text_color(C.charcoal).child(task ?? "")))
           .when(Boolean(branch), (el) => el.child(icon("branch", 13, C.label)).child(div().min_w(0).truncate().child(branch ?? ""))))))
-      .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")))
+      .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")).when(Boolean(terminal), (el2) => el2.child(this.panelButton("git", "Git"))))
       .child(this.search()).child(this.preview())
       // Where the system draws no window buttons (Windows, Linux), the top bar draws them.
       .children(windowButtons(w).map((b) => this.round(b.id, b.label, b.icon, { onClick: () => run(b.action) })));

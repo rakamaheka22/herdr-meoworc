@@ -3,21 +3,15 @@
 // set what it plays. The mod's own file access is sandboxed, so the checking and copying is done by the small
 // Python helper sounds.py (run like keys.py, a path always an argument), on Windows too.
 import { appHome, checking, pickFiles, playSound, readTextFile, writeTextFile } from "herdr";
-import { runPython, slash } from "./platform.js";
 import { editSounds } from "./settings-file.js";
+import { runHelper, sweepCopies } from "./own-copies.js";
 import {
   READ_ERROR, SAVE_ERROR, baseName, problemSentence, relativeToHome, resolveSound, soundFolder,
 } from "./sounds-model.js";
 
 const ROLES = ["blocked", "done"];
 const settingsPath = () => `${appHome()}/settings.json`;
-const script = () => slash(`${appHome()}/mods/meoworc/sounds.py`);
-
-/** Runs one sounds.py command; its stdout is JSON. */
-async function helper(...args) {
-  const r = await runPython([script(), ...args.map((a) => slash(a))], { timeout: 30_000 });
-  return JSON.parse(r.stdout);
-}
+const helper = (...args) => runHelper("sounds.py", ...args);
 
 /** The sounds keys from settings.json text: each a string or null, and whether sounds are on (enabled !== false). */
 function parseSounds(text) {
@@ -119,6 +113,6 @@ export async function saveSounds(drafts) {
     return { ok: false, error: SAVE_ERROR };
   }
   // Sweeping old copies happens only after a successful write, from the text just written.
-  await helper("prune", folder, ...keepNames(parseSounds(newText), home)).catch(() => {});
+  await sweepCopies("sounds.py", folder, keepNames(parseSounds(newText), home));
   return { ok: true };
 }

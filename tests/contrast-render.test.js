@@ -93,6 +93,7 @@ export class InputState {
   focus() {}
 }
 export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const ScrollHandle = { new: () => ({ last: null, calls: [], scroll_to_item(i) { this.last = i; this.calls.push(i); }, release() { return true; } }) };
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
 export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: (_k, text) => { const el = __el("textview"); el.text = String(text ?? ""); return el; } };
@@ -493,6 +494,7 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     assert.ok(findById(dlgTree, "appearance-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
     assert.ok(findById(dlgTree, "sound-blocked") && findById(dlgTree, "sound-done") && findById(dlgTree, "sounds-note") && findById(dlgTree, "sounds-off"));
     assert.ok(findById(dlgTree, "sound-done-error") && findById(dlgTree, "sound-blocked-missing"));
+    assert.ok(findById(dlgTree, "avatars-section") && findById(dlgTree, "avatar-row") && findById(dlgTree, "avatars-add") && findById(dlgTree, "avatars-rule") && findById(dlgTree, "avatars-note") && findById(dlgTree, "avatars-original") && findById(dlgTree, "avatar-remove-0"), "the Worker photos part is drawn");
     const body = findById(dlgTree, "appearance-body");
     assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
     // In a narrow dialog the example moves under the colours; its colours still pass the same check.
@@ -500,6 +502,14 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     const narrowTree = dlg.render(w.ctx.cx);
     problems.push(...audit(narrowTree, C.surface, `appearance narrow ${name}`, optsFor(name)));
     assert.ok(findById(narrowTree, "appearance-dialog") && findById(narrowTree, "example-link"));
+    // One photo left: the reason it has no remove button is drawn and reaches 4.5:1 too.
+    w.state.shared["meoworc.avatars"] = { photos: ["worker-3"] };
+    const one = new mods.appearance.Appearance(w.ctx.cx);
+    await w.ctx.settle();
+    const oneTree = one.render(w.ctx.cx);
+    problems.push(...audit(oneTree, C.surface, `appearance one photo ${name}`, optsFor(name)));
+    assert.ok(findById(oneTree, "avatars-keep-one") && !findById(oneTree, "avatar-remove-0"), "the last photo has no remove button, and says why");
+    delete w.state.shared["meoworc.avatars"];
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
@@ -642,7 +652,7 @@ test("TopBar, PaneHeader and Preview contrast in light and dark, original and ow
       const tree = top.render(w.ctx.cx);
       problems.push(...audit(tree, canvasFor(dark), `topbar ${page} ${name}`, optsFor(name)), ...marks(tree, canvasFor(dark), `topbar ${page} ${name}`, optsFor(name)));
       assert.ok(findById(tree, "topbar") && findById(tree, "search") && findById(tree, "preview-button"), `topbar ${page} ${name}: top bar drawn`);
-      if (page === "work") assert.ok(findById(tree, "panel-files") && findById(tree, "panel-changes"), "work top bar has Files and Changes");
+      if (page === "work") assert.ok(findById(tree, "panel-files") && findById(tree, "panel-changes") && findById(tree, "panel-git"), "work top bar has Files, Changes and Git");
     }
     // TopBar on Windows draws the three window buttons itself, in the look's colours.
     {
@@ -1209,4 +1219,25 @@ test("Windows parts follow the look: platform.js's sentences and links contrast 
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
+});
+
+
+test("the Git button shows whenever a worker's terminal is open, agent or plain shell, and not for a mod pane", async () => {
+  const w = world({ setup: { jira: true, slack: true } });
+  w.state.page = "work";
+  w.state.keys = [];
+  w.state.spaces[0].tabs[0].active = true;
+  // A plain shell: a terminal, not an agent.
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: "term-plain", title: "zsh", cwd: "/code/web", focused: true, program: { name: "zsh", key: "shell", shell: true, icon: "icons/terminal.svg", tint: true } }];
+  const top = new mods.topbar.TopBar(w.ctx.cx);
+  await w.ctx.settle();
+  assert.ok(findById(top.render(w.ctx.cx), "panel-git"), "a plain shell has the Git button");
+  // An agent (Claude Code).
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: "term-agent", title: "claude", cwd: "/code/web", focused: true, program: { name: "claude", key: "claude", agent: true, icon: "icons/agents.svg", tint: true, name: "Claude Code" } }];
+  w.state.agents = [agent("term-agent", { pane: "p1", status: "working" })];
+  assert.ok(findById(top.render(w.ctx.cx), "panel-git"), "an agent has the Git button");
+  // A mod pane: no terminal to belong to a worker.
+  w.state.agents = [];
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: null, mod: "meoworc", title: "Meoworc", cwd: null, focused: true }];
+  assert.equal(findById(top.render(w.ctx.cx), "panel-git"), null, "no worker terminal, no Git button");
 });

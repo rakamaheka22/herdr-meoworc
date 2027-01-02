@@ -60,7 +60,8 @@ if [ "${1:-}" = --uninstall ]; then
   fi
   echo "Removed Meoworc and its saved Statistics numbers. Herdr's shared.json still holds its daily totals (numbers only)
 and where the coordinator's folder is. That folder and its notes were left as they are.
-Sounds chosen in Appearance stay in $home/sounds, since settings.json still names them."
+Sounds chosen in Appearance stay in $home/sounds, since settings.json still names them.
+Worker photos chosen in Appearance went with the app's data folder; the shipped ten stay."
   [ -z "$words" ] || printf '%s\n' "$words"
   exit 0
 fi

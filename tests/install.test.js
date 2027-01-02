@@ -115,7 +115,7 @@ test("the coordinator's files arrive, and uninstall leaves the notes in the vaul
   mkdirSync(vault);
   const installed = run(home);
   assert.equal(installed.status, 0, installed.stderr);
-  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js", "icons/avatars/cat.jpg", ...Array.from({ length: 10 }, (_x, i) => `icons/avatars/worker-${i + 1}.jpg`)]) assert.ok(existsSync(join(mod, f)), f);
+  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "icons/git.svg", "icons/copy.svg", "icons/chevron-left.svg", "icons/chevron-right.svg", "icons/wide.svg", "icons/narrow.svg", "icons/wrap.svg", "git.js", "git-model.js", "git-panel.js", "usage.py", "avatars.py", "copies.py", "prices.json", "stats.js", "icons/avatars/cat.jpg", ...Array.from({ length: 10 }, (_x, i) => `icons/avatars/worker-${i + 1}.jpg`)]) assert.ok(existsSync(join(mod, f)), f);
   const init = sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]);
   assert.equal(init.status, 0, `harness.sh init exited ${init.status}: ${init.stderr || init.stdout}`);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
@@ -168,17 +168,22 @@ test("fails clearly without a Herdr folder, and on an unknown option", () => {
   assert.equal(run(herdrHome(), ["--force"]).status, 1);
 });
 
-test("uninstall leaves the sounds chosen in Appearance in the app's folder and says where they are", () => {
+test("uninstall leaves the sounds chosen in Appearance in the app's folder and says where they are; chosen worker photos go with the app's data", () => {
   const home = herdrHome();
   run(home);
   mkdirSync(join(home, "sounds"), { recursive: true });
   const own = join(home, "sounds", "meoworc-needs-you-0123abcd.mp3");
   writeFileSync(own, "MP3");
+  mkdirSync(join(home, "data/meoworc/avatars"), { recursive: true });
+  writeFileSync(join(home, "data/meoworc/avatars/meoworc-avatar-0123456789abcdef.jpg"), "JPG");
   const r = run(home, ["--uninstall"]);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(readFileSync(own, "utf8") === "MP3", "the chosen sounds stay, since settings.json still names them");
   assert.match(r.stdout, /sounds/);
   assert.match(r.stdout, /settings\.json/);
+  assert.ok(!existsSync(join(home, "data/meoworc")), "chosen worker photos go with the app's data folder");
+  assert.match(r.stdout, /Worker photos chose/i);
+  assert.match(r.stdout, /shipped ten stay/);
 });
 
 test("uninstall says that the saved numbers go too", () => {

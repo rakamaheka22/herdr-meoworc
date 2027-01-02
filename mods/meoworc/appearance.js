@@ -1,14 +1,19 @@
 // The Appearance dialog: Colours (the person's own Main, Second and Links colours, kept in shared state
-// meoworc.colours) and Sounds (Herdr's own attention sounds, settings.json `sounds.blocked` / `sounds.done`).
-// Colours preview live and Cancel restores them; sounds change nothing until Save. Herdr plays the sounds.
-import { div } from "gpui-kit";
-import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { checking, closeOverlay, props, setShared, settings } from "herdr";
+// meoworc.colours), Sounds (Herdr's own attention sounds, settings.json `sounds.blocked` / `sounds.done`) and
+// Worker photos (the original ten and the person's own, kept in shared state meoworc.avatars, with our copies in
+// <app home>/data/meoworc/avatars). Colours preview live and Cancel restores them; sounds and photos change
+// nothing until Save. Herdr plays the sounds.
+import { div, image } from "gpui-kit";
+import { h_flex, Input, InputState, ScrollHandle, v_flex } from "gpui-base";
+import { checking, closeOverlay, props, setShared } from "herdr";
 import { C, ORIGINAL, inkOnColour, isDark, linkColours, originalLink, ownColour, ownColours, setLook } from "./palette.js";
 import { savedColours } from "./look.js";
-import { button, pill } from "./ui.js";
+import { button, icon, pill, scriptPx, stop } from "./ui.js";
 import { MISSING_NOTE, PLAY_ERROR, SAVE_ERROR, SOUND_ROLES, baseName } from "./sounds-model.js";
 import { chooseSound, playOne, readSounds, saveSounds } from "./sounds.js";
+import { ORIGINAL_PHOTOS } from "./names.js";
+import { FULL_LIST, KEEP_ONE, MAX_PHOTOS, PHOTO_NOTE, PHOTO_RULE, photoPath } from "./avatar-model.js";
+import { choosePhotos, dropDraftCopies, saveAvatars, savedPhotos, sweepAvatars } from "./avatars.js";
 
 /** The size the dialog's rows fit in at normal size; a smaller window shows less and the body scrolls. */
 export const APPEARANCE_HEIGHT = 570;
@@ -24,7 +29,7 @@ export const APPEARANCE_SAFE_WIDTH = 420;
  *  share module state). Size is what Herdr reports, in zoomed px, as topbar.resized reads it. */
 let windowWidth = null;
 export const rememberWindow = (size) => {
-  const width = Number(size?.width);
+  const width = scriptPx(size?.width);
   windowWidth = Number.isFinite(width) && width > 0 ? width : null;
 };
 export const windowWidthNow = () => windowWidth;
@@ -54,23 +59,73 @@ export class Appearance {
     this.saved = { enabled: true, loaded: false, blocked: null, done: null };
     this.saveError = null;
     this.busy = false;
-    this.width = null; // the dialog's own width in window px (zoom included), from its last layout; null until reported
+    this.width = null; // the dialog's own width in script px (window px divided by the zoom), from its last layout; null until reported
+    // The worker photos as a draft: built-in names and our own copies (meoworc-avatar-<hash>.jpg|png). Nothing
+    // changes until Save; removing a photo here only takes it out of this list.
+    this.avatars = savedPhotos();
+    this.avatarErrors = [];
+    this.avatarBusy = false;
+    // Focus handles for the remove buttons, made here (not in render): one per place in the row, at most 30.
+    this.removeFocuses = typeof cx.focus_handle === "function" ? Array.from({ length: MAX_PHOTOS }, () => cx.focus_handle()) : [];
+    // Keeps the photo row's scroll position so new photos can be brought into view.
+    this.avatarScroll = typeof ScrollHandle?.new === "function" ? ScrollHandle.new() : null;
     if (checking()) this.saved = { ...this.saved, loaded: true }; // herdr-app check reads nothing and runs nothing
-    else cx.spawn(async (cx) => {
+    else {
+      cx.spawn(async (cx) => {
+        try {
+          const s = await readSounds();
+          this.saved = { ...s, loaded: true };
+        } catch { this.saved = { ...this.saved, loaded: true }; }
+        cx.notify();
+      });
+      // Copies left over from a dialog closed without Cancel or Save are tidied now, keeping the saved list.
+      cx.spawn(async () => { await sweepAvatars(savedPhotos()); }, { owner: null });
+    }
+  }
+
+  /** Takes the photo at `index` out of the draft; the last one stays. */
+  removeAvatar(index, cx) {
+    if (this.busy || this.avatarBusy || this.avatars.length <= 1) return;
+    this.avatars = this.avatars.filter((_p, i) => i !== index);
+    cx.notify();
+  }
+
+  /** Back to the original photos: the ten of today, as a draft until Save. */
+  resetPhotos(cx) {
+    if (this.busy || this.avatarBusy) return;
+    this.avatars = ORIGINAL_PHOTOS.slice();
+    this.avatarErrors = [];
+    this.avatarScroll?.scroll_to_item?.(0);
+    cx.notify();
+  }
+
+  /** Opens the picker for any number of photos; good ones join the draft, refused ones are listed by name. */
+  addPhotos(cx) {
+    if (this.busy || this.avatarBusy || this.avatars.length >= MAX_PHOTOS) return;
+    this.avatarBusy = true;
+    cx.spawn(async (cx) => {
       try {
-        const s = await readSounds();
-        this.saved = { ...s, loaded: true };
-      } catch { this.saved = { ...this.saved, loaded: true }; }
-      cx.notify();
+        const res = await choosePhotos(this.avatars);
+        if (!res.cancelled) {
+          const next = this.avatars.slice();
+          let appended = 0;
+          for (const file of res.added) if (!next.includes(file) && next.length < MAX_PHOTOS) { next.push(file); appended++; }
+          this.avatars = next;
+          this.avatarErrors = res.errors;
+          // Bring the new photos into view: the row sits to their end.
+          if (appended) this.avatarScroll?.scroll_to_item?.(next.length - 1);
+        }
+      } finally {
+        this.avatarBusy = false;
+        cx.notify();
+      }
     });
   }
 
-  /** Whether the example fits beside the colour rows at a measured width. The width Herdr reports is in
-   *  window px, zoom included, so the zoom is taken out before it is compared. Until a width is known the
-   *  example stacks, as with the safe 420-px dialog. */
+  /** Whether the example fits beside the colour rows at a measured width (already script px, divided from the
+   *  window px Herdr reported). Until a width is known the example stacks, as with the safe 420-px dialog. */
   besideAt(width = this.width) {
-    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
-    return width != null && width / zoom >= APPEARANCE_STACK_BELOW;
+    return width != null && width >= APPEARANCE_STACK_BELOW;
   }
 
   /** What the inputs mean right now: valid #RRGGBB, else the original for that colour. */
@@ -85,9 +140,11 @@ export class Appearance {
     this.preview(); cx.notify();
   }
 
-  cancel() {
-    if (this.busy) return; // a Save under way finishes; Cancel waits, as a second Save does
-    setLook({ dark: isDark(), colours: savedColours() }); // the example's preview is dropped; no sound changes
+  cancel(cx = null) {
+    if (this.busy || this.avatarBusy) return; // a Save or a choice of photos under way finishes; Cancel waits, as a second Save does
+    setLook({ dark: isDark(), colours: savedColours() }); // the example's preview is dropped; no sound or photo change
+    // Copies made for the draft that are in no saved list go; saved photos stay.
+    if (cx) cx.spawn(async () => { await dropDraftCopies(); }, { owner: null }); else dropDraftCopies().catch(() => {});
     closeOverlay(props().overlay);
   }
 
@@ -123,9 +180,10 @@ export class Appearance {
     cx.notify();
   }
 
-  /** Copies the chosen sounds, writes settings.json, then saves the colours. A failed Save changes nothing. */
+  /** Copies the chosen sounds, writes settings.json, saves the worker photos and then the colours. A failed Save
+   *  changes nothing of the old settings or lists; copies made for the draft that are in no saved list go. */
   save(cx) {
-    if (this.busy) return;
+    if (this.busy || this.avatarBusy) return;
     this.busy = true; this.saveError = null;
     cx.spawn(async (cx) => {
       const drafts = {};
@@ -135,7 +193,13 @@ export class Appearance {
       }
       let res;
       try { res = await saveSounds(drafts); } catch { res = { ok: false, error: SAVE_ERROR }; }
-      if (!res.ok) { this.busy = false; this.saveError = res.error; cx.notify(); return; }
+      if (!res.ok) {
+        this.busy = false; this.saveError = res.error;
+        dropDraftCopies().catch(() => {}); // no saved list changed: only unsaved copies go
+        cx.notify(); return;
+      }
+      const av = await saveAvatars(this.avatars);
+      if (!av.ok) { this.busy = false; this.saveError = av.error; dropDraftCopies().catch(() => {}); cx.notify(); return; }
       const link = stored(this.hex.link.value()), own = { main: stored(this.hex.main.value()), second: stored(this.hex.second.value()), link: link && link !== originalLink() ? link : null };
       setShared("meoworc.colours", own);
       setLook({ dark: isDark(), colours: own });
@@ -189,6 +253,43 @@ export class Appearance {
         .when(shown.own, (el) => el.child(button(`sound-${role}-original`, "Original", { onClick: (_e, cx) => this.original(role, cx) }))));
   }
 
+  /** One photo of the row: round, about 48 px, with its own remove button unless it is the last one. */
+  avatarCell(photo, i, cx) {
+    const removable = this.avatars.length > 1;
+    return v_flex().id(`avatar-${i}`).flex_none().items_center().gap(4).accessibility_label(`Photo ${i + 1}`)
+      // A soft circle with a picture mark stands in until the photo is drawn, or when its file is missing.
+      .child(h_flex().relative().size(48).flex_none().rounded_full()
+        .child(h_flex().id(`avatar-fallback-${i}`).size(48).rounded_full().bg(C.soft).items_center().justify_center().child(icon("photo", 20, C.label)))
+        .child(h_flex().absolute().inset_0().size(48).child(image(photoPath(photo)).size(48).rounded_full())))
+      .when(removable, (el) => el.child(h_flex().id(`avatar-remove-${i}`).size(20).flex_none().items_center().justify_center().rounded_full().bg(C.soft).cursor_pointer()
+        .hover((s) => s.bg(C.line)).tab_index(0).when(Boolean(this.removeFocuses[i]), (el) => el.track_focus(this.removeFocuses[i]))
+        .accessibility_label(`Remove photo ${i + 1}`).tooltip(`Remove photo ${i + 1}`)
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => this.removeAvatar(i, cx))
+        .on_key_down((e, cx) => { if (["enter", "space", " "].includes(e.key)) { this.removeAvatar(i, cx); cx.stop_propagation(); } })
+        .child(icon("close", 11, C.ink))));
+  }
+
+  /** The round "+" at the end of the row: adds photos through the file picker; rests when 30 are there. */
+  addPhotoCell() {
+    const full = this.avatars.length >= MAX_PHOTOS;
+    return h_flex().id("avatars-add").size(48).flex_none().items_center().justify_center().rounded_full().bg(C.soft)
+      .when(!full, (el) => el.cursor_pointer().hover((s) => s.bg(C.line)).on_mouse_down("left", stop).on_click((_e, cx) => this.addPhotos(cx)))
+      .when(full, (el) => el.opacity(0.45))
+      .accessibility_label(full ? FULL_LIST : "Add photos").tooltip(full ? FULL_LIST : "Add photos")
+      .child(icon("plus", 18, C.ink));
+  }
+
+  /** A part's heading: semibold ink at 12.5, so Colours, Sounds and Worker photos stand out quietly. */
+  partHead(id, label) {
+    return div().id(id).flex_none().text_size(12.5).font_semibold().text_color(C.ink).child(label);
+  }
+
+  /** A hairline between two parts, with the body's gap around it: one sees that more follows below. */
+  partLine(id) {
+    return div().id(id).flex_none().h(1).w_full().bg(C.line);
+  }
+
   render(cx) {
     const c = this.draft(), link = linkColours(c.link);
     const beside = this.besideAt();
@@ -201,14 +302,14 @@ export class Appearance {
       // every layout pass: a redraw reports the same width again and changes nothing.
       .on_size_change(({ width }, cx) => {
         const was = this.besideAt();
-        this.width = width;
+        this.width = scriptPx(width);
         if (this.besideAt() !== was) cx.notify();
       })
       .child(div().id("appearance-title").flex_none().text_size(18).font_semibold().child("Appearance"))
       // The rows scroll inside the dialog when the window is short; the buttons stay below. The bar shows
       // whenever scrolling is possible, so a cut row looks like scrolling and not like a broken box.
       .child(v_flex().id("appearance-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("always")
-        .child(div().id("colours-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Colours"))
+        .child(this.partHead("colours-section", "Colours"))
         // Wide: the example stands beside the colours, which keeps the dialog short. Narrow: it goes under them
         // and takes the width, so the six swatches and the box are never squeezed against it.
         .when(beside, (el) => el.child(h_flex().flex_none().gap(16).items_start()
@@ -217,14 +318,32 @@ export class Appearance {
         .when(!beside, (el) => el.child(v_flex().flex_none().w_full().gap(12)
           .child(colourRows(false))
           .child(this.example(c, link, false))))
-        .child(div().id("sounds-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Sounds"))
+        // Back to the original colours sits under the Colours part; the footer keeps only Cancel and Save.
+        .child(h_flex().flex_none().gap(8).items_center()
+          .child(pill("appearance-reset", "Back to the original colours", { bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => this.reset(cx) })))
+        .child(this.partLine("part-line-sounds"))
+        .child(this.partHead("sounds-section", "Sounds"))
         .child(div().id("sounds-note").flex_none().text_size(11.5).text_color(C.label).child("Sounds are a Herdr setting for all of Herdr, not only this layout."))
         .when(this.saved.enabled === false, (el) => el.child(div().id("sounds-off").flex_none().text_size(11.5).text_color(C.label)
           .child("Sounds are off in Herdr. Turn them on in Herdr's Settings > Alerts.")))
         .children(SOUND_ROLES.map(([role, label]) => this.soundRow(role, label, cx)))
+        .child(this.partLine("part-line-avatars"))
+        // The photos' heading and its Back to the original photos on one line; the + stays outside the scrolled row.
+        .child(h_flex().id("avatars-head").flex_none().gap(8).items_center()
+          .child(div().id("avatars-section").flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(C.ink).child("Worker photos"))
+          .child(h_flex().flex_none().child(pill("avatars-original", "Back to the original photos", { bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => this.resetPhotos(cx) }))))
+        .child(h_flex().id("avatar-bar").flex_none().gap(8).items_start()
+          .child(h_flex().id("avatar-row").flex_1().min_w(0).gap(8).items_start().overflow_x_scroll()
+            .when(Boolean(this.avatarScroll), (el) => el.track_scroll(this.avatarScroll))
+            .children(this.avatars.map((photo, i) => this.avatarCell(photo, i, cx))))
+          .child(this.addPhotoCell()))
+        .child(div().id("avatars-rule").flex_none().text_size(11.5).text_color(C.label).child(PHOTO_RULE))
+        .child(div().id("avatars-note").flex_none().text_size(11.5).text_color(C.label).child(PHOTO_NOTE))
+        .when(this.avatars.length === 1, (el) => el.child(div().id("avatars-keep-one").flex_none().text_size(11.5).text_color(C.label).child(KEEP_ONE)))
+        .children(this.avatarErrors.map((text, i) => div().id(`avatars-error-${i}`).flex_none().text_size(11.5).text_color(C.ink).child(text)))
         .when(Boolean(this.saveError), (el) => el.child(div().id("appearance-error").flex_none().text_size(11.5).text_color(C.ink).child(this.saveError))))
-      .child(h_flex().flex_none().gap(8).items_center()
-        .child(pill("appearance-reset", "Back to the original colours", { bg: C.soft, fg: C.ink, height: 34, onClick: (_e, cx) => this.reset(cx) }))
+      // The footer keeps only Cancel and Save.
+      .child(h_flex().id("appearance-buttons").flex_none().gap(8).items_center()
         .child(div().flex_1())
         .child(pill("appearance-cancel", "Cancel", { bg: C.soft, fg: C.ink, height: 34, onClick: (_e, cx) => this.cancel(cx) }))
         .child(pill("appearance-save", "Save", { bg: C.primary, fg: C.primaryFg, hover: C.primaryHover, height: 34, onClick: (_e, cx) => this.save(cx) })));
