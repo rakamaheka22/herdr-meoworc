@@ -1,2 +1,2 @@
 // The version of Meoworc, also written in package.json (a test keeps the two the same).
-export const VERSION = "1.4.0";
+export const VERSION = "1.5.0";

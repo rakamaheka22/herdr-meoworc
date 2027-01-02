@@ -171,7 +171,7 @@ file pickers, downloads and the browser's own tools are missing: the arrow opens
 
 The preview is adapted from [Over9k](https://github.com/herunan/herdr-over9k) (MIT, see `mods/meoworc/LICENSE-over9k.txt`).
 
-## Git panel (reading)
+## Git panel
 
 The round **Git** button beside Changes in the top bar of Work opens the third block of the side panel, 368 px wide
 (the layout allows up to 900 px, and dragging its edge stays free). The button shows whenever a worker's terminal is
@@ -264,10 +264,13 @@ What it shows:
 - **Stashes:** each stash with its message, branch, age and file count, a **Stash changes** form (optional message;
   **Include untracked files**, a visible checkbox, on at first — ignored files are never taken) and **Pop** per
   stash. Choosing a stash shows its files as for a commit (tracked changes and untracked files), and a file's
-  changes with the same view. Pop applies the stash by its commit id (`git stash apply <id>`), then reads the list
-  again and drops only the entry with exactly that id; if another git command shifted the numbers in between and
-  git dropped a different entry, that one is put back at once with `git stash store` and its message, and the panel
-  says so; if nothing with the id is left, nothing is dropped. On a conflict or a doubt the stash is kept, the
+  changes with the same view. Pop applies the stash by its commit id (`git stash apply <id>`), checks the fresh
+  number once more directly before the drop, and reads the id of what git dropped by its form (one full 40 or 64
+  hex id) in any language. Equal to the chosen stash, it is done; another entry dropped by a race is put back at
+  once with `git stash store` and its message, and the panel says so. Without an id in the output it compares the
+  lists before and after; if the chosen stash is still listed it says another stash may have been dropped (for
+  example one pushed just before the drop) and how to find it (`git fsck --unreachable --no-reflogs`, then
+  `git stash store <id>`), instead of claiming nothing happened. On a conflict or a doubt the stash is kept, the
   files in conflict are named, and an untracked file that would be overwritten is git's refusal in plain words with
   the stash kept. Only conflicted files with no stash to make is refused as "resolve the conflicts first", never
   "nothing to stash".
@@ -328,8 +331,7 @@ has the branch (each **Check again** reads the remote again) or the person press
 what is not yet known. Unlocking is worded honestly: a hook, filter or SSH of the timed-out command may still be
 running. The lock, the timeout entry and questions are keyed by the repository root git resolves (a symlink, a
 subfolder or another case of the path is the same repository); a timed-out repository that disappears is forgotten
-on the next check. Other failures give one plain sentence — lock file (any `.lock`, with its
-path), merge/rebase/cherry-pick/revert/bisect/git am under way with conflicted files counted, uncommitted changes
+on the next check. Other failures give one plain sentence — lock file (found by git, with its path), merge/rebase/cherry-pick/revert/bisect/git am under way with conflicted files counted, uncommitted changes
 or an untracked file that would be overwritten, a diverged pull, a stash pop conflict with the conflicted files
 named and the stash kept, a missing stash or branch, no upstream or a gone one, a rejected non-fast-forward push,
 a branch open in another worktree, a hook that stopped it, a signing failure, no sign-in or a refused one, an
