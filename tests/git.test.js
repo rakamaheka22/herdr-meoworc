@@ -1187,3 +1187,46 @@ test("stashes: pop by commit id with two stashes, a conflict keeps the stash and
   assert.equal(readFileSync(join(other, "u.txt"), "utf8"), "mine now\n", "the untracked file is untouched");
   assert.equal((await stashes(other)).stashes.length, 1, "the stash is kept");
 });
+
+test("writes run the person's own filters too (Git LFS works), unlike reading", async () => {
+  const repo = newRepo("filter write");
+  commit(repo, [[".gitattributes", "f.txt filter=mark\n"], ["f.txt", "one\n"]], "base");
+  git(repo, ["config", "filter.mark.clean", "cat"]);
+  git(repo, ["config", "filter.mark.smudge", "echo ran >> filter-ran.txt; cat"]);
+  git(repo, ["checkout", "-q", "-b", "other"]);
+  commit(repo, [["f.txt", "two\n"]], "two");
+  git(repo, ["checkout", "-q", "main"]);
+  const marker = join(repo, "filter-ran.txt");
+  rmSync(marker, { force: true });
+  // Reading clears the filter drivers: none of it runs the person's filter.
+  const p = await probe(repo);
+  await fileDiff(repo, { path: "f.txt" });
+  await commitFiles(repo, p.head, {});
+  assert.equal(existsSync(marker), false, "reading runs no filter");
+  // Switching branches checks files out; the person's own smudge filter runs for the write.
+  const sw = await switchBranch(repo, { kind: "local", name: "other" });
+  assert.equal(sw.ok, true, sw.sentence);
+  assert.equal(existsSync(marker), true, "the person's smudge filter ran for the write");
+  assert.equal(readFileSync(join(repo, "f.txt"), "utf8"), "two\n");
+});
+
+test("a hook that asks for input ends at the time limit, leaving the remote untouched", async () => {
+  const bare = bareRemote("hook hang");
+  const repo = newRepo("hook hang");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  const hook = join(repo, ".git", "hooks", "pre-push");
+  writeFileSync(hook, "#!/bin/sh\nwhile :; do :; done\n");
+  chmodSync(hook, 0o755);
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  const started = Date.now();
+  const r = await pushBranch(plan, { timeout: 900 });
+  const took = Date.now() - started;
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, "timeout");
+  assert.match(r.sentence, /took too long and was stopped/i);
+  assert.match(r.sentence, /local repository is unchanged; the remote may or may not/);
+  assert.ok(took >= 700 && took < 5000, `ended at the limit (took ${took} ms)`);
+  assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "nothing was pushed");
+});
