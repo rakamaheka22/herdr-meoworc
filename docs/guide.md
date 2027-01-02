@@ -174,55 +174,81 @@ The preview is adapted from [Over9k](https://github.com/herunan/herdr-over9k) (M
 ## Git panel (reading)
 
 The round **Git** button beside Changes in the top bar of Work opens the third block of the side panel, 368 px wide
-(the layout allows up to 900 px, and dragging its edge stays free). The panel follows the focused pane's folder; when
-the space holds more than one repository or worktree, a chooser under the repository's name picks the one it reads.
+(the layout allows up to 900 px, and dragging its edge stays free). The button shows whenever a worker's terminal is
+open on Work — C.A.T, any agent, or a plain shell. The panel shows the repository of **that** worker's folder: the
+focused pane counts in a split, and the folder is Herdr's live cwd of the pane, so an agent that changes folder changes
+the panel at once (when Herdr knows no folder, the panel says so). Its cards sit on the page canvas like the other
+pages; the Files and Changes blocks keep their dark panel. Each worker keeps its own place while the app runs (the
+tab, chosen commit, chosen file, how many diff lines are shown, and where each list is scrolled); two workers in the
+same folder share one scan, not the place. A late answer for a worker you left is thrown away, so the old
+repository's rows never appear under the new name.
 
 What it shows:
 
-- **Head card:** the repository's name (from the remote's address, else the folder), its folder small below it, the
-  current branch as a badge or "Detached at" a short id, ahead/behind, and when the remote's branch last moved (from the
-  reflog; "Not fetched yet" or "No remote" otherwise). Quiet chips say **Upstream gone**, **Worktree**, **Shallow
-  clone**, **No commits yet**, **Bare**, or that a merge, rebase, cherry-pick or revert is under way.
+- **Head card, two lines:** the repository's name (from the remote's address, else the folder) with the current
+  branch as a badge beside it (or "Detached at" a short id); then, quieter, the worker's folder ("Checkout's folder")
+  and its path, ahead/behind, and when the remote's branch last moved (from the reflog; "Not fetched yet" or "No
+  remote" otherwise). Quiet chips say **Upstream gone**, **Worktree**, **Shallow clone**, **No commits yet**,
+  **Bare**, or that a merge, rebase, cherry-pick or revert is under way. When the space holds more than one repository
+  or worktree, a chooser picks the one it reads.
 - **Tabs with counts:** Graph is on. Branches and Stashes show their counts; their views and the buttons that write
   (Fetch, Pull, Push, Switch, Stash changes, Pop) come in the next step. Nothing in the panel writes today.
-- **Graph:** commits newest first, 40 at a time with **Show more commits**. Lanes are drawn with straight lines and
-  merge curves; the graph has a ring at HEAD and a dashed line to the first row, **Uncommitted changes · N** (with a
-  button to the Changes panel; commits are still made there). Branch, remote and tag labels sit on their commits; the
-  title, the author's initials (their name in the tooltip) and the age follow. Long titles truncate; lanes are capped
-  at five so titles always keep their room, and the tooltip says when more lanes exist.
+- **Graph:** commits newest first, 40 at a time with **Show more commits**. Rows are compact and equal in height: at
+  368 px one line holds the lanes, the label badges and the title, with the author's initials (their name in the
+  tooltip) and the age at the right; a wide panel adds a quiet second line with the author and age. Labels stand
+  beside the title, never above it; long titles truncate, and lanes are capped at five so titles keep their room (the
+  tooltip says when more lanes exist). Lanes are drawn with straight lines and merge curves that run unbroken from
+  row to row; HEAD has a ring, and a dashed line starts at the uncommitted ring and runs to HEAD. The chosen row has a
+  different wash and edge from the row under the mouse. At 368 px and a 1024 px tall window at least nine commits
+  show with the detail card open.
 - **Detail card:** under the graph, its top edge drags to change its height. It shows the commit's full message, short
-  id with **Copy**, author, date and parents, or for the uncommitted row the Staged and Not staged counts with the
+  id with **Copy**, author, date and parents, or for the uncommitted row the Staged and Not staged counts with a
   button to the Changes panel; below, the changed files: letter (with the word as tooltip and for screen readers),
   name, folder quieter, added and removed lines and their totals, and renamed-from for a rename. Staged and Not
-  staged are grouped. The first 200 files are listed.
-- **A file's changes:** Back, previous and next file, the file's name and totals, its kind in words (Added, Modified,
-  Deleted, Renamed, binary, empty, mode-only, submodule), hunk headers and old and new line numbers. Added lines have
-  a green ground and a `+`, removed lines a red ground and a `−`, context stays plain: never colour alone. Inside
-  changed line pairs the changed words have a stronger ground and weight. Long lines wrap; **Scroll lines** switches
-  to one line per row with sideways scrolling. **Widen** makes the panel about 760 px and **Narrow** back to 368.
-  Large diffs show the first 300 rows with **Show more lines**, in a virtual list that only lays out the rows on
-  screen. Keyboard: arrows move or step files, Enter opens, Escape goes back.
-- **Empty, odd and broken cases:** no repository, an empty repository, detached HEAD, no remote, upstream gone, bare
-  repositories, worktrees, shallow clones, merge or rebase under way, submodules, and names with spaces, quotes,
-  non-Latin letters or line breaks all read and say what they are. Git not installed, a missing folder, an
-  unreachable space machine, an old git and a folder git does not trust ("dubious ownership") each give one sentence
-  and, under **Details**, git's own words with any sign-in in an address removed. Meoworc never adds a safe-folder
-  exception.
+  staged are grouped. The first 200 files are listed; untracked files past the 40 listed are counted in words.
+- **A file's changes:** the head card shrinks to one line (repository · branch) and the code takes the room. Back,
+  previous and next with chevrons and "1 / 3" between them, the file's name and totals, its kind in words (Added,
+  Modified, Deleted, Renamed, binary, empty, mode-only, submodule), hunk headers and old and new line numbers. Added
+  lines have a green ground and a `+`, removed lines a red ground and a `−`, context stays plain: never colour alone.
+  Inside changed line pairs the changed words have a stronger ground and weight. Long lines wrap; an icon button
+  switches to one line per row with sideways scrolling; another makes the panel about 760 px and back to 368. Both
+  show their words on hover and for screen readers, in one line with the file's kind and counts. Large diffs show
+  the first 300 rows with **Show more lines**, in a virtual list that only lays out the rows on screen; a diff over
+  Herdr's 8 MB output limit says it is too large instead of showing a cut piece. A file with a filter attribute (such
+  as Git LFS) says so in words: the panel shows the pointer text git stores and does not run the filter. Keyboard:
+  arrows move or step files, Enter opens, Escape goes back.
+- **Empty, odd and broken cases:** a worker's folder that is no repository gets one friendly sentence and no error; an
+  unknown folder is said plainly. Empty repositories, detached HEAD, no remote, upstream gone, bare repositories,
+  worktrees (shallow state read from the common git folder), shallow clones, merge or rebase under way, submodules,
+  and names with spaces, quotes, non-Latin letters or line breaks all read and say what they are. Git not installed,
+  a missing folder, an unreachable space machine, an old git and a folder git does not trust ("dubious ownership")
+  each give one sentence and, under **Details**, git's own words with any sign-in in an address removed (userinfo up
+  to the last `@` before the query, the whole query and fragment dropped). Meoworc never adds a safe-folder
+  exception. Git in another language: exit code 129 still says git is too old, and anything else gives the general
+  sentence with git's own localised words under Details.
 - **Calm:** nothing is read while the panel is hidden, the window is inactive, or during `herdr-app check`. The shown
   folder is followed with `watchFolder` and a slow poll (8 seconds; 30 seconds after a failure), one scan at a time.
   The home folder and another machine's folder are not watched here; they poll.
 
 What reading does, and never does: every git call goes through `exec` with an argument list, on the space's own
-machine, with `--no-optional-locks`, `core.fsmonitor=false`, `core.quotePath=false` and, for diffs, `--no-ext-diff`
-and `--no-textconv`; paths always come after `--` as literal pathspecs, so a name is never read as an option, and
-records are NUL-separated. Reading never changes the repository, runs no script of it and asks for no sign-in. When
-the writing buttons arrive in the next step, switch, pull, push and stash will run your own git hooks as in the
-terminal; nothing does today.
+machine, with `--no-optional-locks`, `core.fsmonitor=false`, `core.quotePath=false`, `--no-pager`,
+`log.showSignature=false` and, for diffs, `--no-ext-diff` and `--no-textconv`; every filter driver configured in the
+repository, your global config or the system config has its clean, smudge and process commands cleared (and
+`required=false`), so reading runs no clean or smudge filter — Git LFS's included — and no other script of the
+repository (fsmonitor, external diff, textconv, attribute diff command, gpg, hooks or pager; the test proves each
+stays unrun and the index untouched). Paths always come after `--` as literal pathspecs, so a name is never read as
+an option, and records are NUL-separated. Ref labels come from `for-each-ref` with the exact names, so a comma in a
+branch or tag and a local branch named `origin/x` stay right. Reading never changes the repository and asks for no
+sign-in. When the writing buttons arrive in the next step, switch, pull, push and stash will run your own git hooks
+as in the terminal; nothing does today. For those writes, `exec` sets no environment, so git will be called with
+`-c credential.interactive=false -c core.askPass= -c credential.helper=` (proven against a local server answering
+401: git returns "unable to get password from user" in about 50 ms instead of waiting), an SSH command with
+`BatchMode=yes` and a `ConnectTimeout`, and a timeout on every command.
 
 Sizes, measured on a made-up repository with 20,001 commits and 201 branches and a 20,000-line diff: a whole panel
-scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15 seconds; a page
-of 40 commits about 0.08 seconds; reading the 20,000-line diff through git and parsing it about 0.03 seconds, and the
-20,001 diff rows about 0.3 ms.
+scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15–0.2 seconds; a
+page of 40 commits about 0.08 seconds; reading the 20,000-line diff through git and parsing it about 0.03 seconds, and
+the 20,001 diff rows about 0.3 ms.
 
 ## Statistics: tokens and cost
 
