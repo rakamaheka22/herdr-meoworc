@@ -360,11 +360,23 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   panel.width = null;
   assert.equal(texts(byId(d, "git-detail-subject")), "raise the count");
   assert.equal(texts(byId(d, "git-detail-id")), two.slice(0, 7));
-  assert.match(texts(byId(d, "git-detail-meta")), /Mia Example <mia@example.com>/);
-  assert.match(texts(byId(d, "git-detail-parents")), /Parents · /);
-  assert.match(texts(byId(d, "git-detail-parents")), new RegExp(one.slice(0, 7)));
+  assert.equal(texts(byId(d, "git-detail-author")), "Mia Example");
+  assert.match(texts(byId(d, "git-detail-age")), /days ago|h ago|min ago|now/);
+  assert.match(texts(byId(d, "git-detail-quiet")), /mia@example\.com/);
+  assert.match(texts(byId(d, "git-detail-quiet")), new RegExp(`Parents ${one.slice(0, 7)}`));
+  assert.ok(byId(d, "git-detail-quiet").attrs.tooltip.includes(one), "the quiet line's tooltip has the full parent id");
+  assert.equal(byId(d, "git-detail-meta"), null, "no separate meta line: the files stand higher");
+  assert.equal(byId(d, "git-detail-parents"), null);
+  assert.ok(byId(d, "git-copy-id").kids[0].attrs.path.endsWith("/copy.svg"), "a copy icon");
   assert.equal(texts(byId(d, "git-files-total")), "1 file +1 −1");
   const fileRow = byId(d, "git-file-0");
+  assert.equal(fileRow.attrs.bg, undefined, "the first file is not marked before a choice or keyboard move");
+  // A keyboard move in the list marks the row; Enter would open it.
+  const keyTree = panel.render(ctx.cx);
+  keyTree.handlers.keyDown({ key: "down" }, ctx.cx);
+  assert.equal(panel.fileCursor, 0);
+  const marked = panel.render(ctx.cx);
+  assert.equal(byId(marked, "git-file-0").attrs.bg, C.soft, "the keyboard cursor marks the file row");
   assert.match(texts(fileRow), /app\.ts/);
   assert.match(texts(fileRow), /src/);
   assert.match(texts(fileRow), /\+1/);
@@ -374,6 +386,7 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   // Copy the id.
   byId(d, "git-copy-id").handlers.click({}, ctx.cx);
   assert.deepEqual(ctx.cx.clipboard, [two]);
+  assert.ok(byId(panel.render(ctx.cx), "git-copy-id").kids[0].attrs.path.endsWith("/check.svg"), "the copy icon shows it was copied");
   // Choose the file: its changes show with hunk header, line numbers, signs and word marks.
   fileRow.handlers.click({}, ctx.cx);
   assert.ok(await until(() => panel.file && panel.fileState && !panel.fileState.loading));
@@ -395,8 +408,10 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   assert.ok(iconPath("git-next-file").endsWith("/chevron-right.svg"), "next is a chevron");
   assert.equal(byId(ch, "git-wide-panel").attrs.tooltip, "Widen the panel for the diff");
   assert.ok(byId(ch, "git-wide-panel").kids[0].attrs.path.endsWith("/wide.svg"));
-  assert.equal(byId(ch, "git-wrap").attrs.tooltip, "Scroll long lines sideways");
-  assert.ok(byId(ch, "git-wrap").kids[0].attrs.path.endsWith("/scroll.svg"));
+  assert.equal(byId(ch, "git-wrap").attrs.tooltip, "Wrap lines: on. Press to scroll long lines sideways");
+  assert.ok(byId(ch, "git-wrap").kids[0].attrs.path.endsWith("/wrap.svg"), "a wrap-text icon, not arrows");
+  assert.equal(byId(ch, "git-wrap").attrs.bg, C.charcoal, "a visible on state while wrapping");
+  assert.equal(byId(ch, "git-wide-panel").attrs.bg, C.soft, "the widen button is not confused with it");
   const toolIds = byId(ch, "git-file-tools").kids.map((k) => k.elId);
   for (const id of ["git-file-kind", "git-diff-add", "git-diff-remove", "git-wide-panel", "git-wrap"]) assert.ok(toolIds.includes(id), `tools in one line: ${id}`);
   assert.match(texts(byId(ch, "git-diff-add")), /\+1/);
@@ -464,6 +479,7 @@ test("the uncommitted row: staged and not staged groups, untracked files, the Ch
   assert.match(texts(byId(d, "git-staged-head")), /Staged · 1/);
   assert.match(texts(byId(d, "git-unstaged-head")), /Not staged · 2/);
   const staged = byId(d, "git-file-0");
+  assert.equal(staged.attrs.bg, undefined, "no file looks chosen before a choice or keyboard move");
   assert.match(texts(staged), /tracked\.txt/);
   assert.match(staged.labels[0], /staged/i);
   const untracked = byId(d, "git-file-2");
@@ -577,10 +593,13 @@ test("the wide button widens the panel to 760 px and back, and the detail card's
   const backTree = panel.render(ctx.cx);
   assert.equal(byId(backTree, "git-wide-panel").attrs.tooltip, "Widen the panel for the diff");
   assert.ok(byId(backTree, "git-wide-panel").kids[0].attrs.path.endsWith("/wide.svg"));
-  // The wrap button switches both its icon and its words.
+  // The wrap-text button shows its on state and switches words; its icon stays the wrap icon.
+  assert.equal(byId(tree, "git-wrap").attrs.tooltip, "Wrap lines: on. Press to scroll long lines sideways");
+  assert.equal(byId(tree, "git-wrap").attrs.bg, C.charcoal);
   byId(tree, "git-wrap").handlers.click({}, ctx.cx);
   const scrolled = panel.render(ctx.cx);
-  assert.equal(byId(scrolled, "git-wrap").attrs.tooltip, "Wrap long lines");
+  assert.equal(byId(scrolled, "git-wrap").attrs.tooltip, "Wrap lines: off. Press to wrap long lines");
+  assert.equal(byId(scrolled, "git-wrap").attrs.bg, C.soft);
   assert.ok(byId(scrolled, "git-wrap").kids[0].attrs.path.endsWith("/wrap.svg"));
 });
 

@@ -57,7 +57,7 @@ const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "sta
 const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "scannedAt"];
 const newPlace = () => ({
   chosenFolder: null, selected: null, entries: [], stagedCount: 0, stagedFiles: [], unstagedFiles: [], untrackedTotal: 0,
-  file: null, fileIndex: -1, fileCursor: 0, fileState: null, linesLimit: LINES, detailHeight: 330, cursor: null,
+  file: null, fileIndex: -1, fileCursor: null, fileState: null, linesLimit: LINES, detailHeight: 330, cursor: null,
   copied: null, filesLoading: false, filesError: null, showDetails: false, repos: [], candsKey: null,
 });
 const newScan = (key, folder, machine) => ({
@@ -256,7 +256,7 @@ export class GitPanel {
   resetSelection() {
     this.selected = null; this.detailToken = null; this.filesLoading = false; this.filesError = null;
     this.entries = []; this.stagedCount = 0; this.stagedFiles = []; this.unstagedFiles = [];
-    this.file = null; this.fileIndex = -1; this.fileCursor = 0; this.fileToken = null; this.fileState = null;
+    this.file = null; this.fileIndex = -1; this.fileCursor = null; this.fileToken = null; this.fileState = null;
     this.cursor = null; this.copied = null; this.drag = null;
   }
 
@@ -383,7 +383,7 @@ export class GitPanel {
     const epoch = this.epoch, worker = this.workerKey, token = {};
     this.detailToken = token;
     this.selected = { kind: "uncommitted" }; this.cursor = 0;
-    this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = 0;
+    this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = null;
     this.entries = []; this.stagedFiles = []; this.unstagedFiles = []; this.stagedCount = 0;
     this.filesLoading = true; this.filesError = null; this.copied = null;
     cx.notify();
@@ -412,7 +412,7 @@ export class GitPanel {
     this.selected = { kind: "commit", hash: c.hash, commit: c, parents: c.parents };
     const at = this.graph.findIndex((r) => r.commit.hash === c.hash);
     if (at >= 0) this.cursor = at + 1;
-    this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = 0;
+    this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = null;
     this.entries = []; this.filesLoading = true; this.filesError = null; this.copied = null;
     cx.notify();
     const res = await commitFiles(this.repo.folder, c.hash, { parents: c.parents, on: this.machine });
@@ -433,7 +433,7 @@ export class GitPanel {
     const entry = this.entries[i], sel = this.selected, repo = this.repo;
     if (!entry || !sel || !repo) return;
     const epoch = this.epoch, worker = this.workerKey, token = {};
-    this.fileIndex = i; this.file = entry.file; this.linesLimit = LINES;
+    this.fileIndex = i; this.fileCursor = i; this.file = entry.file; this.linesLimit = LINES;
     this.fileState = { loading: true };
     this.fileToken = token;
     cx.notify();
@@ -464,7 +464,7 @@ export class GitPanel {
   }
 
   backToFiles(cx) {
-    this.fileCursor = Math.max(0, this.fileIndex);
+    this.fileCursor = this.fileIndex >= 0 ? this.fileIndex : null;
     this.file = null; this.fileState = null; this.fileToken = null;
     cx.notify();
   }
@@ -509,9 +509,18 @@ export class GitPanel {
       return;
     }
     if (this.selected) {
-      if (UP.includes(k) && this.entries.length) { this.fileCursor = clamp(this.fileCursor - 1, 0, this.entries.length - 1); cx.notify(); cx.stop_propagation(); }
-      else if (DOWN.includes(k) && this.entries.length) { this.fileCursor = clamp(this.fileCursor + 1, 0, this.entries.length - 1); cx.notify(); cx.stop_propagation(); }
-      else if (enter && this.entries[this.fileCursor]) { anyway(cx, (c) => this.openFileAt(this.fileCursor, c)); cx.stop_propagation(); }
+      const total = this.entries.length;
+      if (total && UP.includes(k)) {
+        this.fileCursor = this.fileCursor == null ? total - 1 : clamp(this.fileCursor - 1, 0, total - 1);
+        cx.notify(); cx.stop_propagation();
+      } else if (total && DOWN.includes(k)) {
+        this.fileCursor = this.fileCursor == null ? 0 : clamp(this.fileCursor + 1, 0, total - 1);
+        cx.notify(); cx.stop_propagation();
+      } else if (total && enter) {
+        const at = this.fileCursor ?? 0;
+        this.fileCursor = at;
+        anyway(cx, (c) => this.openFileAt(at, c)); cx.stop_propagation();
+      }
       return;
     }
     const max = this.graph.length;
@@ -538,13 +547,13 @@ export class GitPanel {
       .text_size(10.5).font_semibold().when(Boolean(tip), (el) => el.tooltip(tip)).child(text);
   }
 
-  roundButton(id, label, glyph, onClick, { disabled = false } = {}) {
+  roundButton(id, label, glyph, onClick, { disabled = false, on = false, size = 28, iconSize = 14 } = {}) {
     const usable = typeof onClick === "function" && !disabled;
-    return h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().bg(C.soft)
+    return h_flex().id(id).size(size).flex_none().items_center().justify_center().rounded_full().bg(on ? C.charcoal : C.soft)
       .accessibility_label(label).tooltip(label)
-      .when(usable, (el) => el.cursor_pointer().hover((s) => s.bg(C.line)).on_mouse_down("left", stop).on_click(onClick))
+      .when(usable, (el) => el.cursor_pointer().hover((s) => s.bg(on ? C.charcoal : C.line)).on_mouse_down("left", stop).on_click(onClick))
       .when(!usable, (el) => el.opacity(0.45))
-      .child(icon(glyph, 14, C.ink));
+      .child(icon(glyph, iconSize, on ? C.card : C.ink));
   }
 
   branchBadge(r) {
@@ -803,18 +812,19 @@ export class GitPanel {
       while (bodyLines.length && bodyLines[bodyLines.length - 1].trim() === "") bodyLines.pop();
       if (bodyLines.length) out.push(v_flex().id("git-detail-message").flex_none().gap(1)
         .children(bodyLines.map((line, i) => (line.trim() === "" ? div().h(6) : div().whitespace_normal().text_size(12.5).text_color(C.ink).child(line)))));
+      // id, the copy icon, author and age on one line; e-mail, full date and parents in a quiet line below,
+      // so the changed files stand higher.
       out.push(h_flex().id("git-detail-id-row").flex_none().gap(6).items_center()
         .child(div().id("git-detail-id").flex_none().font_family(mono()).text_size(12).text_color(C.ink).child(c.short))
-        .child(pill("git-copy-id", this.copied === c.hash ? "Copied" : "Copy", {
-          bg: C.soft, fg: C.ink, height: 26,
-          onClick: (_e, cx) => { cx.write_to_clipboard(c.hash); this.copied = c.hash; cx.notify(); },
-        })));
-      out.push(div().id("git-detail-meta").flex_none().text_size(11.5).text_color(C.label).whitespace_normal()
-        .child(`${c.author || "Unknown author"}${c.email ? ` <${c.email}>` : ""} · ${stamp(c.time, now)} (${ageWords(c.time, now)})`));
-      if (c.parents?.length) {
-        out.push(div().id("git-detail-parents").flex_none().font_family(mono()).text_size(11).text_color(C.label).whitespace_normal()
-          .tooltip(c.parents.join("\n")).child(`Parents · ${c.parents.map(shortParent).join(", ")}`));
-      }
+        .child(this.roundButton("git-copy-id", this.copied === c.hash ? "Copied" : "Copy the commit id", this.copied === c.hash ? "check" : "copy",
+          (_e, cx) => { cx.write_to_clipboard(c.hash); this.copied = c.hash; cx.notify(); }, { size: 24, iconSize: 13 }))
+        .child(h_flex().flex_1().min_w(0).gap(5).items_center().justify_end()
+          .child(div().id("git-detail-author").min_w(0).truncate().text_size(12).font_medium().text_color(C.ink).child(c.author || "Unknown author"))
+          .child(div().id("git-detail-age").flex_none().text_size(11.5).text_color(C.label).tooltip(stamp(c.time, now)).child(ageWords(c.time, now)))));
+      const quiet = [c.email, stamp(c.time, now), c.parents?.length ? `Parents ${c.parents.map(shortParent).join(", ")}` : null].filter(Boolean).join(" · ");
+      out.push(div().id("git-detail-quiet").flex_none().text_size(11).text_color(C.label).truncate()
+        .tooltip(c.parents?.length ? `${c.email ? `${c.email} · ` : ""}${stamp(c.time, now)} · Parents ${c.parents.join(", ")}` : quiet)
+        .child(quiet));
       out.push(...this.filesSection());
       return out;
     }
@@ -917,7 +927,8 @@ export class GitPanel {
       .when(Boolean(entry?.staged), (el) => el.child(this.chip("git-file-staged", "Staged", { bg: C.soft, fg: C.ink })))
       .child(h_flex().flex_1())
       .child(this.roundButton("git-wide-panel", this.wide ? "Make the panel narrow again" : "Widen the panel for the diff", this.wide ? "narrow" : "wide", (_e, cx) => this.toggleWide(cx)))
-      .child(this.roundButton("git-wrap", this.wrap ? "Scroll long lines sideways" : "Wrap long lines", this.wrap ? "scroll" : "wrap", (_e, cx) => { this.wrap = !this.wrap; cx.notify(); }));
+      .child(this.roundButton("git-wrap", this.wrap ? "Wrap lines: on. Press to scroll long lines sideways" : "Wrap lines: off. Press to wrap long lines", "wrap",
+        (_e, cx) => { this.wrap = !this.wrap; cx.notify(); }, { on: this.wrap }));
     const body = [];
     if (st.loading) {
       body.push(div().id("git-diff-loading").flex_none().text_size(12.5).text_color(C.label).child("Reading the changes…"));

@@ -191,6 +191,8 @@ What it shows:
   remote" otherwise). Quiet chips say **Upstream gone**, **Worktree**, **Shallow clone**, **No commits yet**,
   **Bare**, or that a merge, rebase, cherry-pick or revert is under way. When the space holds more than one repository
   or worktree, a chooser picks the one it reads.
+- **Top bar:** Git has the branch-graph icon (a line with two nodes and a side branch); Changes has a file with a
+  plus and a minus.
 - **Tabs with counts:** Graph is on. Branches and Stashes show their counts; their views and the buttons that write
   (Fetch, Pull, Push, Switch, Stash changes, Pop) come in the next step. Nothing in the panel writes today.
 - **Graph:** commits newest first, 40 at a time with **Show more commits**. Rows are compact and equal in height: at
@@ -201,18 +203,22 @@ What it shows:
   row to row; HEAD has a ring, and a dashed line starts at the uncommitted ring and runs to HEAD. The chosen row has a
   different wash and edge from the row under the mouse. At 368 px and a 1024 px tall window at least nine commits
   show with the detail card open.
-- **Detail card:** under the graph, its top edge drags to change its height. It shows the commit's full message, short
-  id with **Copy**, author, date and parents, or for the uncommitted row the Staged and Not staged counts with a
-  button to the Changes panel; below, the changed files: letter (with the word as tooltip and for screen readers),
-  name, folder quieter, added and removed lines and their totals, and renamed-from for a rename. Staged and Not
-  staged are grouped. The first 200 files are listed; untracked files past the 40 listed are counted in words.
+- **Detail card:** under the graph, its top edge drags to change its height. It shows the commit's full message;
+  short id with a copy icon, author and age on one line; e-mail, full date and parents in a quieter line below
+  (their tooltip has the full parent ids), so the files stand higher. For the uncommitted row it shows the Staged
+  and Not staged counts with a button to the Changes panel. Below, the changed files: letter (with the word as
+  tooltip and for screen readers), name, folder quieter, added and removed lines and their totals, and
+  renamed-from for a rename. Staged and Not staged are grouped. The first 200 files are listed; untracked files
+  past the 40 listed are counted in words. A file row is marked only after you choose one or move in the list with
+  the keyboard, not before.
 - **A file's changes:** the head card shrinks to one line (repository · branch) and the code takes the room. Back,
   previous and next with chevrons and "1 / 3" between them, the file's name and totals, its kind in words (Added,
   Modified, Deleted, Renamed, binary, empty, mode-only, submodule), hunk headers and old and new line numbers. Added
   lines have a green ground and a `+`, removed lines a red ground and a `−`, context stays plain: never colour alone.
-  Inside changed line pairs the changed words have a stronger ground and weight. Long lines wrap; an icon button
-  switches to one line per row with sideways scrolling; another makes the panel about 760 px and back to 368. Both
-  show their words on hover and for screen readers, in one line with the file's kind and counts. Large diffs show
+  Inside changed line pairs the changed words have a stronger ground and weight. Long lines wrap; a wrap-text icon
+  button with a visible on state switches to one line per row with sideways scrolling; the widen icon button makes
+  the panel about 760 px and back to 368. Both show their words on hover and for screen readers, in one line with
+  the file's kind and counts. Large diffs show
   the first 300 rows with **Show more lines**, in a virtual list that only lays out the rows on screen; a diff over
   Herdr's 8 MB output limit says it is too large instead of showing a cut piece. A file with a filter attribute (such
   as Git LFS) says so in words: the panel shows the pointer text git stores and does not run the filter. Keyboard:
@@ -240,10 +246,12 @@ stays unrun and the index untouched). Paths always come after `--` as literal pa
 an option, and records are NUL-separated. Ref labels come from `for-each-ref` with the exact names, so a comma in a
 branch or tag and a local branch named `origin/x` stay right. Reading never changes the repository and asks for no
 sign-in. When the writing buttons arrive in the next step, switch, pull, push and stash will run your own git hooks
-as in the terminal; nothing does today. For those writes, `exec` sets no environment, so git will be called with
-`-c credential.interactive=false -c core.askPass= -c credential.helper=` (proven against a local server answering
-401: git returns "unable to get password from user" in about 50 ms instead of waiting), an SSH command with
-`BatchMode=yes` and a `ConnectTimeout`, and a timeout on every command.
+as in the terminal; nothing does today. For those writes `exec` sets no environment, so the plan is to keep your own
+credential helpers (macOS keychain, `gh`, Git Credential Manager) and only forbid asking: `credential.interactive=false`
+with an empty `core.askPass` and no terminal prompt, and a time limit that ends git and its children. For SSH, your
+own `core.sshCommand` / `GIT_SSH_COMMAND` stays and `BatchMode=yes` is added only where that can be done without
+replacing it. The writing tests will use a made-up helper that gives a sign-in (succeeds), one that hangs (ends at
+the limit with a clear sentence) and none (fails at once); what a helper returns is never read, shown or logged.
 
 Sizes, measured on a made-up repository with 20,001 commits and 201 branches and a 20,000-line diff: a whole panel
 scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15–0.2 seconds; a

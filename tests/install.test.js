@@ -115,7 +115,7 @@ test("the coordinator's files arrive, and uninstall leaves the notes in the vaul
   mkdirSync(vault);
   const installed = run(home);
   assert.equal(installed.status, 0, installed.stderr);
-  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "icons/git.svg", "icons/chevron-left.svg", "icons/chevron-right.svg", "icons/wide.svg", "icons/narrow.svg", "icons/wrap.svg", "icons/scroll.svg", "git.js", "git-model.js", "git-panel.js", "usage.py", "avatars.py", "copies.py", "prices.json", "stats.js", "icons/avatars/cat.jpg", ...Array.from({ length: 10 }, (_x, i) => `icons/avatars/worker-${i + 1}.jpg`)]) assert.ok(existsSync(join(mod, f)), f);
+  for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "icons/git.svg", "icons/copy.svg", "icons/chevron-left.svg", "icons/chevron-right.svg", "icons/wide.svg", "icons/narrow.svg", "icons/wrap.svg", "git.js", "git-model.js", "git-panel.js", "usage.py", "avatars.py", "copies.py", "prices.json", "stats.js", "icons/avatars/cat.jpg", ...Array.from({ length: 10 }, (_x, i) => `icons/avatars/worker-${i + 1}.jpg`)]) assert.ok(existsSync(join(mod, f)), f);
   const init = sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]);
   assert.equal(init.status, 0, `harness.sh init exited ${init.status}: ${init.stderr || init.stdout}`);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");

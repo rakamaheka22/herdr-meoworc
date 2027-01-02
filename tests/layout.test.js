@@ -49,12 +49,15 @@ test("the side panel has no black frame: Files and Changes keep their dark card,
   assert.deepEqual(panel.children[0].children.map((c) => c.id), ["files", "changes", "git"]);
 });
 
-test("the Git button has its own icon: a commit graph with three dots, unlike Changes", () => {
+test("Git has the branch-graph icon and Changes a file with plus and minus; the other controls have icons too", () => {
   const git = read("mods/meoworc/icons/git.svg"), changes = read("mods/meoworc/icons/changes.svg");
   assert.notEqual(git, changes);
-  assert.equal((git.match(/<circle\b/g) ?? []).length, 3, "three dots");
-  assert.ok(changes.includes('<circle cx="7" cy="6"'), "Changes keeps its icon");
-  for (const name of ["chevron-left", "chevron-right", "wide", "narrow", "wrap", "scroll"]) assert.ok(read(`mods/meoworc/icons/${name}.svg`).includes("<svg"), name);
+  assert.equal((git.match(/<circle\b/g) ?? []).length, 3, "the branch graph's nodes");
+  assert.ok(git.includes("<path d=\"M7 8v8M17 11c0 3-4 3-8 5\"/>"), "a line with two nodes and a side branch");
+  assert.equal((changes.match(/<circle\b/g) ?? []).length, 0, "Changes is a file, not a graph");
+  assert.ok(changes.includes('M9 11.5h4M11 9.5v4') && changes.includes('M9 17h4'), "a file with a plus and a minus");
+  for (const name of ["chevron-left", "chevron-right", "wide", "narrow", "wrap", "copy"]) assert.ok(read(`mods/meoworc/icons/${name}.svg`).includes("<svg"), name);
+  assert.equal(existsSync(new URL("../mods/meoworc/icons/scroll.svg", import.meta.url)), false, "no second arrows icon for wrap: it uses the wrap-text icon");
 });
 
 test("no terminal of this machine is named in the layout", () =>
