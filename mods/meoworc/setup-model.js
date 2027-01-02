@@ -360,14 +360,6 @@ export function applyFound(switches, saved, found) {
 }
 
 
-/** What close() does now: while a Finish runs it waits for it (Finish settles its own writes and
- *  drafts); otherwise drafts are dropped at once, and again after a running Test ends, so nothing stays. */
-export function closePlan(state) {
-  if (state?.activity === "finish") return { wait: "finish", dropNow: false, dropAgain: false };
-  const test = state?.activity === "test";
-  return { wait: test ? "test" : null, dropNow: true, dropAgain: test };
-}
-
 /** A Test's answer no longer stands once the fields it was about are edited. */
 export const editedTest = (tested, service) => ({ ...tested, [service]: null });
 

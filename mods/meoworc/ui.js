@@ -39,9 +39,9 @@ export function statusBadge(status, { dark } = {}) {
     .text_color(quiet ? (dark ? C.chromeIdle : C.label) : color === C.main ? C.mainInk : C.secondInk).child(label);
 }
 
-export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick, pad = 14, gap = 10, text = 13.5 }) {
-  const el = h_flex().id(id).h(height).px(pad).gap(gap).items_center().rounded_full().bg(bg).text_color(fg)
-    .text_size(text).font_medium().accessibility_label(label)
+export function pill(id, label, { bg, fg, hover, icon: glyph, badge: count, height = 40, onClick }) {
+  const el = h_flex().id(id).h(height).px(14).gap(10).items_center().rounded_full().bg(bg).text_color(fg)
+    .text_size(13.5).font_medium().accessibility_label(label)
     .on_mouse_down("left", stop)
     .when(Boolean(glyph), (el2) => el2.child(icon(glyph, 17, fg)))
     .child(div().flex_1().min_w(0).truncate().child(label))

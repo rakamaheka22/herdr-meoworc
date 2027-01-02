@@ -19,16 +19,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Dark pages and own colours: every text stays readable (at least 4.5:1) and every icon and chart series at least 3:1 against what it sits on. This covers the Setup choice subtitles on Main, the Kanban column and its count badges, the terminal header's text and arrow, the Cost card's Claude Code series and solid-day label, the worker panel's message author line, the spinner, and the chart series and bars in Statistics and the Activity card.
 - Board: an install from 1.1.0 whose Jira was already off now shows the new Inbox and reviews card; both cards are placed once after the update (meoworc.board-cards). The shared lists no longer stay loading when the part that started a load closes, another part redraws within 2 s instead of 10 s, and a load that never answers is forgotten after a while. The Board card polls the notes folder only while it shows with Jira off, and a tab takes the keyboard on click.
 - Setup: the feedback box counts 1000 characters (an emoji counts as one) and keeps one whole at the limit; Open on GitHub no longer stops on a stored half emoji, and with no window the note says unknown instead of macos.
-- Setup: a resting button no longer gets an `on_click` that is not a function (Herdr threw while drawing the saved-key step during a Finish); the Test button is locked while Finish runs, with a disabled look and a tooltip why. The drawing test's stand-in now refuses non-function handlers, bad children, colours and sizes as Herdr does.
-- Setup: closing (Esc, a click outside, a mod reload, Herdr quitting) and Cancel start the drop of both drafts at once, synchronously and outside the queues, so the typed key's draft is gone within Herdr's 250 ms, also when a Test was running, waiting, or the dialog was already closed; the queues drop again after the cancelled Test. Cancel closes the dialog at once without waiting for the Test. At the start, leftover drafts older than five minutes are removed without opening Setup, silently; a young draft (a Setup open in another copy) and every saved key stay.
-- Setup: while a Finish runs, Remove, Replace and the No/Yes switch do nothing and look disabled; while one service is tested, the other service's Test looks disabled with a tooltip why, and a press says so instead of being ignored.
-- Setup: draft work runs in one queue per service on the Setup instance: a Test, No's drop and Finish's write/keep never interleave, an older cancelled Test removes only its own draft before the next queued step, a new Test waits its turn (its button shows Testing…), and the activity has an owner so No on one service never disturbs the other service's running Test. Closing cancels Tests and drops both drafts.
-- Setup: a Test's private draft is removed on No through `keys.py` (only that service's draft, never a saved key), as a mod cannot write into `~/.config/meoworc` itself; when it cannot be removed the step says so in one sentence. No also lets a new Test start at once and a Test that ends after No leaves no draft. While the first lookup is still running the step says "Looking…".
-- Setup: the Jira and Slack steps show their No / Yes switch again, in every state, so either service can be turned on or off there. The notes about `python3` and `uvx` no longer depend on a service being on or on a source being there, and a Test answer is cleared with the fields it was about.
 
-### Changed
+## [1.1.1] - 2027-01-02
 
-- The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.
+### Fixed
+
+- Setup: Jira and Slack can be set up again. A Test, No and Finish run one after another for each service, so a Test's private draft never gets in another's way.
+- Setup: a draft is removed on No, on Cancel, when the dialog closes (Esc, clicking outside, quitting or reloading) and at the next start for leftovers older than five minutes; a saved key is never touched.
+- Setup: closing and Cancel start the cleanup at once, Cancel closes the dialog right away, and a Test pressed while an older one is still ending waits its turn and shows Testing….
+- Setup: while Finish runs, Remove, Replace, the No/Yes switch and Test rest (dimmed, with a tooltip why); while one service is tested, the other's Test is dimmed and says why when pressed. The saved-key step no longer fails while Finish runs.
+- README: the installation starts with a prompt to paste into a coding agent.
 
 ## [1.1.0] - 2027-01-01
 
