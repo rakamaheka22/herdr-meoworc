@@ -16,6 +16,7 @@ import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
 import { coordinatorPicture, face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
 
@@ -33,10 +34,7 @@ export class Sidebar {
     this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
     this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
-    // Herdr paints PNG/JPEG pictures (the logo, C.A.T) some time after its first frame and only on a redraw:
-    // redraw once a second for the first 16 s so a quiet page shows them; then stop.
-    const redraw = cx.timer.every(1000, (cx) => cx.notify());
-    cx.timer.after(17000, () => redraw.cancel());
+    this.photos = new Redraws(); // redraw briefly when the pictures shown change (start, new worker, unfolded space)
   }
 
   /** The folded space ids now: the ones still there, in order. An id missing from the list for a moment
@@ -205,6 +203,8 @@ export class Sidebar {
     const shown = withoutLead(rows, coordinator()?.address);
     const summary = spaceCounts(shown);
     const folded = this.foldedNow();
+    const visible = visibleRows(shown, folded);
+    this.photos.changed(["logo", "cat", ...visible.filter((r) => r.kind !== "space" && r.kind !== "machine").map((r) => `${r.address ?? r.terminal ?? ""}:${r.name ?? ""}`)].join("|"), cx);
     const count = counts(everyone());
     this.commits.watch(rows, cx);
     this.cards.watch(cx);
@@ -222,7 +222,7 @@ export class Sidebar {
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(this.list(visibleRows(shown, folded), summary, folded)))
+        .on_mouse_down("left", stop).children(this.list(visible, summary, folded)))
       .child(this.footer(count));
   }
 }

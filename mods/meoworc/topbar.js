@@ -11,6 +11,7 @@ import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
 import { LEAD_TITLE, PAGES } from "./names.js";
 import { face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { previewOpen, togglePreview } from "./preview.js";
 import { findNode, icon, page, stop } from "./ui.js";
 import { findServices, syncSprint } from "./services.js";
@@ -25,6 +26,7 @@ const TITLES = Object.fromEntries(PAGES);
 
 export class TopBar {
   constructor(cx) {
+    this.photos = new Redraws();
     this.watch = new Watch(cx);
     cx.spawn(async (cx) => {
       if (checking()) return;
@@ -102,6 +104,7 @@ export class TopBar {
     const w = window();
     const lights = alone && w?.platform === "macos" && !w.fullscreen; // the window buttons now sit here
     const { title, task, branch, terminal, program } = this.title();
+    this.photos.changed(terminal ?? "none", cx);
     const work = page() === "work";
     return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
       .on_size_change(({ width }) => this.resized(width))

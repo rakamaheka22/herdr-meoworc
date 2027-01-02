@@ -9,6 +9,7 @@ import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
 import { face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { cardHeader, lined, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 export const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
@@ -19,6 +20,7 @@ const metric = (value, unit, size = 38) => h_flex().items_end().gap(6)
 
 export class AgentsCard {
   constructor(cx) {
+    this.photos = new Redraws();
     this.commits = new Commits(cx);
     this.feed = usageFeed(cx, () => page() === "board");
   }
@@ -48,6 +50,7 @@ export class AgentsCard {
   render(cx) {
     const count = counts(everyone());
     const rows = byUrgency(crewRows());
+    this.photos.changed(rows.filter((r) => r.address || r.terminal).map((r) => `${r.address ?? r.terminal}:${r.name}`).join("|"), cx);
     this.commits.watch(rows, cx);
     const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(rows.map((r) => this.row(r))));
     const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
@@ -97,8 +100,11 @@ export class ActivityCard extends Sized {
 }
 
 export class TerminalHead {
-  render() {
+  constructor() { this.photos = new Redraws(); }
+
+  render(cx) {
     const agent = agents().find((a) => a.address === focused()?.agent);
+    this.photos.changed(agent?.address ?? "none", cx);
     const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.card);
     if (!agent) {
       const left = panes().find((p) => p.terminal === focused()?.agent); // the shell of an agent that ended

@@ -103,6 +103,7 @@ export const hc = () => Promise.resolve({ code: 1, stdout: "" });
 `);
 
 const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
+const { faceOf } = await import(pathToFileURL(join(temp, "mods/meoworc/names.js")));
 const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
@@ -111,6 +112,7 @@ function context() {
   const cx = {
     spawn(fn) { const p = Promise.resolve().then(() => fn(cx)); p.catch(() => {}); pending.push(p); return p; },
     notify() {},
+    async sleep() { await new Promise((r) => setImmediate(r)); },
     stop_propagation() {},
     focus_handle() { const h = { focused: false, focus() { h.focused = true; }, blur() { h.focused = false; }, is_focused: () => h.focused }; return h; },
     timer: {
@@ -332,38 +334,47 @@ test("the footer heading does not run under its two icons, also with a long head
   assert.ok(textBox, "heading is drawn");
 });
 
-test("worker faces are drawn initials on a calm background, C.A.T keeps its picture, and screen readers get the full name", async () => {
+test("worker faces are their 1.1.0 photo over a drawn initial, C.A.T keeps its picture, and screen readers get the full name", async () => {
   const w = world();
   w.state.spaces = [
-    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "herdr-meoworc", { active: true, status: "working" })] },
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "herdr-meoworc", { active: true, status: "working" }), tab("t2", "fix login")] },
   ];
-  w.state.panes = [pane("t1", "herdr-meoworc")];
+  w.state.panes = [pane("t1", "herdr-meoworc"), pane("t2", "fix login")];
   const tree = draw(w.sidebar, w.ctx);
   const row = byId(tree, "tab-t1");
   assert.ok(row, "worker row drawn");
   const all = text(row);
-  assert.match(all, /H M|HM|H/, "initials drawn");
+  assert.match(all, /H M|HM|H/, "the initial is drawn");
   const imgs = []; const walkImg = (n) => { if (!n || typeof n === "string") return; if (n.tag === "img") imgs.push(n.attrs?.path ?? ""); for (const k of n.kids ?? []) walkImg(k); };
   walkImg(row);
-  assert.equal(imgs.length, 0, "no photo in the worker row");
+  const photo = faceOf("term-t1", undefined);
+  assert.equal(imgs.length, 1, "the worker shows its photo");
+  assert.ok(imgs[0].endsWith(`/avatars/${photo}.jpg`), "chosen as in 1.1.0 for its address");
+  // The initial stays under the photo: the circle comes before the photo in the row.
+  const order = []; walk(row, (n) => { if (n.tag === "img" && n.attrs?.path?.includes("/avatars/")) order.push("photo"); else if (n.text?.includes("HM")) order.push("initial"); });
+  assert.deepEqual(order.slice(0, 2), ["initial", "photo"], "the initial is under the photo");
+  const row2 = byId(tree, "tab-t2"), imgs2 = []; walkImg; const findImg = (n, out) => { if (!n || typeof n === "string") return out; if (n.tag === "img" && n.attrs?.path?.includes("/avatars/")) out.push(n.attrs.path); for (const k of n.kids ?? []) findImg(k, out); return out; };
+  assert.ok(findImg(row2, [])[0].endsWith(`/avatars/${faceOf("term-t2", undefined)}.jpg`), "another worker has its own photo");
+  // The same address keeps the same photo after a restart (a fresh Sidebar reading the same state).
+  const fresh = draw(new Sidebar(w.ctx.cx), w.ctx);
+  assert.ok(findImg(byId(fresh, "tab-t1"), [])[0].endsWith(`/avatars/${photo}.jpg`), "the same worker keeps the same photo");
   const letters = []; const walkLet = (n) => { if (!n || typeof n === "string") return; if (n.labels?.some((l) => l === "herdr-meoworc")) letters.push(n); for (const k of n.kids ?? []) walkLet(k); };
   walkLet(row);
   assert.ok(letters.length, "screen readers get the full name");
-  // C.A.T keeps the cat picture: the only photo left in the sidebar, over a drawn "C" that stands in
-  // until Herdr has painted the picture.
+  // C.A.T keeps the cat picture over a drawn "C" that stands in until Herdr has painted the picture.
   const coord = byId(tree, "coordinator");
-  const paths = []; const walkP = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path) paths.push(n.attrs.path); for (const k of n.kids ?? []) walkP(k); };
-  walkP(tree);
+  const paths = findImg(tree, []);
   assert.ok(paths.some((p) => p.endsWith("/cat.jpg")), "C.A.T still has its picture");
-  assert.ok(!paths.some((p) => p.includes("/avatars/worker-")), "no worker photo is drawn");
   assert.ok(text(coord).startsWith("C"), "C.A.T's initial stands in behind its picture");
   let fallbackLabel = false; walk(coord, (n) => { if (n.labels?.includes("C")) fallbackLabel = true; });
   assert.ok(fallbackLabel, "the stand-in is named for screen readers");
-  // The sidebar redraws once a second at first so late-loaded pictures appear even on a quiet page.
-  const redraw = w.ctx.timers.find((t) => !t.once && t.ms === 1000);
-  assert.ok(redraw, "a redraw timer is scheduled at start");
-  let notified = 0; const fakeCx = { notify() { notified++; } };
-  for (let i = 0; i < 3; i++) redraw.fn(fakeCx);
-  assert.equal(notified, 3, "it redraws while it runs");
-  assert.ok(w.ctx.timers.some((t) => t.once && t.ms === 17000), "and stops after 17 s");
+  // A picture change (start, a new worker) starts a short redraw burst; the same pictures do not.
+  assert.ok(w.sidebar.photos.seen?.includes("logo"), "the pictures shown are tracked");
+  const before = w.sidebar.photos.seen;
+  draw(w.sidebar, w.ctx);
+  assert.equal(w.sidebar.photos.seen, before);
+  w.state.spaces = [...w.state.spaces, { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] }];
+  w.state.panes = [...w.state.panes, pane("t3", "Docs")];
+  draw(w.sidebar, w.ctx);
+  assert.notEqual(w.sidebar.photos.seen, before, "a new worker changes the pictures and starts redraws");
 });
