@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
 import { C } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
 import { inboxWaiting } from "./board-todo-model.js";
@@ -15,8 +15,8 @@ import { mentions, messages } from "./slack.js";
 import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
-import { coordinatorPicture, face } from "./avatar.js";
-import { Redraws } from "./photos.js";
+import { coordinatorPicture, face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
 
@@ -45,12 +45,12 @@ export class Sidebar {
     if (!Array.isArray(saved) || all.length === 0) return foldedIds(saved, all);
     const now = Date.now(), there = new Set(all.map((s) => s.id));
     const missing = {};
-    let dropped = false, kept = 0;
+    let dropped = false;
     for (const id of saved) {
-      if (there.has(id)) { kept++; continue; }
+      if (there.has(id)) continue;
       const since = this.missingSince[id] ?? now;
       if (now - since > 4000) { dropped = true; continue; }
-      missing[id] = since; kept++;
+      missing[id] = since;
     }
     this.missingSince = missing;
     const list = foldedIds(saved, all); // unique, in order, only those there
@@ -67,10 +67,11 @@ export class Sidebar {
     return out;
   }
 
-  /** Folds an open space's workers under its heading, or opens them again. */
+  /** Folds an open space's workers under its heading, or opens them again. A space that is missing for a
+   *  moment keeps its fold, as in foldedNow(). */
   toggleSpace(id, cx) {
     cx.stop_propagation();
-    const now = foldedIds(shared(FOLDED), spaces());
+    const now = this.foldedNow();
     const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
     setShared(FOLDED, next);
     cx.notify();
@@ -189,8 +190,8 @@ export class Sidebar {
       .on_mouse_down("left", stop)
       .child(h_flex().pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().flex_none().truncate().text_size(14.5).font_semibold().child(text))
-          .child(div().flex_none().truncate().text_size(12).opacity(0.75).child(detail)))
+          .child(div().min_w(0).truncate().text_size(14.5).font_semibold().child(text))
+          .child(div().min_w(0).truncate().text_size(12).opacity(0.75).child(detail)))
         .child(iconButton("settings", "Settings", "gear", () => run("app.settings")))
         .child(iconButton("setup", "Setup", "setup", openSetup)))
       .child(h_flex().flex_none().gap(8).items_center()
@@ -204,7 +205,7 @@ export class Sidebar {
     const summary = spaceCounts(shown);
     const folded = this.foldedNow();
     const visible = visibleRows(shown, folded);
-    this.photos.changed(["logo", "cat", ...visible.filter((r) => r.kind !== "space" && r.kind !== "machine").map((r) => `${r.address ?? r.terminal ?? ""}:${r.name ?? ""}`)].join("|"), cx);
+    this.photos.changed(photoSignature(["cat", "logo", ...visible.filter((r) => r.kind !== "space" && r.kind !== "machine").map((r) => photoOf(r.address ?? r.terminal))]), cx, !checking());
     const count = counts(everyone());
     this.commits.watch(rows, cx);
     this.cards.watch(cx);

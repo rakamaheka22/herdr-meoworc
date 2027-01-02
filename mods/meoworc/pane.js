@@ -1,11 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { home, panes, props } from "herdr";
+import { checking, home, panes, props } from "herdr";
 import { C } from "./palette.js";
 import { crewRows } from "./crew.js";
 import { inkOn, paneName, shortFolder } from "./model.js";
-import { face } from "./avatar.js";
-import { Redraws } from "./photos.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { icon, programIcon } from "./ui.js";
 
 const STATUS = { working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime] };
@@ -17,7 +17,7 @@ export class PaneHeader {
   render(cx) {
     const p = panes().find((x) => x.pane === props()?.pane);
     if (!p) return div();
-    this.photos.changed(p.terminal ?? "none", cx);
+    this.photos.changed(photoSignature([photoOf(p.terminal)]), cx, !checking());
     const row = p.status && p.terminal ? crewRows().find((r) => r.address === p.terminal) : null;
     const behind = p.program_background;
     const dark = behind && inkOn(behind) === "dark"; // dark text, on a program with a light background
