@@ -3,7 +3,7 @@
 // code runs against real repositories. No Herdr window is opened, nothing touches the person's repositories.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -25,7 +25,7 @@ pkg("herdr", `
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null };
+export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
   __state.calls.push([command, args, { ...options }]);
   if (__state.execBefore) __state.execBefore(command, args, options);
@@ -66,9 +66,13 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
   child.on("close", (code) => {
     if (done) return;
     done = true; clearTimeout(timer);
-    let out = stdout;
+    let out = stdout, err = stderr;
     if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
-    resolve({ code: code ?? 1, stdout: out, stderr });
+    if (__state.execTransform) {
+      const t = __state.execTransform(command, args, { code: code ?? 1, stdout: out, stderr: err });
+      if (t) { out = t.stdout ?? out; err = t.stderr ?? err; }
+    }
+    resolve({ code: code ?? 1, stdout: out, stderr: err });
   });
 });
 export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
@@ -78,7 +82,7 @@ const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
   branches, switchBranch, stashes, stashFiles, stashFileDiff, stashPush, stashPop,
-  checkTimedOut, timedOutWrite,
+  checkTimedOut, timedOutWrite, unlockTimedOut,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -1296,20 +1300,26 @@ test("a hook that asks for input ends at the time limit: only git is killed, the
   assert.match(r.sentence, /may still be finishing/i);
   assert.match(r.sentence, /remote check says what arrived/i);
   assert.match(r.sentence, /branch main is not on origin now/i, "the remote is read after the timeout and says it is not there");
-  assert.match(r.sentence, /stay locked until a check/);
+  assert.match(r.sentence, /stay locked until the remote has the branch|Unlock anyway/);
   assert.ok(took >= 700 && took < 5000, `ended at the limit (took ${took} ms)`);
-  // Herdr kills only git itself: the hook child keeps running until the test ends it.
-  const out = join(repo, "hook-out.txt");
+  try {
+    // Herdr kills only git itself: the hook child keeps running until the test ends it.
+    const out = join(repo, "hook-out.txt");
+    await wait(300);
+    const s1 = statSync(out).size;
+    await wait(300);
+    assert.ok(statSync(out).size > s1, "the hook child outlives git (only git itself was killed)");
+    assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "nothing was pushed");
+  } finally {
+    killPidFile(join(repo, "hook.pid"));
+  }
   await wait(300);
-  const s1 = statSync(out).size;
-  await wait(300);
-  assert.ok(statSync(out).size > s1, "the hook child outlives git (only git itself was killed)");
-  assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "nothing was pushed");
-  killPidFile(join(repo, "hook.pid"));
-  await wait(300);
-  const cleared = await checkTimedOut(repo);
-  assert.equal(cleared.blocked, false, "after the hook is gone, a check sees no lock and a readable repository");
-  assert.equal(timedOutWrite(repo), null);
+  const held = await checkTimedOut(repo);
+  assert.equal(held.blocked, true, "a push stays locked until the remote has the branch");
+  assert.match(held.report.sentence, /not on origin now|remote has not shown the branch yet/);
+  const unlocked = await unlockTimedOut(repo);
+  assert.equal(unlocked.unlocked, true);
+  assert.equal(timedOutWrite(repo), null, "Unlock anyway clears the lock");
 });
 
 // ------------------------------------------------------------------------------------------------ review fixes M1-M5
@@ -1493,8 +1503,12 @@ test("time limit under four host behaviours, a lock left named on Check again an
       assert.match(held.report.sentence, new RegExp(lock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names the lock path");
       assert.equal(existsSync(lock), true, "Meoworc never removes a lock itself");
       rmSync(lock);
-      const clear = await checkTimedOut(folder);
-      assert.equal(clear.blocked, false);
+      const heldRemote = await checkTimedOut(folder);
+      assert.equal(heldRemote.blocked, true, "push waits for the remote or Unlock anyway");
+      assert.match(heldRemote.report.sentence, /remote has not shown the branch yet/i);
+      assert.equal((await unlockTimedOut(folder)).unlocked, true);
+      assert.equal(timedOutWrite(folder), null);
+      assert.equal((await checkTimedOut(folder)).blocked, false, "never a lock for ever");
     }
     // (b) Only git itself ended (real Herdr): the hook child keeps running; writes stay locked until a check.
     herdr.__state.execTimeoutMode = "git";
@@ -1511,8 +1525,10 @@ test("time limit under four host behaviours, a lock left named on Check again an
       assert.ok(timedOutWrite(plan.folder));
       killPidFile(join(plan.folder, "hook.pid"));
       await wait(250);
-      const clear = await checkTimedOut(plan.folder);
-      assert.equal(clear.blocked, false);
+      const held2 = await checkTimedOut(plan.folder);
+      assert.equal(held2.blocked, true, "push still waits for the remote (not arrived)");
+      assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
+      assert.equal(timedOutWrite(plan.folder), null);
     }
     // (c) Nothing ended: git keeps running after the limit and the push completes; the lock holds until the
     //     remote read shows it arrived.
@@ -1606,5 +1622,295 @@ test("a timeout during a stash pop reads the state: the stash is still there, ch
   assert.ok(entry);
   assert.equal(entry.report.stashText, `The stash ${st.stash.slice(0, 7)} is still in the list.`);
   const clear = await checkTimedOut(repo);
+  assert.equal(clear.blocked, false);
+});
+
+
+// ------------------------------------------------------------------------------------------------ re-review at 1c2737c
+test("every command that talks to a remote runs with the write prefix: no asking, ssh BatchMode", async () => {
+  const bare = bareRemote("remote prefix");
+  const repo = newRepo("remote prefix");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const two = commit(repo, "a.txt", "two\n", "two");
+  herdr.__state.calls = [];
+  assert.equal((await fetchRemote(repo)).ok, true);
+  assert.equal((await pullFastForward(repo)).ok, true);
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  assert.equal((await pushBranch(plan)).ok, true);
+  // The timeout report's ls-remote is a remote command too.
+  await runWrite(repo, { what: "push", timeout: 1500 }, async () => ({
+    ok: false, kind: "timeout", sentence: "Git took too long",
+    timeoutContext: { push: { remote: "origin", remoteBranch: "main", head: two, branch: "main" } },
+  }));
+  await unlockTimedOut(repo);
+  const commandOf = (args) => {
+    let i = 0;
+    while (i < args.length) {
+      if (args[i] === "--no-pager") { i++; continue; }
+      if (args[i] === "-c") { i += 2; continue; }
+      return args[i];
+    }
+    return null;
+  };
+  const remoteCalls = herdr.__state.calls.filter(([cmd, args]) => cmd === "git" && ["fetch", "pull", "push", "ls-remote"].includes(commandOf(args)));
+  const seen = new Set(remoteCalls.map(([, args]) => commandOf(args)));
+  for (const c of ["fetch", "pull", "push", "ls-remote"]) assert.ok(seen.has(c), `a real ${c} call was checked`);
+  for (const [, args] of remoteCalls) {
+    assert.ok(args.includes("credential.interactive=false"), `${commandOf(args)}: credential.interactive=false`);
+    assert.ok(args.includes("core.askPass="), `${commandOf(args)}: empty core.askPass`);
+    assert.ok(args.some((a) => a.startsWith("core.sshCommand=")), `${commandOf(args)}: ssh BatchMode through core.sshCommand`);
+    assert.equal(args[0], "--no-pager");
+  }
+});
+
+test("ls-remote after a timed-out push never asks: a GIT_ASKPASS script does not run", async () => {
+  const srv = await authServer();
+  const marker = join(root, `${++n} askpass-ran.txt`);
+  const script = join(root, `${++n} askpass.sh`);
+  writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 0\n`);
+  chmodSync(script, 0o755);
+  const oldAsk = process.env.GIT_ASKPASS, oldTerm = process.env.GIT_TERMINAL_PROMPT;
+  try {
+    process.env.GIT_ASKPASS = script;
+    delete process.env.GIT_TERMINAL_PROMPT;
+    const repo = httpClient("push timeout ls-remote askpass", `http://127.0.0.1:${srv.port}/repo.git`);
+    const head = commit(repo, "a.txt", "a\n", "one");
+    herdr.__state.calls = [];
+    const r = await runWrite(repo, { what: "push", timeout: 2000 }, async () => ({
+      ok: false, kind: "timeout", sentence: "Git took too long",
+      timeoutContext: { push: { remote: "origin", remoteBranch: "main", head, branch: "main" } },
+    }));
+    assert.equal(r.ok, false); assert.equal(r.kind, "timeout");
+    assert.equal(existsSync(marker), false, "the askpass script never ran");
+    const ls = herdr.__state.calls.filter(([, args]) => args.includes("ls-remote"));
+    assert.ok(ls.length >= 1, "the timeout report read the remote with ls-remote");
+    const args = ls[0][1];
+    assert.ok(args.includes("credential.interactive=false"));
+    assert.ok(args.includes("core.askPass="));
+    assert.match(r.sentence, /could not be checked|is not on origin now/i);
+    await unlockTimedOut(repo);
+  } finally {
+    if (oldAsk == null) delete process.env.GIT_ASKPASS; else process.env.GIT_ASKPASS = oldAsk;
+    if (oldTerm == null) delete process.env.GIT_TERMINAL_PROMPT; else process.env.GIT_TERMINAL_PROMPT = oldTerm;
+    await srv.close();
+  }
+});
+
+test("stash pop with a translated git or somebody else dropping at the drop time: restores only what the listings or git name as ours", async () => {
+  const make = (label) => {
+    const dir = newRepo(label);
+    commit(dir, [["a.txt", "a\n"], ["b.txt", "base b\n"], ["c.txt", "base c\n"]], "base");
+    return dir;
+  };
+  const pushStash = async (dir, message, file, body) => { write(dir, file, body); const r = await stashPush(dir, { message }); assert.equal(r.ok, true, r.sentence); return r.stash; };
+  const listOf = async (dir) => (await stashes(dir)).stashes;
+  try {
+    // A. Translated drop output + another stash pushed above the chosen one before the drop: the drop by the
+    //    fresh number takes the other stash D; the listings before/after name D, D is put back with its message,
+    //    and the sentence says the chosen stash B is still listed.
+    {
+      const dir = make("pop translated wrong drop");
+      const B = await pushStash(dir, "B", "b.txt", "B\n");
+      const D = await pushStash(dir, "D", "c.txt", "D\n");
+      let raced = false;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!raced && args.includes("stash") && args.includes("drop")) {
+          raced = true;
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+        }
+      };
+      herdr.__state.execTransform = (cmd, args) => (cmd === "git" && args.includes("stash") && args.includes("drop") ? { stdout: "Stash-Eintrag entfernt\n", stderr: "" } : null);
+      const r = await stashPop(dir, B);
+      assert.equal(r.ok, true, r.sentence);
+      assert.match(r.sentence, /another stash had taken that number in between and was dropped instead; it was put back/i);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is still listed`));
+      const list = await listOf(dir);
+      assert.equal(list.some((s) => s.hash === B), true, "the chosen stash is still listed");
+      assert.equal(list.some((s) => s.hash === D), true, "the wrongly dropped stash was put back");
+      assert.equal(list.find((s) => s.hash === D).message, "D", "its message was kept");
+      assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "B\n", "the chosen stash was applied");
+    }
+    // B. English output: our drop printed D; somebody else dropped the chosen B at the same time. D is put back
+    //    at once; B is named as another stash gone with how to restore it; the chosen stash is no longer listed.
+    {
+      herdr.__state.execBefore = null; herdr.__state.execTransform = null;
+      const dir = make("pop other drop english");
+      const B = await pushStash(dir, "B", "b.txt", "B\n");
+      const D = await pushStash(dir, "D", "c.txt", "D\n");
+      let raced = false, lists = 0;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!raced && args.includes("stash") && args.includes("drop")) {
+          raced = true;
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+        }
+        // Somebody else drops the chosen stash after our drop, before our re-list.
+        if (raced && args.includes("stash") && args.includes("list")) {
+          lists++;
+          if (lists === 1) git(dir, ["stash", "drop", "-q", "stash@{1}"]);
+        }
+      };
+      const r = await stashPop(dir, B);
+      assert.equal(r.ok, true, r.sentence);
+      assert.match(r.sentence, /another stash had taken that number in between and was dropped instead; it was put back/i);
+      assert.match(r.sentence, new RegExp(`${B.slice(0, 7)} \\(${B}\\)`), "names the chosen stash gone at the same time");
+      assert.match(r.sentence, /git stash store/);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is no longer listed`));
+      const list = await listOf(dir);
+      assert.equal(list.some((s) => s.hash === D), true, "our wrongly dropped D was put back");
+      assert.equal(list.some((s) => s.hash === B), false, "the chosen stash was dropped by somebody else");
+    }
+    // C. Same race with a translated git: two ids left the list (D and B) and git printed no id we can read;
+    //    nothing is put back, both ids are named with how to store them, and the chosen stash is said to be gone.
+    {
+      herdr.__state.execBefore = null; herdr.__state.execTransform = null;
+      const dir = make("pop other drop translated");
+      const B = await pushStash(dir, "B", "b.txt", "B\n");
+      const D = await pushStash(dir, "D", "c.txt", "D\n");
+      let raced = false, lists = 0;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!raced && args.includes("stash") && args.includes("drop")) {
+          raced = true;
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+        }
+        if (raced && args.includes("stash") && args.includes("list")) {
+          lists++;
+          if (lists === 1) git(dir, ["stash", "drop", "-q", "stash@{1}"]);
+        }
+      };
+      herdr.__state.execTransform = (cmd, args) => (cmd === "git" && args.includes("stash") && args.includes("drop") ? { stdout: "Stash-Eintrag entfernt\n", stderr: "" } : null);
+      const r = await stashPop(dir, B);
+      assert.equal(r.ok, true, r.sentence);
+      assert.match(r.sentence, /more than one entry left the list at the same time and git did not print which one it dropped, so nothing was put back/i);
+      assert.ok(r.sentence.includes(D), "names the other gone id");
+      assert.ok(r.sentence.includes(B), "names the chosen gone id");
+      assert.match(r.sentence, /git stash store <id>/);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is no longer listed`));
+      const list = await listOf(dir);
+      assert.equal(list.some((s) => s.hash === D), false, "nothing was put back without a way to tell ours");
+      assert.equal(list.some((s) => s.hash === B), false);
+    }
+    // D. A drop git refuses (a lock file): one plain sentence, says whether the chosen stash is still listed,
+    //    never contradicts itself ("dropped it failed … the stash is still there").
+    {
+      herdr.__state.execBefore = null; herdr.__state.execTransform = null;
+      const dir = make("pop drop fails");
+      const B = await pushStash(dir, "B", "b.txt", "B\n");
+      const lock = join(dir, ".git", "refs", "stash.lock");
+      herdr.__state.execBefore = (_cmd, args) => { if (args.includes("stash") && args.includes("drop")) writeFileSync(lock, ""); };
+      const r = await stashPop(dir, B);
+      assert.equal(r.ok, true, r.sentence);
+      assert.match(r.sentence, new RegExp(`^Applied the stash, but dropping it did not finish\\. The chosen stash ${B.slice(0, 7)} is still listed\\.$`));
+      assert.equal(/no longer there|Nothing was changed/.test(r.sentence), false, "never contradicts itself");
+      assert.ok(r.detail && /stash\.lock/.test(r.detail), "git's words stay under Details");
+      rmSync(lock, { force: true });
+      assert.equal((await listOf(dir)).some((s) => s.hash === B), true, "the chosen stash stayed");
+    }
+  } finally {
+    herdr.__state.execBefore = null;
+    herdr.__state.execTransform = null;
+  }
+});
+
+test("a time limit lock is keyed by the real repository root, not the folder spelling (symlink, subfolder, case)", async () => {
+  const bare = bareRemote("root lock remote");
+  const repo = newRepo("root lock");
+  commit(repo, "a.txt", "a\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  commit(repo, "b.txt", "b\n", "two");
+  const folder = (await probe(repo)).folder;
+  const t = await runWrite(folder, { what: "fetch", timeout: 1500 }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "x" }));
+  assert.equal(t.kind, "timeout");
+  assert.ok(timedOutWrite(folder));
+  assert.ok(timedOutWrite(repo), "another spelling of the same root (the macOS /var and /private/var pair) finds the entry");
+  const link = join(root, `${++n} link to root lock`);
+  symlinkSync(folder, link, "dir");
+  const sub = join(folder, "src"); mkdirSync(sub, { recursive: true });
+  // A write through a symlink is blocked and runs nothing: the fresh state resolves the real root.
+  herdr.__state.calls = [];
+  const viaLink = await fetchRemote(link);
+  assert.equal(viaLink.ok, false); assert.equal(viaLink.kind, "blocked");
+  assert.equal(herdr.__state.calls.some(([, args]) => args.includes("fetch")), false, "nothing ran through the symlink");
+  assert.ok(timedOutWrite(link), "the symlink spelling finds the same entry once resolved");
+  // A write through a subfolder is blocked too, and finds the same entry.
+  herdr.__state.calls = [];
+  const viaSub = await fetchRemote(sub);
+  assert.equal(viaSub.ok, false); assert.equal(viaSub.kind, "blocked");
+  assert.equal(herdr.__state.calls.some(([, args]) => args.includes("fetch")), false, "nothing ran through the subfolder");
+  assert.ok(timedOutWrite(sub), "a subfolder is the same repository");
+  // A different spelling that is not the real root is never matched by text alone.
+  const lower = folder.toLowerCase();
+  if (lower !== folder) assert.equal(timedOutWrite(lower), null, "the entry is keyed by the root git gave, not a spelling");
+  // Another case spelling where the filesystem resolves it (macOS/Windows): blocked via the resolved root.
+  const upper = folder.toUpperCase();
+  if (upper !== folder && existsSync(upper)) {
+    herdr.__state.calls = [];
+    const viaUpper = await fetchRemote(upper);
+    assert.equal(viaUpper.ok, false); assert.equal(viaUpper.kind, "blocked");
+    assert.equal(herdr.__state.calls.some(([, args]) => args.includes("fetch")), false, "nothing ran through the case variant");
+    assert.ok(timedOutWrite(upper), "the resolved root is the same entry");
+    assert.ok(timedOutWrite(folder));
+  }
+  // Pushing through another spelling is blocked too; the plan is only a read.
+  const plan = await planPush(link);
+  assert.equal(plan.ok, true, plan.sentence);
+  const pushed = await pushBranch({ ...plan, timeout: 1000 });
+  assert.equal(pushed.ok, false); assert.equal(pushed.kind, "blocked");
+  // Check again and Unlock anyway work from another spelling (a lock keeps it blocked for the check).
+  const lock = join(folder, ".git", "index.lock");
+  writeFileSync(lock, "");
+  const held = await checkTimedOut(link);
+  assert.equal(held.blocked, true);
+  assert.match(held.report.sentence, /index\.lock/);
+  const unlocked = await unlockTimedOut(sub);
+  assert.equal(unlocked.unlocked, true);
+  assert.equal(timedOutWrite(folder), null);
+  rmSync(lock);
+  herdr.__state.calls = [];
+  const after = await fetchRemote(link);
+  assert.equal(after.ok, true, after.sentence);
+});
+
+test("a timed-out repository that disappears is cleared on check", async () => {
+  const repo = newRepo("vanished root");
+  commit(repo, "a.txt", "a\n", "one");
+  const folder = (await probe(repo)).folder;
+  const t = await runWrite(repo, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long" }));
+  assert.equal(t.kind, "timeout");
+  assert.ok(timedOutWrite(folder));
+  rmSync(folder, { recursive: true, force: true });
+  assert.ok(timedOutWrite(folder), "still remembered until checked");
+  const r = await checkTimedOut(folder);
+  assert.equal(r.ok, true); assert.equal(r.blocked, false); assert.equal(r.vanished, true);
+  assert.equal(timedOutWrite(folder), null, "the entry of a vanished repository is gone");
+});
+
+test("lock files are found anywhere under the git folder (bounded, never objects) and never removed", async () => {
+  const repo = newRepo("locks general");
+  commit(repo, "a.txt", "a\n", "one");
+  const folder = (await probe(repo)).folder;
+  const rels = [".git/FETCH_HEAD.lock", ".git/ORIG_HEAD.lock", ".git/logs/refs/stash.lock", ".git/refs/heads/other.lock"];
+  for (const rel of rels) { mkdirSync(dirname(join(folder, rel)), { recursive: true }); writeFileSync(join(folder, rel), ""); }
+  const inObjects = join(folder, ".git", "objects", "keeper.lock");
+  mkdirSync(dirname(inObjects), { recursive: true });
+  writeFileSync(inObjects, "");
+  const t = await runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long" }));
+  assert.equal(t.kind, "timeout");
+  for (const rel of rels) {
+    assert.ok(t.sentence.includes(join(folder, rel)), `names ${rel}`);
+    assert.equal(existsSync(join(folder, rel)), true, "never removed");
+  }
+  assert.equal(t.sentence.includes(inObjects), false, "objects is not walked");
+  assert.equal(timedOutWrite(folder).report.locks.length, rels.length);
+  const held = await checkTimedOut(folder);
+  assert.equal(held.blocked, true);
+  for (const rel of rels) rmSync(join(folder, rel));
+  const clear = await checkTimedOut(folder);
   assert.equal(clear.blocked, false);
 });

@@ -4,7 +4,7 @@
 // the detail card's drag, the wide and wrap switches, and contrast in light and dark pages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -1745,6 +1745,7 @@ test("after a time limit the panel says Still running with the time, has no Stop
   byId(tree, "git-write-timeout-details").handlers.click({}, ctx.cx);
   tree = panel.render(ctx.cx);
   assert.equal(texts(byId(tree, "git-write-timeout-detail")), "host words");
+  assert.equal(byId(tree, "git-write-unlock"), null, "Unlock anyway is for a push waiting on its remote");
   // A lock left behind is named with its path, keeps the panel locked and is never removed by Meoworc.
   const lock = join(folder, ".git", "index.lock");
   writeFileSync(lock, "");
@@ -1759,11 +1760,12 @@ test("after a time limit the panel says Still running with the time, has no Stop
   // Removing the lock in the terminal and pressing Check again unlocks, with a result naming repo and folder.
   rmSync(lock);
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Git looks finished") && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Git looks clear") && !panel.busy));
   await ctx.settle();
   tree = panel.render(ctx.cx);
   assert.equal(byId(tree, "git-write-timeout"), null, "the timeout card goes when the check clears it");
-  assert.match(texts(byId(tree, "git-write-done-text")), /^\d+ timeout card \(.+\): Git looks finished/);
+  assert.match(texts(byId(tree, "git-write-done-text")), /^\d+ timeout card \(.+\): Git looks clear/);
+  assert.match(texts(byId(tree, "git-write-done-text")), /may still be running — check git status/);
   assert.equal(typeof byId(tree, "git-fetch").handlers.click, "function", "writes unlock after the check");
 });
 
@@ -1809,4 +1811,105 @@ test("bare repositories offer no Fetch/Pull/Push; an agent whose folder is not k
   assert.match(q, /^.+unknown agent remote \(.+\): Delivery has no folder known yet and may be working in this repository\. Pull --ff-only anyway\?$/);
   assert.equal(q.includes("Remote"), false, "an agent on another machine with the same path is not taken for one here");
   byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
+});
+
+test("after a timed-out push: Check again reads the remote, stays locked until it has the branch, Unlock anyway unlocks honestly", async () => {
+  light();
+  const repo = newRepo("push timeout card");
+  commit(repo, [["a.txt", "a\n"]], "one");
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  const folder = panel.repo.folder;
+  const head = (await gitMod.probe(folder)).head;
+  await gitMod.runWrite(folder, { what: "push" }, async () => ({
+    ok: false, kind: "timeout", sentence: "Git took too long", detail: "host words",
+    timeoutContext: { push: { remote: "origin", remoteBranch: "main", head, branch: "main" } },
+  }));
+  let tree = panel.render(ctx.cx);
+  let txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.match(txt, /stay locked until the remote has the branch, or you press Unlock anyway/i);
+  assert.equal(texts(byId(tree, "git-write-unlock")), "Unlock anyway");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "locked while the push waits");
+  // Check again reads the remote each time (no remote origin here: not known yet) and stays locked.
+  const lsCount = () => (state.execCalls ?? []).filter(([, args]) => args.includes("ls-remote")).length;
+  const beforeLs = lsCount();
+  assert.ok(beforeLs >= 1, "the timeout report read the remote once");
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 400));
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-write-timeout"), "still locked while the remote has not shown the branch");
+  assert.match(texts(byId(tree, "git-write-timeout-text")), /not yet known|has not shown the branch|not on origin/i);
+  assert.equal(lsCount(), beforeLs + 1, "Check again read the remote again");
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 400));
+  tree = panel.render(ctx.cx);
+  assert.equal(lsCount(), beforeLs + 2, "every Check again reads the remote");
+  assert.equal(byId(tree, "git-actions") !== null, true);
+  // Unlock anyway: honest wording; card goes; writes unlock.
+  byId(tree, "git-write-unlock").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Unlocked anyway before the remote showed the branch") && !panel.busy));
+  await ctx.settle();
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-timeout"), null);
+  assert.match(texts(byId(tree, "git-write-done-text")), /Unlocked anyway before the remote showed the branch/);
+  assert.match(texts(byId(tree, "git-write-done-text")), /may still be running — check git status/);
+  assert.equal(typeof byId(tree, "git-fetch").handlers.click, "function", "writes unlock after Unlock anyway");
+});
+
+test("a waiting question is keyed by the real repository root, not the folder spelling (symlink, subfolder, case)", async () => {
+  light();
+  const bare = bareRemote("spell remote");
+  const repo = newRepo("spell", { remote: "git@github.com:example/spell-repo.git" });
+  commit(repo, [["a.txt", "a\n"]], "one");
+  git(repo, ["config", "remote.origin.pushurl", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  commit(repo, [["b.txt", "b\n"]], "two");
+  const real = realpathSync(repo);
+  const sub = join(real, "src"); mkdirSync(sub, { recursive: true });
+  const variants = [sub];
+  const link = join(root, `${++n} link-spell`);
+  try { symlinkSync(real, link, "dir"); variants.unshift(link); } catch { /* Windows without symlink rights */ }
+  const upper = real.toUpperCase();
+  if (upper !== real && existsSync(upper)) variants.push(upper);
+  for (const shown of variants) {
+    const { ctx } = world({ repo: shown });
+    const panel = new GitPanel(ctx.cx);
+    await panel.scan(ctx.cx);
+    assert.equal(panel.repo.folder, real, `probe resolves ${shown} to the real root`);
+    let tree = panel.render(ctx.cx);
+    byId(tree, "git-push").handlers.click({}, ctx.cx);
+    assert.ok(await until(() => Boolean(panel.confirm)));
+    assert.ok(panel.confirm.repoId.includes(real), "the question identity holds the real root");
+    assert.equal(panel.confirm.repoId.includes(JSON.stringify(shown).slice(1, -1)), shown === real, "never the folder spelling");
+    await panel.pickRepo(real, ctx.cx);
+    assert.ok(panel.confirm, "the same repository under another spelling keeps the question");
+    await panel.scan(ctx.cx, { force: true });
+    assert.ok(panel.confirm, "still the same repository and branch");
+    const other = newRepo("spell other", { remote: "git@github.com:example/other-repo.git" });
+    commit(other, [["c.txt", "c\n"]], "one");
+    panel.writeDone = { sentence: "old" };
+    await panel.pickRepo(other, ctx.cx);
+    assert.equal(panel.confirm, null, "another repository clears the question");
+    assert.equal(panel.writeDone, null, "and the old result");
+  }
+});
+
+test("a timed-out repository that vanishes clears its timeout card and entry on the next scan", async () => {
+  light();
+  const repo = newRepo("timeout vanished");
+  commit(repo, [["a.txt", "a\n"]], "one");
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  const folder = panel.repo.folder;
+  await gitMod.runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "" }));
+  let tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-write-timeout"));
+  rmSync(folder, { recursive: true, force: true });
+  await panel.scan(ctx.cx, { force: true });
+  await ctx.settle();
+  assert.equal(gitMod.timedOutWrite(folder), null, "the entry of a vanished repository is gone");
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-timeout"), null);
 });

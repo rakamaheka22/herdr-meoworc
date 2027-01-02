@@ -313,11 +313,15 @@ Herdr ends git hard and a limit hit during a folder change can leave a half-chan
 10 s the panel says **Still running: …** with the time and stays readable; there is no Stop button for the
 commands that change the folder. When the limit is reached Meoworc only knows it stopped waiting: Herdr kills git
 itself, not its children, so a hook, filter, helper, ssh or signer may still be finishing. The panel then reads
-the state and says what it finds — any lock file left, with its path; the changed files now; whether the stash is
-still listed; and after a timed-out push, what the remote has (read with `ls-remote`) — and what to do. A lock
-left behind is named and never removed by Meoworc. Writes in that repository stay locked until **Check again**
-finds no lock file and the repository readable (and, for a push, updates the remote answer); a timeout card says
-what was found and carries the button. Other failures give one plain sentence — lock file (any `.lock`, with its
+the state and says what it finds — any `.lock` file left under the git folder (bounded, never inside `objects`),
+with its path; the changed files now; whether the stash is still listed; and after a timed-out push, what the
+remote has (read with `ls-remote` under the same settings that never ask) — and what to do. A lock left behind is
+named and never removed by Meoworc. Writes in that repository stay locked until **Check again** finds no lock file
+and the repository readable; after a timed-out push it stays locked until the remote has the branch (each **Check
+again** reads the remote again) or the person presses **Unlock anyway** after reading that it is not yet known.
+Unlocking is worded honestly: a hook, filter or SSH of the timed-out command may still be running. The lock, the
+timeout entry and questions are keyed by the repository root git resolves (a symlink, a subfolder or another
+case of the path is the same repository); a timed-out repository that disappears is forgotten on the next check. Other failures give one plain sentence — lock file (any `.lock`, with its
 path), merge/rebase/cherry-pick/revert/bisect/git am under way with conflicted files counted, uncommitted changes
 or an untracked file that would be overwritten, a diverged pull, a stash pop conflict with the conflicted files
 named and the stash kept, a missing stash or branch, no upstream or a gone one, a rejected non-fast-forward push,

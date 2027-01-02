@@ -5,13 +5,14 @@
 // a repository's own scripts (Git LFS's clean filter among them) never run. A path is always after "--" and
 // given as a literal pathspec, so a name is never read as an option. Nothing here writes, fetches, switches or
 // installs hooks.
+import { readdir } from "fs/promises";
 import { exec, readTextFile } from "herdr";
 import {
   attachLabels, fileRows, parseBranchRefs, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
   parseWorktrees, reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
 import {
-  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pathInside, pullCommand, pushCommand, safeName,
+  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, lsRemoteCommand, pathInside, pullCommand, pushCommand, safeName,
   stashApplyCommand, stashDropCommand, stashPushCommand, stashStoreCommand, switchLocalCommand, switchRemoteCommand,
   writeBlocker, writeFailure, writePrefix, writeTimeout,
 } from "./git-write-model.js";
@@ -128,6 +129,24 @@ async function remotesOf(g) {
   return r.ok ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
 }
 
+// Folder spellings of one repository (a symlink, a subfolder, another case) resolve to the root git gives, so
+// lock/timeout entries and questions are keyed by that root, never by the spelling.
+const folderAliases = new Map(); // `${on}|${normalised folder}` -> canonical root
+const normFolder = (p) => String(p ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+const aliasKey = (folder, on) => `${on ?? ""}|${normFolder(folder)}`;
+function rememberAlias(folder, root, on = null) {
+  if (!folder || !root) return;
+  folderAliases.set(aliasKey(folder, on), root);
+  const f = normFolder(folder), r = normFolder(root);
+  if (/^[A-Za-z]:\//.test(f) || /^[A-Za-z]:\//.test(r)) folderAliases.set(`${on ?? ""}|${f.toLowerCase()}`, root);
+}
+function aliasOf(folder, on = null) {
+  const exact = folderAliases.get(aliasKey(folder, on));
+  if (exact) return exact;
+  const f = normFolder(folder);
+  return folderAliases.get(`${on ?? ""}|${f.toLowerCase()}`) ?? null;
+}
+
 /** A repository folder: its top level (or the git folder of a bare repository), name, branch, head, upstream,
  *  ahead/behind, the state of a merge or rebase, and when the remote was last fetched. */
 export async function probe(folder, { on = null } = {}) {
@@ -201,6 +220,7 @@ export async function probe(folder, { on = null } = {}) {
   };
   // A linked worktree keeps `shallow` in the common git folder; a submodule or main repo has it in its own.
   const shallow = (await textThere(commonDir, "shallow", on)) || (await textThere(gitDir, "shallow", on));
+  rememberAlias(folder, root, on);
   return {
     ok: true, folder: root, gitDir, commonDir, worktree: !bare && trimEnd(commonDir) !== trimEnd(gitDir), bare,
     shallow, repoName, remote, remotes, url,
@@ -394,11 +414,41 @@ let currentWrite = null;
 /** The write running now ({ what, folder }) or null: the panel locks its buttons while one runs. */
 export const writeRunning = () => currentWrite;
 
-const timeoutKey = (folder, on) => `${on ?? ""}|${folder ?? ""}`;
-const timedOutWrites = new Map(); // repositories locked after the time limit until a check finds them clear
+const timeoutKey = (root, on) => `${on ?? ""}|${normFolder(root)}`;
+const timedOutWrites = new Map(); // canonical root -> locked-after-timeout entry
 
-/** A repository still locked after git took too long (report included), or null. */
-export const timedOutWrite = (folder, on = null) => timedOutWrites.get(timeoutKey(folder, on)) ?? null;
+// macOS mounts /var, /tmp and /etc as symlinks into /private; the same folder has both spellings before git
+// resolves it. (Any other symlink resolves on the first probe and is remembered in folderAliases.)
+const macSpelling = (p) => {
+  const n = normFolder(p);
+  if (/^\/(var|tmp|etc)(\/|$)/.test(n)) return `/private${n}`;
+  if (/^\/private\/(var|tmp|etc)(\/|$)/.test(n)) return n.slice("/private".length);
+  return null;
+};
+
+/** The locked entry for a folder (resolved root, alias, subfolder, or the other macOS spelling of /var, /tmp,
+ *  /etc), or null. Never matched by an arbitrary spelling or a case variant: the root is what git gave us. */
+function timeoutEntry(folder, on = null) {
+  if (!folder) return null;
+  const direct = timedOutWrites.get(timeoutKey(folder, on));
+  if (direct) return direct;
+  const alias = aliasOf(folder, on);
+  if (alias) {
+    const hit = timedOutWrites.get(timeoutKey(alias, on));
+    if (hit) return hit;
+  }
+  const spellings = [folder, macSpelling(folder)].filter(Boolean);
+  for (const e of timedOutWrites.values()) {
+    if ((e.on ?? null) !== (on ?? null)) continue;
+    // A subfolder of the root is the same repository (the root is what git gave us, resolved).
+    if (spellings.some((f) => pathInside(f, e.root))) return e;
+  }
+  return null;
+}
+
+/** A repository still locked after git took too long (report included), or null. Accepts the root, a symlink,
+ *  a subfolder or another case spelling. */
+export const timedOutWrite = (folder, on = null) => timeoutEntry(folder, on);
 
 /** The state a write is compared against, read again right before it runs. */
 export async function freshState(folder, { on = null } = {}) {
@@ -463,21 +513,65 @@ async function filePresent(path, on) {
   try { const t = await readTextFile(path, { on: on ?? undefined }); return t !== null; } catch { return true; }
 }
 
-/** Lock files a stopped git command might have left in this repository (index, HEAD, config, packed refs, shallow,
- *  stash, current branch and upstream). Never removes them; reports absolute paths. */
-async function lockPaths(folder, on, state) {
-  const g = await folderGit(folder, on);
-  const names = ["index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "refs/stash.lock"];
-  if (state?.branch) { const b = safeName(state.branch); if (b) names.push(`refs/heads/${b}.lock`); }
-  if (state?.upstream) { const u = safeName(state.upstream); if (u) names.push(`refs/remotes/${u}.lock`); }
+/** Every `.lock` file under a git folder (bounded: depth 5, 6000 entries, never inside `objects`). Local walk;
+ *  on another machine a bounded list from the known names and every ref. Never removes them. */
+async function localLockPaths(state) {
+  const dirs = [...new Set([state.gitDir, state.commonDir].filter(Boolean))];
   const found = [];
-  for (const name of names) {
-    const r = await g(["rev-parse", "--path-format=absolute", "--git-path", name]);
-    if (!r.ok) continue;
-    const path = String(r.out ?? "").trim();
-    if (path && await filePresent(path, on)) found.push(path);
+  const budget = { n: 0, max: 6000 };
+  const walk = async (dir, depth) => {
+    if (!dir || depth > 5 || budget.n >= budget.max) return;
+    let names;
+    try { names = await readdir(dir); } catch { return; }
+    for (const name of names) {
+      if (budget.n++ >= budget.max) return;
+      if (name === "objects") continue;
+      const p = `${dir}/${name}`;
+      if (name.endsWith(".lock")) { found.push(p); continue; }
+      if (depth < 5) await walk(p, depth + 1);
+    }
+  };
+  for (const d of dirs) await walk(d, 0);
+  return found;
+}
+
+async function remoteLockPaths(folder, on, state) {
+  const g = await folderGit(folder, on);
+  const fixed = ["index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "FETCH_HEAD.lock",
+    "ORIG_HEAD.lock", "AUTO_MERGE.lock", "refs/stash.lock", "logs/HEAD.lock", "logs/refs/stash.lock"];
+  const names = new Set(fixed);
+  if (state?.branch) { const b = safeName(state.branch); if (b) { names.add(`refs/heads/${b}.lock`); names.add(`logs/refs/heads/${b}.lock`); } }
+  if (state?.upstream) { const u = safeName(state.upstream); if (u) { names.add(`refs/remotes/${u}.lock`); names.add(`logs/refs/remotes/${u}.lock`); } }
+  const refs = await g(["for-each-ref", "--format=%(refname)"]);
+  if (refs.ok) {
+    const list = String(refs.out ?? "").split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 1500);
+    for (const r of list) { names.add(`${r}.lock`); names.add(`logs/${r}.lock`); }
+  }
+  const candidates = [...names].slice(0, 3200);
+  const found = [];
+  for (let i = 0; i < candidates.length; i += 80) {
+    const chunk = candidates.slice(i, i + 80);
+    const args = ["rev-parse", "--path-format=absolute", ...chunk.flatMap((name) => ["--git-path", name])];
+    const r = await g(args);
+    if (!r.ok) {
+      // Older git refused a chunk: ask for each name on its own.
+      for (const name of chunk) {
+        const one = await g(["rev-parse", "--path-format=absolute", "--git-path", name]);
+        if (!one.ok) continue;
+        const path = String(one.out ?? "").trim();
+        if (path && await filePresent(path, on)) found.push(path);
+      }
+      continue;
+    }
+    const paths = String(r.out ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+    for (const path of paths) if (await filePresent(path, on)) found.push(path);
   }
   return [...new Set(found)];
+}
+
+async function lockPaths(folder, on, state) {
+  const found = on ? await remoteLockPaths(folder, on, state) : await localLockPaths(state);
+  return [...new Set(found)].sort();
 }
 
 /** What changed files look like now for a timeout report. */
@@ -509,8 +603,12 @@ async function stashLine(folder, on, context, what) {
 async function remotePushLine(folder, context, on) {
   const p = context?.push;
   if (!p) return null;
+  const cmd = lsRemoteCommand({ remote: p.remote, branch: p.remoteBranch });
+  if (!cmd) return { ok: false, sha: null, arrived: false, text: `The remote ${p.remote} could not be checked; fetch to see whether ${p.branch} arrived.` };
+  // It talks to a remote, so it runs with the same write prefix as fetch/push/pull: no asking, ssh BatchMode.
+  const ssh = await readSshCommand(folder, on);
   try {
-    const r = await exec("git", [...GIT, "ls-remote", "--heads", p.remote, `refs/heads/${p.remoteBranch}`], { cwd: folder, on: on ?? undefined, timeout: 20_000 });
+    const r = await exec("git", [...writePrefix({ sshCommand: ssh }), ...cmd], { cwd: folder, on: on ?? undefined, timeout: 20_000 });
     if (r.code !== 0) return { ok: false, sha: null, arrived: false, text: `The remote ${p.remote} could not be checked; fetch to see whether ${p.branch} arrived.` };
     const line = String(r.stdout ?? "").trim().split("\n")[0] || "";
     const sha = line.split(/\s+/)[0] || null;
@@ -522,8 +620,10 @@ async function remotePushLine(folder, context, on) {
   }
 }
 
-const TIMEOUT_ADVICE = "Writes in this repository stay locked until a check finds no lock and the repository readable; press Check again once git has finished. Meoworc never removes a lock itself.";
-const composeTimeout = (base, bits) => `${base} ${bits.filter(Boolean).join(" ")} ${TIMEOUT_ADVICE}`.replace(/\s+/g, " ").trim();
+const timeoutAdvice = (pushWaiting) => pushWaiting
+  ? "Writes in this repository stay locked until the remote has the branch, or you press Unlock anyway after reading that it is not yet known. Meoworc never removes a lock itself."
+  : "Writes in this repository stay locked until a check finds no lock and the repository readable; press Check again once git has finished. Meoworc never removes a lock itself.";
+const composeTimeout = (base, bits, pushWaiting = false) => `${base} ${bits.filter(Boolean).join(" ")} ${timeoutAdvice(pushWaiting)}`.replace(/\s+/g, " ").trim();
 
 /** Reads the state after the time limit and builds the honest report: locks with paths, changed files, stash,
  *  and (for a push) what the remote has. */
@@ -542,71 +642,108 @@ async function timeoutReport(folder, on, what, context, detail) {
   if (changed) bits.push(changed);
   const stashText = stateOk ? await stashLine(folder, on, context, what) : null;
   if (stashText) bits.push(stashText);
-  let remoteText = null;
+  let remoteText = null, remoteArrived = false, remoteOk = false;
   if (context?.push && stateOk) {
     const rc = await remotePushLine(folder, context, on);
-    if (rc) { remoteText = rc.text; bits.push(remoteText); }
+    if (rc) { remoteText = rc.text; remoteArrived = Boolean(rc.arrived); remoteOk = Boolean(rc.ok); bits.push(remoteText); }
   }
-  return { base, found: bits, locks, changed, stashText, remoteText, stateOk, detail: detail ?? "", sentence: composeTimeout(base, bits) };
+  const pushWaiting = Boolean(context?.push) && !remoteArrived;
+  if (pushWaiting) bits.push(remoteOk ? "The remote has not shown the branch yet." : "Whether the branch arrived is not yet known.");
+  return { base, found: bits, locks, changed, stashText, remoteText, remoteArrived, remoteOk, stateOk, detail: detail ?? "", sentence: composeTimeout(base, bits, pushWaiting) };
 }
 
-async function recordTimedOut(folder, on, what, result, context) {
+async function recordTimedOut(root, on, what, result, context) {
   let report;
-  try { report = await timeoutReport(folder, on, what, context, result.detail); }
+  try { report = await timeoutReport(root, on, what, context, result.detail); }
   catch {
-    report = { base: writeTimeout(what), found: [], locks: [], changed: null, stashText: null, remoteText: null, stateOk: false, detail: result.detail ?? "", sentence: composeTimeout(writeTimeout(what), ["Could not read the folder after the time limit."]) };
+    report = { base: writeTimeout(what), found: [], locks: [], changed: null, stashText: null, remoteText: null, remoteArrived: false, remoteOk: false, stateOk: false, detail: result.detail ?? "", sentence: composeTimeout(writeTimeout(what), ["Could not read the folder after the time limit."], Boolean(context?.push)) };
   }
-  timedOutWrites.set(timeoutKey(folder, on), { key: timeoutKey(folder, on), what, at: Date.now(), context, report });
+  timedOutWrites.set(timeoutKey(root, on), { key: timeoutKey(root, on), root, on: on ?? null, what, at: Date.now(), context, report });
   return { ...result, ok: false, kind: "timeout", sentence: report.sentence, detail: report.detail || undefined, report };
 }
 
-/** Checks a repository locked after a timeout: over only when the repository reads and no lock is left. Updates a
- *  push's remote answer too. Never removes a lock. Returns { blocked: false } when writes are unlocked again. */
+/** Checks a repository locked after a timeout: over only when the repository reads, no lock is left, and (for a
+ *  push) the remote has the branch. Updates a push's remote answer each time. Never removes a lock. */
 export async function checkTimedOut(folder, { on = null } = {}) {
-  const key = timeoutKey(folder, on);
-  const entry = timedOutWrites.get(key);
-  if (!entry) return { ok: true, blocked: false };
+  let entry = timeoutEntry(folder, on);
+  if (!entry) {
+    let st = null;
+    try { st = await probe(folder, { on }); } catch { st = null; }
+    if (st?.ok) entry = timedOutWrites.get(timeoutKey(st.folder, on)) ?? null;
+    if (!entry) return { ok: true, blocked: false };
+  }
+  const root = entry.root;
   let state = null;
-  try { state = await probe(folder, { on }); } catch { state = { ok: false }; }
+  try { state = await probe(root, { on }); } catch { state = { ok: false }; }
+  if (!state?.ok) {
+    let exists = true;
+    if (!on) { try { await readdir(root); } catch { exists = false; } }
+    if (!exists || state.kind === "nofolder" || state.kind === "none") {
+      timedOutWrites.delete(entry.key);
+      return { ok: true, blocked: false, vanished: true, report: entry.report };
+    }
+  }
   const stateOk = Boolean(state?.ok);
   let locks = [];
-  if (stateOk) { try { locks = await lockPaths(folder, on, state); } catch { locks = []; } }
-  let remoteText = entry.report.remoteText;
-  if (stateOk && entry.context?.push) {
-    const rc = await remotePushLine(folder, entry.context, on);
-    if (rc) remoteText = rc.text;
+  if (stateOk) { try { locks = await lockPaths(root, on, state); } catch { locks = []; } }
+  let remoteText = entry.report.remoteText, remoteArrived = Boolean(entry.report.remoteArrived), remoteOk = Boolean(entry.report.remoteOk);
+  const pushPending = Boolean(entry.context?.push);
+  if (pushPending) {
+    const rc = pushPending && stateOk ? await remotePushLine(root, entry.context, on) : null;
+    if (rc) { remoteText = rc.text; remoteArrived = Boolean(rc.arrived); remoteOk = Boolean(rc.ok); }
+    else { remoteArrived = false; remoteOk = false; }
   }
-  const blocked = !stateOk || locks.length > 0;
+  const locksOrState = !stateOk || locks.length > 0;
+  const pushWaiting = pushPending && !remoteArrived;
+  const blocked = locksOrState || pushWaiting;
   if (!blocked) {
-    timedOutWrites.delete(key);
-    return { ok: true, blocked: false, stateOk, locks, remoteText, report: { ...entry.report, remoteText } };
+    timedOutWrites.delete(entry.key);
+    return { ok: true, blocked: false, stateOk, locks, remoteText, remoteArrived, report: { ...entry.report, remoteText, remoteArrived } };
   }
   const bits = [];
   if (!stateOk) bits.push("The repository still cannot be read yet; press Check again in a moment.");
   if (locks.length) bits.push(`Lock file${locks.length === 1 ? "" : "s"} still left: ${locks.join(", ")}. If git is not running, remove that file in the terminal yourself, then press Check again.`);
-  if (remoteText && remoteText !== entry.report.remoteText) bits.push(remoteText);
+  if (pushPending) {
+    if (remoteText) bits.push(remoteText);
+    bits.push(remoteArrived ? "The remote has the branch now." : remoteOk ? "The remote has not shown the branch yet." : "Whether the branch arrived is not yet known.");
+  } else if (remoteText && remoteText !== entry.report.remoteText) bits.push(remoteText);
   if (!bits.length) bits.push("The repository is not clear yet; press Check again in a moment.");
-  const report = { ...entry.report, locks, remoteText, found: bits, sentence: composeTimeout(entry.report.base, bits) };
+  const report = { ...entry.report, locks, remoteText, remoteArrived, remoteOk, found: bits, sentence: composeTimeout(entry.report.base, bits, pushWaiting) };
   entry.report = report;
-  timedOutWrites.set(key, entry);
-  return { ok: true, blocked: true, stateOk, locks, remoteText, report };
+  timedOutWrites.set(entry.key, entry);
+  return { ok: true, blocked: true, stateOk, locks, remoteText, remoteArrived, report };
+}
+
+/** Unlocks a timed-out repository at the person's request (for a push whose remote is not known yet), returning
+ *  its report so the panel can say what was known when it was unlocked. */
+export async function unlockTimedOut(folder, { on = null } = {}) {
+  let entry = timeoutEntry(folder, on);
+  if (!entry) {
+    let st = null;
+    try { st = await probe(folder, { on }); } catch { st = null; }
+    if (st?.ok) entry = timedOutWrites.get(timeoutKey(st.folder, on)) ?? null;
+  }
+  if (!entry) return { ok: true, unlocked: false };
+  timedOutWrites.delete(entry.key);
+  return { ok: true, unlocked: true, report: entry.report };
 }
 
 /** The one write runner: refuses while another write runs (one at a time), refuses a repository locked after a
- *  timeout, reads the state again right before, lets `expect(fresh)` refuse when the state changed meanwhile
- *  (nothing runs then), and hands `work` the run function and that fresh state. `timeout` is per command by
- *  default (WRITE_TIMEOUTS); tests pass shorter limits. */
+ *  timeout (keyed by the root git gives), reads the state again right before, lets `expect(fresh)` refuse when
+ *  the state changed meanwhile (nothing runs then), and hands `work` the run function and that fresh state. */
 export async function runWrite(folder, { on = null, what = "", timeout = null, expect = null, mirrorRemote = null } = {}, work) {
   if (currentWrite) return { ok: false, kind: "busy", sentence: "Another git action is already running. Wait for it to finish." };
   if (typeof work !== "function") return { ok: false, kind: "git", sentence: "Git could not do that." };
-  if (timedOutWrites.has(timeoutKey(folder, on))) {
-    return { ok: false, kind: "blocked", sentence: "This repository is still locked after git took too long. Press Check again once git has finished." };
-  }
   const lock = { what, folder };
   currentWrite = lock;
   try {
     const state = await freshState(folder, { on });
     if (!state.ok) return { ok: false, kind: state.kind, sentence: state.sentence, ...(state.detail ? { detail: state.detail } : {}) };
+    const root = state.folder ?? folder;
+    rememberAlias(folder, root, on);
+    if (timedOutWrites.has(timeoutKey(root, on))) {
+      return { ok: false, kind: "blocked", sentence: "This repository is still locked after git took too long. Press Check again once git has finished." };
+    }
     if (typeof expect === "function") {
       const refusal = expect(state);
       if (refusal) return refusal;
@@ -615,10 +752,10 @@ export async function runWrite(folder, { on = null, what = "", timeout = null, e
     const limit = Number.isFinite(timeout) && timeout > 0 ? timeout : WRITE_TIMEOUTS[what] ?? 60_000;
     const run = (args, opts = {}) => {
       if (!Array.isArray(args)) return Promise.resolve({ ok: false, kind: "git", sentence: "Git could not do that." });
-      return writeGit(folder, args, { on, what, timeout: Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : limit, ssh, mirrorRemote: opts.mirrorRemote ?? mirrorRemote });
+      return writeGit(root, args, { on, what, timeout: Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : limit, ssh, mirrorRemote: opts.mirrorRemote ?? mirrorRemote });
     };
     const result = await work(run, state);
-    if (result?.kind === "timeout") return await recordTimedOut(folder, on, what, result, result.timeoutContext ?? null);
+    if (result?.kind === "timeout") return await recordTimedOut(root, on, what, result, result.timeoutContext ?? null);
     return result;
   } catch (e) {
     return { ok: false, kind: "git", sentence: "Git could not do that.", detail: safeDetail(e?.message ?? String(e)) };
@@ -977,12 +1114,12 @@ export async function stashPop(folder, hash, { on = null, timeout = null, expect
     const readList = async () => {
       const list = await g(["stash", "list", "--format=%H%x00%gd"]);
       if (!list.ok) return list;
-      return { ok: true, rows: list.out.split("\n").filter(Boolean).map((l) => l.split("\0")) };
+      const rows = list.out.split("\n").filter(Boolean).map((l) => l.split("\0"));
+      return { ok: true, rows, hashes: rows.map(([sha]) => sha) };
     };
     const first = await readList();
     if (!first.ok) return first;
-    const atFirst = first.rows.findIndex(([sha]) => sha === h);
-    if (atFirst < 0) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
+    if (!first.hashes.includes(h)) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
     // Apply by the stash's own commit id. Apply never drops the entry, so a conflict or a doubt leaves it there.
     const applyCmd = stashApplyCommand(h);
     if (!applyCmd) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
@@ -998,42 +1135,80 @@ export async function stashPop(folder, hash, { on = null, timeout = null, expect
     }
     // Apply succeeded. Only now read the list again and drop the entry with EXACTLY this id.
     const again = await readList();
-    if (!again.ok) return { ok: true, kind: "ok", sentence: "Applied the stash, but the list could not be read to drop it; the stash is still there.", detail: again.detail };
-    const at = again.rows.findIndex(([sha]) => sha === h);
+    if (!again.ok) {
+      return { ok: true, kind: "ok", sentence: `Applied the stash, but the list could not be read to drop it; the chosen stash ${h.slice(0, 7)} is still listed.`, detail: again.detail };
+    }
+    const at = again.hashes.indexOf(h);
     if (at < 0) return { ok: true, kind: "ok", sentence: "Applied the stash; it was no longer in the list, so nothing was dropped." };
     const dropCmd = stashDropCommand({ hash: h, number: at });
-    if (!dropCmd) return { ok: true, kind: "ok", sentence: "Applied the stash, but no drop could be built; the stash is still there." };
+    if (!dropCmd) return { ok: true, kind: "ok", sentence: `Applied the stash, but no drop could be built; the chosen stash ${h.slice(0, 7)} is still listed.` };
+    const beforeSet = new Set(again.hashes);
     const dropped = await run(dropCmd);
     if (!dropped.ok) {
       if (dropped.kind === "timeout") return { ...dropped, timeoutContext: { stashHash: h } };
-      return { ok: true, kind: "ok", sentence: `Applied the stash, but dropping it failed (${dropped.sentence}) — the stash is still there.`, detail: dropped.detail };
-    }
-    // Git prints the id it dropped. If it is another one (another git command shifted the numbers in between), put
-    // that one back at once with git stash store and say what happened.
-    const droppedId = (/Dropped stash@\{\d+\} \(([0-9a-f]{40,64})\)/i.exec(`${dropped.out}\n${dropped.err}`)?.[1] ?? "").toLowerCase();
-    if (droppedId && droppedId !== h) {
-      let message = "";
-      try { const subj = await g(["show", "-s", "--format=%s", droppedId]); if (subj.ok) message = subj.out.trim(); } catch { /* keep no message */ }
-      const storeCmd = stashStoreCommand({ hash: droppedId, message });
-      let restored = false;
-      if (storeCmd) {
-        const st = await run(storeCmd);
-        restored = st.ok;
+      if (dropped.kind === "no-stash") {
+        return { ok: true, kind: "ok", sentence: `Applied the stash; it was no longer in the list at the drop, so nothing was dropped. The chosen stash ${h.slice(0, 7)} is no longer listed.` };
       }
-      return {
-        ok: true, kind: "ok",
-        sentence: restored
-          ? "The stash was applied, but another stash had taken that number in between and was dropped instead; it was put back at once."
-          : `The stash was applied, but another stash had taken that number in between and was dropped instead; it could not be put back — its id is ${droppedId}. Use git stash store in the terminal to restore it.`,
-        detail: dropped.detail ?? undefined,
-      };
+      const afterFail = await readList();
+      const listed = afterFail.ok ? afterFail.hashes.includes(h) : null;
+      const tail = listed === true
+        ? `The chosen stash ${h.slice(0, 7)} is still listed.`
+        : listed === false
+          ? `The chosen stash ${h.slice(0, 7)} is no longer listed.`
+          : `It is not known whether the chosen stash ${h.slice(0, 7)} is still listed.`;
+      const sentence = `Applied the stash, but dropping it did not finish. ${tail}`.replace(/\s+/g, " ").trim();
+      return { ok: true, kind: "ok", sentence, detail: dropped.detail || dropped.sentence || "" };
     }
-    if (!droppedId) {
-      const after = await readList();
-      const stillThere = after.ok ? after.rows.some(([sha]) => sha === h) : true;
-      if (stillThere) return { ok: true, kind: "ok", sentence: "Applied the stash, but the drop could not be confirmed; the stash is still there.", detail: dropped.detail };
-      return { ok: true, kind: "ok", sentence: "Applied the stash; git's drop message could not be read.", detail: dropped.detail };
+    // What did our drop remove? The ids present before the drop and absent after it are the primary answer; git's
+    // printed "Dropped stash@{n} (id)" (English only) is an extra confirmation and can name an entry pushed after
+    // our listing. If more than one id is gone, only what git printed can tell ours; otherwise put nothing back.
+    const after = await readList();
+    const printedRaw = /Dropped stash@\{\d+\} \(([0-9a-f]{40,64})\)/i.exec(`${dropped.out}\n${dropped.err}`)?.[1] ?? "";
+    const printed = printedRaw.toLowerCase();
+    const afterHashes = after.ok ? after.hashes : null;
+    const afterSet = new Set(afterHashes ?? []);
+    const gone = after.ok ? again.hashes.filter((sha) => !afterSet.has(sha)) : [];
+    const goneUnique = [...new Set(gone)];
+    let ours = null;
+    // The listings before and after the drop are the primary answer (any language of git); git's printed id is
+    // only an extra confirmation, and can also name an entry pushed after our listing.
+    if (printed && (!after.ok || !afterSet.has(printed)) && (printed === h || goneUnique.includes(printed) || !beforeSet.has(printed))) {
+      ours = printed;
+    } else if (!printed && goneUnique.length === 1) {
+      ours = goneUnique[0];
     }
-    return { ok: true, kind: "ok", number: at, sentence: "Popped the stash." };
+    const extras = goneUnique.filter((id) => id !== ours);
+    const chosenText = afterHashes ? (afterSet.has(h) ? `The chosen stash ${h.slice(0, 7)} is still listed.` : `The chosen stash ${h.slice(0, 7)} is no longer listed.`) : "";
+    const extrasText = extras.length
+      ? `Other stashes also left the list at the same time: ${extras.map((id) => `${id.slice(0, 7)} (${id})`).join(", ")} — restore one with git stash store <id> in the terminal if that was not meant to go.`
+      : "";
+    if (ours === h) {
+      const sentence = extras.length ? `Popped the stash. ${extrasText}` : "Popped the stash.";
+      return { ok: true, kind: "ok", number: at, sentence: sentence.replace(/\s+/g, " ").trim() };
+    }
+    if (ours && ours !== h) {
+      let message = "";
+      try { const subj = await g(["show", "-s", "--format=%s", ours]); if (subj.ok) message = subj.out.trim(); } catch { /* keep no message */ }
+      const storeCmd = stashStoreCommand({ hash: ours, message });
+      let restored = false;
+      if (storeCmd) { const st = await run(storeCmd); restored = st.ok; }
+      const head = restored
+        ? "The stash was applied, but another stash had taken that number in between and was dropped instead; it was put back at once."
+        : `The stash was applied, but another stash had taken that number in between and was dropped instead; it could not be put back — its id is ${ours}. Use git stash store <id> in the terminal to restore it.`;
+      const sentence = [head, chosenText, extrasText].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      return { ok: true, kind: "ok", sentence, detail: dropped.detail ?? undefined };
+    }
+    // No drop id we can call ours (for example a translated git and more than one id gone): put nothing back.
+    if (!after.ok) {
+      const sentence = `Applied the stash, but the list could not be read after the drop, so it is not known what was dropped; nothing was put back.${printed ? ` Git printed ${printed}.` : ""} It is not known whether the chosen stash ${h.slice(0, 7)} is still listed.`.replace(/\s+/g, " ").trim();
+      return { ok: true, kind: "ok", sentence, detail: after.detail };
+    }
+    if (goneUnique.length === 0) {
+      const sentence = `Applied the stash; the drop could not be confirmed, so nothing was put back. ${chosenText}`.replace(/\s+/g, " ").trim();
+      return { ok: true, kind: "ok", sentence };
+    }
+    const ids = goneUnique.map((id) => `${id.slice(0, 7)} (${id})`).join(", ");
+    const sentence = `Applied the stash, but more than one entry left the list at the same time and git did not print which one it dropped, so nothing was put back. Gone: ${ids}. Restore any you need with git stash store <id> in the terminal. ${chosenText}`.replace(/\s+/g, " ").trim();
+    return { ok: true, kind: "ok", sentence };
   });
 }

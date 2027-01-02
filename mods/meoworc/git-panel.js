@@ -13,7 +13,7 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { branches, checkTimedOut, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, timedOutWrite, uncommittedFiles, worktrees, writeRunning } from "./git.js";
+import { branches, checkTimedOut, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, timedOutWrite, uncommittedFiles, unlockTimedOut, worktrees, writeRunning } from "./git.js";
 import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
@@ -278,8 +278,25 @@ export class GitPanel {
     if (this.closed) return;
     if (this.workerKey !== worker || this.epoch !== epoch || this.repo?.folder !== folder) return;
     if (!r.blocked) {
+      const remote = r.remoteText ? ` ${r.remoteText}` : "";
       this.writeError = null;
-      this.writeDone = { sentence: `${this.repoTag()}: Git looks finished — no lock is left and the repository reads normally. Writes are unlocked.` };
+      this.writeDone = { sentence: `${this.repoTag()}: Git looks clear — no lock is left and the repository reads normally.${remote} A hook, filter or SSH from the timed-out write may still be running — check git status (and the remote after a push). Writes are unlocked.` };
+      this.savePlace();
+    }
+    this.notify(cx);
+  }
+
+  /** Unlocks a timed-out push at the person's request, after they have read that the remote is not known yet. */
+  async unlockAnyway(cx) {
+    if (!this.repo || this.closed) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    let r;
+    try { r = await unlockTimedOut(folder, { on }); } catch { r = { ok: false, unlocked: false }; }
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch) return;
+    if (r.unlocked) {
+      const remote = r.report?.remoteText ? ` ${r.report.remoteText}` : "";
+      this.writeError = null;
+      this.writeDone = { sentence: `${this.repoTag()}: Unlocked anyway before the remote showed the branch.${remote} A hook, filter or SSH from the timed-out write may still be running — check git status (and the remote after a push). Writes are unlocked.` };
       this.savePlace();
     }
     this.notify(cx);
@@ -508,6 +525,11 @@ export class GitPanel {
       const p = await probe(scan.folder, { on: scan.machine });
       if (!current()) return; // a late answer of an old worker is thrown away
       if (!p.ok) {
+        // A timed-out repository that is gone (folder removed or no longer a repository) is no longer locked here.
+        if (timedOutWrite(scan.folder, scan.machine)) {
+          try { await checkTimedOut(scan.folder, { on: scan.machine }); } catch { /* the entry stays until it can be read */ }
+          if (!current()) return;
+        }
         Object.assign(scan, {
           repo: null, loading: false, commits: [], graph: [], laneWidth: 0, hasMore: false, moreError: "", commitCount: 0,
           counts: { branches: 0, stashes: 0 }, ...uncommittedOf(p), scannedAt: Date.now(),
@@ -575,7 +597,8 @@ export class GitPanel {
   /** The chooser picked another repository or worktree of the space (kept in this worker's place). */
   async pickRepo(folder, cx) {
     this.ensureWorker();
-    if (this.chosenFolder === folder) return;
+    // A chooser row is the resolved repository root: the same repository under another spelling is not a change.
+    if (this.chosenFolder === folder || (this.repo?.folder ?? null) === folder) return;
     // The shown repository changes: any question and result for the old one go.
     this.confirm = null; this.writeError = null; this.writeDone = null; this.writeShowDetails = false;
     this.chosenFolder = folder;
@@ -849,7 +872,8 @@ export class GitPanel {
     return v_flex().id("git-write-timeout").flex_none().gap(6).rounded(14).bg(C.card).border(1).border_color(C.line).p(10)
       .child(div().id("git-write-timeout-text").text_size(12.5).text_color(C.ink).whitespace_normal().child(`${this.repoTag()}: ${r.sentence}`))
       .child(h_flex().id("git-write-timeout-buttons").flex_none().gap(8).items_center().flex_wrap()
-        .child(this.actionButton("git-write-recheck", "Check again", "Check whether git has finished and any lock is gone", (_e, cx) => anyway(cx, (c) => this.recheckTimeout(c))))
+        .child(this.actionButton("git-write-recheck", "Check again", "Check whether git has finished, any lock is gone and (after a push) the remote has the branch", (_e, cx) => anyway(cx, (c) => this.recheckTimeout(c))))
+        .when(Boolean(entry.context?.push) && !r.remoteArrived, (el) => el.child(this.actionButton("git-write-unlock", "Unlock anyway", "Unlock writes although the remote has not shown the branch yet", (_e, cx) => anyway(cx, (c) => this.unlockAnyway(c)))))
         .when(Boolean(r.detail), (el) => el.child(pill("git-write-timeout-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } })))
         .when(this.writeShowDetails && Boolean(r.detail), (el) => el.child(div().id("git-write-timeout-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(r.detail))));
   }

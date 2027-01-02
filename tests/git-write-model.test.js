@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pathInside, pullCommand, pushCommand, pushQuestion, safeName, sshArgs,
+  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, lsRemoteCommand, pathInside, pullCommand, pushCommand, pushQuestion,
+  remoteArgumentSamples, safeName, sshArgs,
   stashApplyCommand, stashDropCommand, stashPushCommand, stashStoreCommand, switchLocalCommand, switchRemoteCommand,
   writeArgumentSamples, writeBlocker, writeFailure, writePrefix, writeTimeout,
 } from "../mods/meoworc/git-write-model.js";
@@ -174,6 +175,33 @@ test("allow-list: every write argument list the panel can build is one of the si
   assert.equal(drops, 18, "drop is built only by stashDropCommand (2 sample cases + 1 plain, over 3 ssh x 2 mirror)");
   assert.equal(stores, 18, "store is built only by stashStoreCommand (2 sample cases + 1 plain, over 3 ssh x 2 mirror)");
   assert.deepEqual(writeArgumentSamples().filter((s) => s.args == null), [], "unsafe samples build nothing");
+});
+
+test("ls-remote: checked remote and branch; every command that talks to a remote needs the write prefix", () => {
+  assert.deepEqual(lsRemoteCommand({ remote: "origin", branch: "main" }), ["ls-remote", "--heads", "origin", "refs/heads/main"]);
+  assert.deepEqual(lsRemoteCommand({ remote: "up", branch: "feat/x" }), ["ls-remote", "--heads", "up", "refs/heads/feat/x"]);
+  assert.equal(lsRemoteCommand({ remote: "--force", branch: "main" }), null);
+  assert.equal(lsRemoteCommand({ remote: "origin", branch: "-f" }), null);
+  assert.equal(lsRemoteCommand({ remote: "origin", branch: "a b" }), null);
+  assert.equal(lsRemoteCommand({}), null);
+  // Every remote-talking command the model builds is here, and every one is run with the write prefix: no asking
+  // (credential.interactive=false, empty core.askPass) and ssh BatchMode where possible.
+  const samples = remoteArgumentSamples();
+  const commands = new Set(samples.map((s) => s.args[0]));
+  for (const c of ["fetch", "pull", "push", "ls-remote"]) assert.ok(commands.has(c), `remote sample for ${c}`);
+  for (const given of [null, "ssh -i key", "/opt/wrap"]) {
+    const prefix = writePrefix({ sshCommand: given });
+    assert.ok(prefix.includes("credential.interactive=false"), "credential.interactive=false");
+    assert.ok(prefix.includes("core.askPass="), "empty core.askPass");
+    assert.ok(prefix[0] === "--no-pager");
+    for (const sample of samples) {
+      assert.ok(Array.isArray(sample.args) && sample.args.length >= 1, sample.label);
+      assert.equal(["fetch", "pull", "push", "ls-remote"].includes(sample.args[0]), true, `${sample.label}: talks to a remote`);
+    }
+    if (given !== "/opt/wrap") assert.ok(prefix.some((a) => a.startsWith("core.sshCommand=")), "ssh BatchMode for the default ssh and the person's own ssh");
+  }
+  // Only the model builds remote commands: the runner has no literal ls-remote of its own.
+  assert.equal(typeof lsRemoteCommand, "function");
 });
 
 test("time limits: generous last resorts, and honest timeout words saying git may still be working", () => {

@@ -79,6 +79,27 @@ export function pushCommand({ remote, local, remoteBranch = local, setUpstream =
   ];
 }
 
+/** `git ls-remote --heads <remote> refs/heads/<branch>`: the read that says whether a pushed branch arrived.
+ *  It talks to a remote, so it runs with the write prefix too (no asking, ssh BatchMode where possible). */
+export function lsRemoteCommand({ remote, branch } = {}) {
+  const r = safeName(remote), b = safeName(branch);
+  if (!r || !b) return null;
+  return ["ls-remote", "--heads", r, `refs/heads/${b}`];
+}
+
+/** Every command that talks to a remote, as samples (each needs writePrefix in front when it runs). */
+export function remoteArgumentSamples() {
+  const add = (label, args) => (Array.isArray(args) ? { label, args } : null);
+  return [
+    add("fetch", fetchCommand("origin")),
+    add("pull", pullCommand()),
+    add("push", pushCommand({ remote: "origin", local: "main" })),
+    add("ls-remote", lsRemoteCommand({ remote: "origin", branch: "main" })),
+    add("ls-remote awkward", lsRemoteCommand({ remote: "up", branch: "feat/x" })),
+    add("ls-remote option-like", lsRemoteCommand({ remote: "--force", branch: "main" })),
+  ].filter(Boolean);
+}
+
 /** `git switch -- <branch>`: a local branch, named after `--` so it is never read as an option. */
 export function switchLocalCommand(branch) {
   const b = safeName(branch);
