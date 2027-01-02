@@ -104,8 +104,14 @@ setTimeout(() => process.exit(), 20000);`);
   return { dir, run: (...a) => runSh([sh, ...a], { env: { ...process.env, PREVIEW_BROWSER: bin } }) };
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Bounded wait: processes end a moment after quit, more so under load; the demand itself does not change. */
+const until = async (fn, ms = 8000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 25)); }
+  return fn();
+};
 
-test("one browser runs for the preview, and is gone once it was told to end", () => {
+test("one browser runs for the preview, and is gone once it was told to end", async () => {
   const { dir, run } = browser();
   const first = run("start", dir), pid = Number(readFileSync(join(dir, "pid"), "utf8"));
   assert.equal(first.status, 0, first.stderr);
@@ -113,7 +119,7 @@ test("one browser runs for the preview, and is gone once it was told to end", ()
   assert.equal(run("start", dir).stdout, first.stdout);
   assert.equal(Number(readFileSync(join(dir, "pid"), "utf8")), pid);
   assert.equal(run("quit", dir).status, 0);
-  assert.ok(!alive(pid));
+  assert.ok(await until(() => !alive(pid)), "the browser process ended after quit");
   assert.notEqual(run("start", dir).stdout, "");
   assert.equal(run("quit", dir).status, 0);
 });

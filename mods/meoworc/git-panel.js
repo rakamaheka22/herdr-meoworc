@@ -1322,7 +1322,7 @@ export class GitPanel {
     this.savePlace(); this.notify(cx);
     anyway(cx, async (c) => {
       let res;
-      try { res = await stashFileDiff(folder, hash, entry.file, { on, timer: cx.timer }); } catch (e) { res = { ok: false, sentence: "The changes could not be read.", detail: String(e?.message ?? e) }; }
+      try { res = await stashFileDiff(folder, hash, entry.file, { on, timer: c.timer }); } catch (e) { res = { ok: false, sentence: "The changes could not be read.", detail: String(e?.message ?? e) }; }
       let state;
       if (!res.ok) state = { loading: false, error: { sentence: res.sentence, detail: res.detail ?? "" } };
       else {

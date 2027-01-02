@@ -27,18 +27,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3"
-      - name: Run the tests
+      - name: Check every test file is in one of the two test steps
+        shell: bash
+        run: |
+          set -euo pipefail
+          all=$(ls tests/*.test.js | sort)
+          gitf=$(printf '%s\n' "$all" | grep -E '^tests/git[^/]*\.test\.js$' || true)
+          rest=$(printf '%s\n' "$all" | grep -vE '^tests/git[^/]*\.test\.js$' || true)
+          test -n "$gitf"
+          test -n "$rest"
+          both=$(printf '%s\n%s\n' "$rest" "$gitf" | sed '/^$/d' | sort)
+          if [ "$all" != "$both" ]; then
+            echo "Every tests/*.test.js must be in exactly one of the two test steps; these do not match:"
+            echo "all files:"; printf '%s\n' "$all"
+            echo "the two lists:"; printf '%s\n' "$both"
+            exit 1
+          fi
+          echo "test files: $(printf '%s\n' "$rest" | wc -l) other, $(printf '%s\n' "$gitf" | wc -l) git"
+      - name: Run the tests (all files except the Git tests)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set +e
-          node --test --test-reporter=spec --test-timeout=420000 2>&1 | tee tests-output.txt
+          files=$(ls tests/*.test.js | sort | grep -vE '^tests/git[^/]*\.test\.js$')
+          node --test --test-reporter=spec --test-timeout=420000 $files 2>&1 | tee tests-output.txt
+          status=${PIPESTATUS[0]}
+          exit $status
+      - name: Run the Git tests alone
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set +e
+          files=$(ls tests/git*.test.js | sort)
+          node --test --test-reporter=spec --test-timeout=420000 $files 2>&1 | tee tests-output-git.txt
           status=${PIPESTATUS[0]}
           exit $status
       - name: Say how many tests were skipped
         if: always()
         shell: bash
         run: |
-          node -e 'const fs=require("fs"); const text = fs.existsSync("tests-output.txt") ? fs.readFileSync("tests-output.txt","utf8") : ""; const m = text.match(/^\s*ℹ skipped (\d+)/m); console.log(`Tests skipped: ${m ? m[1] : "unknown"}`);'
+          node -e 'const fs=require("fs"); let total=0, unknown=false; for (const f of ["tests-output.txt","tests-output-git.txt"]) { if (!fs.existsSync(f)) { unknown=true; continue; } const text=fs.readFileSync(f,"utf8"); const ms=[...text.matchAll(/^\s*ℹ skipped (\d+)/gm)]; if (!ms.length) unknown=true; else for (const m of ms) total += Number(m[1]); } console.log(`Tests skipped: ${unknown ? "unknown (see the two logs)" : total}`);'
       - name: Install Herdr and check the mod (Windows)
         if: always() && runner.os == 'Windows'
         shell: pwsh
