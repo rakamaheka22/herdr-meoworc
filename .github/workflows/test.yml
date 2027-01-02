@@ -34,7 +34,6 @@ jobs:
           status=$?
           cat tests-output.txt
           exit $status
-
       - name: Say how many tests were skipped
         if: always()
         shell: bash

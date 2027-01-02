@@ -97,7 +97,11 @@ function buildNested(rest, key, value) {
 /** Sets `layouts.<layout>.<key>` to `value` in settings.json text. Returns { ok: true, text } with only that
  *  property added or its value changed, else { ok: false } (never a guess: the file must be a JSON object). */
 export function editSetting(raw, { layout, key, value }) {
-  const text = typeof raw === "string" ? raw : "";
+  const all = typeof raw === "string" ? raw : "";
+  // Windows editors often write a byte order mark and CRLF line ends: both are kept as they were (the mark is
+  // not JSON, so parsing and scanning skip it and it goes back in front of the result).
+  const bom = all.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = bom ? all.slice(1) : all;
   let parsed;
   try { parsed = JSON.parse(text); } catch { return { ok: false }; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
@@ -107,5 +111,5 @@ export function editSetting(raw, { layout, key, value }) {
     const check = JSON.parse(out.text);
     if (!check?.layouts?.[layout] || check.layouts[layout][key] !== value) return { ok: false };
   } catch { return { ok: false }; }
-  return { ok: true, text: out.text };
+  return { ok: true, text: bom + out.text };
 }

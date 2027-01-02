@@ -90,7 +90,7 @@ pkg("herdr", `
 let s = {};
 export const __set = (next) => { s = next; };
 export const __get = () => s;
-export const appHome = () => "/app";
+export const appHome = () => s.appHome ?? "/app";
 export const home = () => "/home/mia";
 export const checking = () => s.checking === true;
 export const exec = (...a) => (s.exec ? s.exec(...a) : Promise.resolve({ code: 0, stdout: "", stderr: "" }));
@@ -111,7 +111,7 @@ export const spaces = () => s.spaces ?? [];
 export const agents = () => s.agents ?? [];
 export const machines = () => s.machines ?? [{ name: null }];
 export const terminals = () => s.terminals ?? [];
-export const focused = () => null;
+export const focused = () => s.focused ?? null;
 export const knownAgents = () => Promise.resolve([]);
 export const pickFolder = (opts) => { (s.picks ??= []).push(opts); return Promise.resolve((s.pickAnswers ?? []).shift() ?? null); };
 export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
@@ -133,6 +133,7 @@ const { Colours } = await import(pathToFileURL(join(temp, "mods/meoworc/colours.
 const { C, ORIGINAL, inkOnColour, setLook } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const { LOOK_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/look.js")));
 const { face } = await import(pathToFileURL(join(temp, "mods/meoworc/avatar.js")));
+const { TerminalHead } = await import(pathToFileURL(join(temp, "mods/meoworc/cards.js")));
 const { faceOf } = await import(pathToFileURL(join(temp, "mods/meoworc/names.js")));
 const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
@@ -431,6 +432,11 @@ test("the footer card: Setup is an icon button in the heading row beside Setting
     assert.ok(plusPath, `${id} has the tight plus icon`);
     assert.ok(existsSync(join(modsDir, "icons", "plus-tight.svg")), "the tight plus glyph exists");
     assert.equal(text(node), id === "new-worker" ? "New worker" : "New space");
+    // The label can shrink (min_w(0) + truncate) instead of running out of its button on a narrow sidebar.
+    let labelBox = null;
+    const walkLabel = (n) => { if (!n || typeof n === "string") return; if (n.text === (id === "new-worker" ? "New worker" : "New space")) labelBox = n; for (const k of n.kids ?? []) walkLabel(k); };
+    walkLabel(node);
+    assert.ok(labelBox && "min_w" in labelBox.attrs && "truncate" in labelBox.attrs && !("flex_none" in labelBox.attrs), `${id}'s label stays inside its button`);
   }
   // Both buttons' wrappers share one row whose gap is 8.
   let buttonsRow = null;
@@ -537,4 +543,41 @@ test("C.A.T's face is labelled C.A.T and keeps its 1.1.0 program badge when ther
   const small = face("t1", program, 26);
   let smallBadge = false; walk(small, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/agents.svg")) smallBadge = true; });
   assert.equal(smallBadge, false, "no badge where there is no room");
+});
+
+test("TerminalHead's face is named for screen readers after the worker's row name, not its program", () => {
+  const w = world();
+  w.state.spaces = [{ id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" })] }];
+  w.state.panes = [pane("t1", "Fix login")];
+  w.state.agents = [{ address: "term-t1", tab: "t1", pane: "p-t1", status: "working", program: { name: "Claude Code", key: "claude", icon: "icons/agents.svg", tint: true } }];
+  w.state.focused = { agent: "term-t1" };
+  const tree = new TerminalHead().render(w.ctx.cx);
+  const labels = []; walk(tree, (n) => { if (n.labels?.length) labels.push(...n.labels); });
+  assert.ok(labels.includes("Fix login"), `the face is named after the worker's row (got ${JSON.stringify(labels)})`);
+  assert.ok(!labels.includes("Claude Code"), "not the program's name");
+});
+
+test("on Windows, with an app home with spaces, the moon edits settings.json keeping its BOM and CRLF, and works again while the file was open", async () => {
+  const before = '\uFEFF{\r\n  "zoom": 1.25,\r\n  "layouts": {\r\n    "meoworc": { "compact": true, "dark_pages": false }\r\n  }\r\n}\r\n';
+  const app = "C:/Users/Mia van der Berg/App Data/herdr app";
+  const w = world({ files: { [`${app}/settings.json`]: before } });
+  w.state.appHome = app;
+  w.state.window = { platform: "windows", visible: true, buttons: true };
+  let tree = draw(w.sidebar, w.ctx);
+  await press(byId(tree, "look-dark"), w.ctx);
+  await w.ctx.settle();
+  assert.equal(w.state.writes.length, 1);
+  assert.equal(w.state.writes[0][0], `${app}/settings.json`, "the path is under the app home, with its spaces");
+  assert.equal(w.state.writes[0][2], before, "the old text (BOM and CRLF) is the expected snapshot");
+  assert.ok(w.state.writes[0][1].startsWith("\uFEFF"), "the BOM is written back");
+  assert.equal(/[^\r]\n/.test(w.state.writes[0][1]), false, "CRLF line ends kept");
+  assert.equal(w.state.files[`${app}/settings.json`], before.replace('"dark_pages": false', '"dark_pages": true'));
+  // Pressed again (the file is open elsewhere): the second replace reads the new text and keeps the format.
+  w.state.layoutOptions = { dark_pages: true }; // Herdr reads the written setting back
+  tree = draw(w.sidebar, w.ctx);
+  await press(byId(tree, "look-dark"), w.ctx);
+  await w.ctx.settle();
+  assert.equal(w.state.writes.length, 2);
+  assert.equal(w.state.writes[1][2], before.replace('"dark_pages": false', '"dark_pages": true'), "the second edit starts from the first");
+  assert.equal(w.state.files[`${app}/settings.json`], before);
 });

@@ -75,9 +75,9 @@ async function lookForShell(again = false) {
   return null;
 }
 
-/** Look for Git for Windows now, so pages can say at once when it is missing. */
-export async function preparePlatform() {
-  await lookForShell();
+/** Look for Git for Windows now, so pages can say at once when it is missing. `again`: look anew. */
+export async function preparePlatform(again = false) {
+  await lookForShell(again);
 }
 
 /** Runs our shell scripts: "sh" everywhere else, Git for Windows' bin/sh.exe on Windows. */

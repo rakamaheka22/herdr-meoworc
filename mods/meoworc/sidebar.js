@@ -202,7 +202,7 @@ export class Sidebar {
         .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.chromeRaised)).accessibility_label(label)
         .on_mouse_down("left", stop).on_click(onClick)
         .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.onChrome)))
-        .child(div().flex_none().child(label)));
+        .child(div().min_w(0).truncate().child(label)));
     // The detail line is quieter; 1.1.1's 75% fade where that reads, else a mixed ink that still reaches 4.5:1.
     const quietDetail = originalLook() ? div().min_w(0).truncate().text_size(12).opacity(0.75) : div().min_w(0).truncate().text_size(12).text_color(quietInkOn(C.main));
     return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)

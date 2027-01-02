@@ -62,7 +62,10 @@ export class KanbanPage {
     this.panel.box.typing.begin();
     this.cards.watch(cx);
     const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
-    this.photos.changed(photoSignature([...rows.map((r) => photoOf(r.address ?? r.terminal)), photoOf(this.panel.row?.address)]), cx, !checking());
+    // Only the photos this page draws: the entries' faces and the open panel's. A plain terminal row that
+    // Kanban shows no picture for must not start a redraw burst.
+    const drawn = [...Object.values(all).flat().filter((e) => e.agent).map((e) => photoOf(e.agent.address)), photoOf(this.panel.row?.address)];
+    this.photos.changed(photoSignature(drawn), cx, !checking());
     const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).cursor_pointer()

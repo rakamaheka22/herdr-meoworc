@@ -22,10 +22,17 @@ export const exists = async (p) => { try { await access(p); return true; } catch
 export const writeFile = async (p, ...rest) => realWriteFile(p, ...rest);
 export const unlink = async (p) => realUnlink(p);
 `);
+writeFileSync(join(temp, "mods/meoworc", "os-standin.js"), `
+import { arch as realArch } from "node:os";
+export const arch = () => globalThis.__testArch ?? realArch();
+`);
 for (const f of readdirSync(join(temp, "mods/meoworc"))) {
-  if (!f.endsWith(".js") || f === "fs-standin.js") continue;
-  const file = join(temp, "mods/meoworc", f), code = readFileSync(file, "utf8");
-  if (code.includes('from "fs/promises"')) writeFileSync(file, code.replaceAll('from "fs/promises"', 'from "./fs-standin.js"'));
+  if (!f.endsWith(".js") || f === "fs-standin.js" || f === "os-standin.js") continue;
+  const file = join(temp, "mods/meoworc", f);
+  let code = readFileSync(file, "utf8");
+  if (code.includes('from "fs/promises"')) code = code.replaceAll('from "fs/promises"', 'from "./fs-standin.js"');
+  if (code.includes('from "os"')) code = code.replaceAll('from "os"', 'from "./os-standin.js"');
+  writeFileSync(file, code);
 }
 const pkg = (name, src) => {
   mkdirSync(join(temp, "node_modules", name), { recursive: true });
@@ -159,6 +166,7 @@ const mods = {
   look: await import(pathToFileURL(join(temp, "mods/meoworc/look.js"))),
   initials: await import(pathToFileURL(join(temp, "mods/meoworc/initials.js"))),
   names: await import(pathToFileURL(join(temp, "mods/meoworc/names.js"))),
+  platform: await import(pathToFileURL(join(temp, "mods/meoworc/platform.js"))),
 };
 
 function context() {
@@ -580,6 +588,18 @@ test("TopBar, PaneHeader and Preview contrast in light and dark, original and ow
       assert.ok(findById(tree, "topbar") && findById(tree, "search") && findById(tree, "preview-button"), `topbar ${page} ${name}: top bar drawn`);
       if (page === "work") assert.ok(findById(tree, "panel-files") && findById(tree, "panel-changes"), "work top bar has Files and Changes");
     }
+    // TopBar on Windows draws the three window buttons itself, in the look's colours.
+    {
+      const w = world({ setup: { jira: true, slack: true } });
+      w.state.page = "board";
+      w.state.keys = [];
+      w.state.window = { platform: "windows", visible: true, buttons: true, maximized: false, fullscreen: false };
+      const top = new mods.topbar.TopBar(w.ctx.cx);
+      await w.ctx.settle();
+      const tree = top.render(w.ctx.cx);
+      problems.push(...audit(tree, canvasFor(dark), `topbar windows ${name}`, optsFor(name)), ...marks(tree, canvasFor(dark), `topbar windows ${name}`, optsFor(name)));
+      for (const id of ["window-minimize", "window-maximize", "window-close"]) assert.ok(findById(tree, id), `topbar windows ${name}: ${id} is drawn`);
+    }
     // PaneHeader over a terminal: working with a branch and a task.
     {
       const w = world({ setup: { jira: true, slack: true }, agents: [agent("term-t1", { pane: "p-t1", status: "working", task: "Add login" })], panes: [pane("t1", "Fix login", { status: "working", branch: "main" })] });
@@ -913,4 +933,68 @@ test("light pages with the original colours: the palette and every drawn colour 
   for (const c of ["#B9B3F8", "#D4EE5B", "#1E1E1E", "#333336", "#FFFFFF", "#F1F2F4", "#8A8D93"]) assert.ok(colours.has(c), `v1.1.1 colour ${c} is drawn`);
   for (const c of ["#8B86BA", "#8A9B3B", "#7F8F37"]) assert.ok(!colours.has(c), `the toned colour ${c} is not drawn on a light original page`);
   setLook({ dark: false, colours: null });
+});
+
+test("the Kanban page only tracks the photos it draws", () => {
+  setLook({ dark: false, colours: null });
+  const w = world({ setup: { jira: true, slack: true }, cards: [], agents: [agent("t1", { pane: "p-t1" })], panes: [pane("t1", "Fix login")] });
+  w.state.page = "kanban";
+  const page = new mods.kanban.KanbanPage(w.ctx.cx);
+  page.cards.folder = FOLDER; page.cards.state = "ready"; page.cards.list = [];
+  page.render(w.ctx.cx);
+  const before = page.photos.seen;
+  // A plain terminal tab row (no agent, no face drawn on this page): no new redraw burst.
+  w.state.spaces[0].tabs.push({ id: "t2", name: "Docs", named: true, active: false, status: null });
+  w.state.panes.push(pane("t2", "Docs"));
+  page.render(w.ctx.cx);
+  assert.equal(page.photos.seen, before, "a plain terminal row that Kanban draws no picture for starts nothing");
+  // A new agent entry (whose face is drawn) does change the pictures.
+  w.state.agents.push(agent("t2", { pane: "p-t2" })); // worker-3, a different photo from t1's worker-4
+  page.render(w.ctx.cx);
+  assert.notEqual(page.photos.seen, before, "a new agent face changes the pictures");
+});
+
+test("Windows parts follow the look: platform.js's sentences and links contrast in light, dark and own colours", async () => {
+  const problems = [];
+  const prevArch = globalThis.__testArch;
+  try {
+    for (const [name, dark, colours] of COMBOS) {
+      setLook({ dark, colours });
+      globalThis.__testArch = "arm64"; // the Windows on ARM sentence is shown too
+      const w = world({ setup: { jira: false, slack: true } });
+      w.state.window = { platform: "windows", visible: true, buttons: true };
+      w.state.settings = { wsl: true };
+      const saved = w.state.exec;
+      w.state.exec = async (cmd, args) => {
+        const a = Array.isArray(args) ? args : [];
+        if (String(a[0] ?? "").endsWith(".py")) return saved(cmd, args); // the world's keys.py answers
+        if (cmd === "python3" && a[0] === "--version") return { code: 1, stdout: "", stderr: "" };
+        if (cmd === "git" || cmd === "py" || cmd === "python" || cmd === "python3" || /sh\.exe$/i.test(String(cmd))) return { code: 1, stdout: "", stderr: "" };
+        return saved(cmd, args);
+      };
+      await mods.platform.preparePlatform(true);
+      assert.ok(mods.platform.gitProblem(), "missing Git is known");
+      // Setup: the Git, ARM and WSL sentences at the top, and Python 3's missing note and link name.
+      const setup = new mods.setup.Setup(w.ctx.cx);
+      setup.loaded = true; setup.known = [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }];
+      setup.lead = "claude"; setup.worker = "claude"; setup.sources = { jira: null, slack: null }; setup.vaults = []; setup.step = 2;
+      setup.git = mods.platform.gitProblem(); setup.arm = mods.platform.armProblem(); setup.wsl = mods.platform.wslProblem(); setup.py = false;
+      const sTree = setup.render(w.ctx.cx);
+      problems.push(...audit(sTree, C.card, `setup windows ${name}`, optsFor(name)));
+      for (const id of ["setup-git", "setup-wsl", "setup-arm"]) assert.ok(findById(sTree, id), `setup windows ${name}: ${id} is drawn`);
+      let sWords = ""; walk(sTree, (n) => { sWords += n.text ?? ""; });
+      assert.match(sWords, /Python 3 is not installed/, "the pythonMissingNote sentence is drawn");
+      assert.match(sWords, /Where to get Python 3/, "the pythonLinkLabel link is drawn");
+      // Inbox: the missing Git and Windows on ARM banners.
+      w.state.page = "inbox";
+      const inbox = new mods.inbox.InboxPage(w.ctx.cx); await w.ctx.tick();
+      const iTree = inbox.render(w.ctx.cx);
+      problems.push(...audit(iTree, canvasFor(dark), `inbox windows ${name}`, optsFor(name)), ...marks(iTree, canvasFor(dark), `inbox windows ${name}`, optsFor(name)));
+      for (const id of ["no-git", "no-arm"]) assert.ok(findById(iTree, id), `inbox windows ${name}: ${id} is drawn`);
+    }
+  } finally {
+    globalThis.__testArch = prevArch;
+  }
+  setLook({ dark: false, colours: null });
+  noBad(problems);
 });

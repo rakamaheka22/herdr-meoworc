@@ -38,3 +38,21 @@ test("strings with braces, quotes or colons do not confuse the edit", () => {
   assert.equal(JSON.parse(r.text).note, "a } b { c : \"d\"");
   assert.deepEqual(JSON.parse(r.text).layouts.meoworc, { x: "y,z", dark_pages: true });
 });
+
+test("a byte order mark and CRLF line ends (as Windows editors write them) are kept as they were", () => {
+  const before = '\uFEFF{\r\n  "zoom": 1.25,\r\n  "layouts": {\r\n    "meoworc": {\r\n      "compact": false,\r\n      "dark_pages": false\r\n    }\r\n  }\r\n}\r\n';
+  const r = editSetting(before, { layout: "meoworc", key: "dark_pages", value: true });
+  assert.equal(r.ok, true);
+  assert.ok(r.text.startsWith("\uFEFF"), "the BOM stays in front");
+  assert.equal(/[^\r]\n/.test(r.text), false, "CRLF line ends kept, no bare LF");
+  assert.equal(r.text, before.replace('"dark_pages": false', '"dark_pages": true'));
+  // Adding a missing key keeps the mark and the line ends of the existing lines too.
+  const missing = '\uFEFF{\r\n  "layouts": {\r\n    "meoworc": { "compact": false }\r\n  }\r\n}\r\n';
+  const ins = editSetting(missing, { layout: "meoworc", key: "dark_pages", value: true });
+  assert.equal(ins.ok, true);
+  assert.ok(ins.text.startsWith("\uFEFF"));
+  assert.equal(/[^\r]\n/.test(ins.text), false);
+  assert.deepEqual(JSON.parse(ins.text.slice(1)).layouts.meoworc, { compact: false, dark_pages: true });
+  // A file with only a mark and nothing else is still not JSON: never touched.
+  assert.deepEqual(editSetting("\uFEFF", { layout: "meoworc", key: "dark_pages", value: true }), { ok: false });
+});
