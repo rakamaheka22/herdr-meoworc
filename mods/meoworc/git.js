@@ -41,16 +41,13 @@ function afterMs(timer, ms, fn) {
     try { return timer.after(ms, () => fn()); } catch { /* a dead cx: fall through */ }
   }
   try {
-    if (typeof setTimeout === "function") return setTimeout(fn, ms); // Node tests only; Herdr throws here
+    if (typeof setTimeout === "function") { const t = setTimeout(fn, ms); return { cancel() { try { if (typeof clearTimeout === "function") clearTimeout(t); } catch { /* none */ } } }; } // Node tests only; Herdr throws here
   } catch { /* the Herdr runtime has no setTimeout: handled as no timer below */ }
   return null;
 }
 function cancelAfter(handle) {
   if (handle == null) return;
-  try {
-    if (typeof handle === "number") { if (typeof clearTimeout === "function") clearTimeout(handle); }
-    else handle.cancel?.();
-  } catch { /* gone */ }
+  try { if (typeof handle.cancel === "function") handle.cancel(); } catch { /* gone */ }
 }
 export function boundedExec(command, args, options = {}) {
   const timeout = Number(options?.timeout);
