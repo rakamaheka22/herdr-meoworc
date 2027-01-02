@@ -3,7 +3,7 @@
 // Colours preview live and Cancel restores them; sounds change nothing until Save. Herdr plays the sounds.
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { checking, closeOverlay, props, setShared } from "herdr";
+import { checking, closeOverlay, props, setShared, settings } from "herdr";
 import { C, ORIGINAL, inkOnColour, isDark, linkColours, originalLink, ownColour, ownColours, setLook } from "./palette.js";
 import { savedColours } from "./look.js";
 import { button, pill } from "./ui.js";
@@ -54,7 +54,7 @@ export class Appearance {
     this.saved = { enabled: true, loaded: false, blocked: null, done: null };
     this.saveError = null;
     this.busy = false;
-    this.width = null; // the dialog's own width, from its last layout
+    this.width = null; // the dialog's own width in window px (zoom included), from its last layout; null until reported
     if (checking()) this.saved = { ...this.saved, loaded: true }; // herdr-app check reads nothing and runs nothing
     else cx.spawn(async (cx) => {
       try {
@@ -63,6 +63,14 @@ export class Appearance {
       } catch { this.saved = { ...this.saved, loaded: true }; }
       cx.notify();
     });
+  }
+
+  /** Whether the example fits beside the colour rows at a measured width. The width Herdr reports is in
+   *  window px, zoom included, so the zoom is taken out before it is compared. Until a width is known the
+   *  example stacks, as with the safe 420-px dialog. */
+  besideAt(width = this.width) {
+    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
+    return width != null && width / zoom >= APPEARANCE_STACK_BELOW;
   }
 
   /** What the inputs mean right now: valid #RRGGBB, else the original for that colour. */
@@ -183,13 +191,19 @@ export class Appearance {
 
   render(cx) {
     const c = this.draft(), link = linkColours(c.link);
-    const beside = (this.width ?? APPEARANCE_WIDTH) >= APPEARANCE_STACK_BELOW;
+    const beside = this.besideAt();
     const colourRows = (grow) => v_flex().gap(10).min_w(0).when(grow, (el) => el.flex_1())
       .child(this.row("main", ROWS[0][1], cx))
       .child(this.row("second", ROWS[1][1], cx))
       .child(this.row("link", ROWS[2][1], cx, "For link buttons and badges. Links inside messages keep the original colour."));
     return v_flex().id("appearance-dialog").size_full().min_h(0).p(20).gap(12).rounded(22).bg(C.surface).text_color(C.ink)
-      .on_size_change(({ width }) => { this.width = width; })
+      // Redraw only when the layout crosses the limit (unknown or narrow: stacked; wide: beside), never on
+      // every layout pass: a redraw reports the same width again and changes nothing.
+      .on_size_change(({ width }, cx) => {
+        const was = this.besideAt();
+        this.width = width;
+        if (this.besideAt() !== was) cx.notify();
+      })
       .child(div().id("appearance-title").flex_none().text_size(18).font_semibold().child("Appearance"))
       // The rows scroll inside the dialog when the window is short; the buttons stay below. The bar shows
       // whenever scrolling is possible, so a cut row looks like scrolling and not like a broken box.

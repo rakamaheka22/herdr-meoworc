@@ -424,6 +424,10 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]], ["link", ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"]]]) {
     for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
   }
+  // The first frame (no width reported yet) stacks the example; once the wide dialog reports its size, the
+  // example stands beside the colours.
+  byId(d, "appearance-dialog").attrs.on_size_change({ width: APPEARANCE_WIDTH, height: APPEARANCE_HEIGHT }, w.ctx.cx);
+  d = drawD();
   // The body scrolls with its bar always shown (a cut row looks like scrolling); in a wide dialog the example
   // stands beside the colours.
   const body = byId(d, "appearance-body");
@@ -702,23 +706,70 @@ test("Appearance: in a narrow dialog the example goes under the colours, so swat
   const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
   const root = byId(dialog.render(w.ctx.cx), "appearance-dialog");
   assert.equal(typeof root.attrs.on_size_change, "function", "the dialog tracks its own width");
+  const beside = (tree) => byId(tree, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  const stackOf = (tree) => byId(tree, "appearance-body").kids.find((k) => k.tag === "v_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  // The first frame, before Herdr reports a size: stacked, as with the safe 420-px dialog.
   let d = dialog.render(w.ctx.cx);
-  assert.ok(byId(d, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), "wide: the example is beside the colours");
+  assert.equal(beside(d), false, "first frame: nothing is squeezed beside the colours");
+  assert.ok(stackOf(d), "first frame: colours and example stack in a column");
+  // A wide dialog (600 px at zoom 1): beside the colours.
+  root.attrs.on_size_change({ width: 600, height: 570 }, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  assert.ok(beside(d), "wide: the example is beside the colours");
   assert.equal(byId(d, "colour-example").attrs.w, 190);
   // A narrow dialog (e.g. 340 px): the colour rows take the full width and the example sits below them.
-  root.attrs.on_size_change({ width: 340, height: 480 });
+  root.attrs.on_size_change({ width: 340, height: 480 }, w.ctx.cx);
   d = dialog.render(w.ctx.cx);
-  const body = byId(d, "appearance-body");
-  assert.equal(body.kids.find((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), undefined, "narrow: nothing stands beside the colours");
-  const stack = body.kids.find((k) => k.tag === "v_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  const stack = stackOf(d);
+  assert.equal(beside(d), false, "narrow: nothing stands beside the colours");
   assert.ok(stack, "narrow: colours and example stack in a column");
   assert.ok(byId(stack.kids[0], "main-hex") && byId(stack.kids[0], "main-swatch-#D4EE5B") && byId(stack.kids[0], "link-note"), "the colour rows come first, whole");
   assert.equal(stack.kids[1].elId, "colour-example");
   assert.ok("w_full" in stack.kids[1].attrs && !("w" in stack.kids[1].attrs), "the example takes the dialog's width below the rows");
   assert.ok("w_full" in stack.attrs && !("flex_1" in stack.attrs) || "w_full" in stack.attrs, "the stack fills the dialog width");
   // Back to wide: beside the colours again.
-  root.attrs.on_size_change({ width: 600, height: 560 });
-  assert.ok(byId(dialog.render(w.ctx.cx), "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), "wide again: beside");
+  root.attrs.on_size_change({ width: 600, height: 560 }, w.ctx.cx);
+  assert.ok(beside(dialog.render(w.ctx.cx)), "wide again: beside");
+});
+
+test("Appearance: the measured width is divided by the zoom, an unknown width stacks, and a crossing redraws once, never in a loop", async () => {
+  setLook({ dark: false, colours: null });
+  const beside = (tree) => byId(tree, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  for (const zoom of [1, 1.25, 1.5, 2]) {
+    const w = world();
+    w.state.settings = { zoom };
+    const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+    let notes = 0;
+    const cx = { notify() { notes++; } };
+    let tree = dialog.render(w.ctx.cx);
+    const root = byId(tree, "appearance-dialog");
+    assert.equal(beside(tree), false, `zoom ${zoom}: the first frame (no width reported yet) stacks`);
+    // Herdr reports window px, zoom included: a 480-px dialog is narrow at every zoom.
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    tree = dialog.render(w.ctx.cx);
+    assert.equal(beside(tree), false, `zoom ${zoom}: a 480-px wide dialog stacks, whatever the zoom`);
+    assert.equal(notes, 0, `zoom ${zoom}: reporting a width that keeps it stacked redraws nothing`);
+    // A 600-px dialog is wide at every zoom.
+    root.attrs.on_size_change({ width: 600 * zoom, height: 570 * zoom }, cx);
+    tree = dialog.render(w.ctx.cx);
+    assert.ok(beside(tree), `zoom ${zoom}: a 600-px wide dialog puts the example beside the colours`);
+    assert.equal(notes, 1, `zoom ${zoom}: crossing the limit redraws once`);
+    // The same size again (the layout pass after that redraw) changes nothing: no endless redraw.
+    root.attrs.on_size_change({ width: 600 * zoom, height: 570 * zoom }, cx);
+    assert.equal(notes, 1, `zoom ${zoom}: the same width notifies nobody again`);
+    // Back under the limit redraws once too, and the same again does not.
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    assert.equal(notes, 2, `zoom ${zoom}: crossing back redraws once`);
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    assert.equal(notes, 2, `zoom ${zoom}: never more`);
+  }
+  // Widths from the review and around the limit: the width is taken back to script px before comparing.
+  for (const [zoom, width, wide] of [[1.5, 570, false], [1.25, 615, false], [1, 500, false], [2, 960, false], [1, 560, true], [1, 559, false], [1.25, 700, true], [2, 1119, false], [2, 1120, true]]) {
+    const w = world(); w.state.settings = { zoom };
+    const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+    byId(dialog.render(w.ctx.cx), "appearance-dialog").attrs.on_size_change({ width, height: 500 }, w.ctx.cx);
+    assert.equal(beside(dialog.render(w.ctx.cx)), wide, `zoom ${zoom}, width ${width}: ${wide ? "beside" : "stacked"}`);
+  }
 });
 
 test("the Appearance dialog's height and width follow the window and the zoom, and never exceed the window less the margin", async () => {

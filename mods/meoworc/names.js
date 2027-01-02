@@ -17,7 +17,7 @@ export const WORKER_PHOTOS = 10;
 export function faceOf(address, lead) {
   if (!address) return null;
   if (address === lead) return "cat";
-  const n = parseInt(address.replace(/^(?:.*\/)?t/, ""), 36) || 0, left = Array.from({ length: WORKER_PHOTOS }, (_x, i) => i + 1);
+  const n = Math.max(0, parseInt(address.replace(/^(?:.*\/)?t/, ""), 36) || 0), left = Array.from({ length: WORKER_PHOTOS }, (_x, i) => i + 1);
   let seed = Math.floor(n / WORKER_PHOTOS) + 1, pick;
   for (let i = 0; i <= n % WORKER_PHOTOS; i++) {
     seed = (seed * 48271) % 2147483647;

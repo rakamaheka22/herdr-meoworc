@@ -42,6 +42,12 @@ test("each worker keeps one avatar, and those opened together have different one
   for (let i = 0; i < all.length; i += WORKER_PHOTOS) { assert.equal(new Set(all.slice(i, i + WORKER_PHOTOS)).size, WORKER_PHOTOS, `block at ${i}: all ten`); turns.add(all.slice(i, i + WORKER_PHOTOS).join()); }
   assert.ok(turns.size > 4, "the order looks picked at random");
   assert.equal(faceOf("studio/t7", null), faceOf("t7", null));
+  // An odd address (a negative or empty number) still gets one of the photos, never "worker-undefined".
+  for (const odd of ["t-1", "t-10", "t", "-1", "x"]) {
+    const picked = faceOf(odd, null);
+    assert.match(picked, /^worker-([1-9]|10)$/, odd);
+    assert.ok(existsSync(new URL(`icons/avatars/${picked}.jpg`, mod)), odd);
+  }
   assert.equal(faceOf(null, null), null);
   assert.equal(faceOf(undefined, undefined), null);
   // Each photo the chooser can name is a file: every worker-1..N.jpg and cat.jpg.
@@ -51,20 +57,20 @@ test("each worker keeps one avatar, and those opened together have different one
   assert.ok(!existsSync(new URL(`icons/avatars/worker-${WORKER_PHOTOS + 1}.jpg`, mod)), "no photo beyond the count");
 });
 
-test("the new worker photos are 192 px JPEGs, 20 KB or less, with no metadata", () => {
-  for (let n = 6; n <= WORKER_PHOTOS; n++) {
-    const b = readFileSync(new URL(`icons/avatars/worker-${n}.jpg`, mod));
-    assert.deepEqual([b[0], b[1]], [0xFF, 0xD8], `worker-${n}: a JPEG`);
-    assert.ok(b.length <= 20 * 1024, `worker-${n}: ${b.length} bytes is at most 20 KB`);
+test("every avatar is a 192 px JPEG, 20 KB or less, with no metadata", () => {
+  for (const name of ["cat.jpg", ...Array.from({ length: WORKER_PHOTOS }, (_x, i) => `worker-${i + 1}.jpg`)]) {
+    const b = readFileSync(new URL(`icons/avatars/${name}`, mod));
+    assert.deepEqual([b[0], b[1]], [0xFF, 0xD8], `${name}: a JPEG`);
+    assert.ok(b.length <= 20 * 1024, `${name}: ${b.length} bytes is at most 20 KB`);
     let dims = null, i = 2;
     while (i + 4 <= b.length && b[i] === 0xFF) {
       const m = b[i + 1];
       if (m === 0xDA) break;
       const len = b.readUInt16BE(i + 2);
-      assert.ok(!((m >= 0xE1 && m <= 0xEF) || m === 0xFE), `worker-${n}: no metadata segment ${m.toString(16)}`);
+      assert.ok(!((m >= 0xE1 && m <= 0xEF) || m === 0xFE), `${name}: no metadata segment ${m.toString(16)}`);
       if (m === 0xC0 || m === 0xC2) dims = [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]; // width, height
       i += 2 + len;
     }
-    assert.deepEqual(dims, [192, 192], `worker-${n}: 192 x 192`);
+    assert.deepEqual(dims, [192, 192], `${name}: 192 x 192`);
   }
 });

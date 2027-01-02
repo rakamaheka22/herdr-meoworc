@@ -408,7 +408,7 @@ test("Statistics charts: text, icons and chart series contrast (series at least 
     const page = new mods.stats.StatsPage(w.ctx.cx);
     page.size = { width: 1200, height: 900 };
     page.feed.feed.state = { lists: { usage }, asOf: { usage: NOW }, loading: false, problem: null };
-    page.feed.lookState = { tried: NOW, on: true };
+    page.feed.feed.lookState = { tried: NOW, on: true };
     page.feed.version++;
     const tree = page.render(w.ctx.cx);
     problems.push(...audit(tree, canvasFor(dark), `stats ${name}`, optsFor(name)), ...marks(tree, canvasFor(dark), `stats ${name}`, optsFor(name)));
@@ -496,7 +496,7 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     const body = findById(dlgTree, "appearance-body");
     assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
     // In a narrow dialog the example moves under the colours; its colours still pass the same check.
-    findById(dlgTree, "appearance-dialog").attrs.on_size_change({ width: 340, height: 480 });
+    findById(dlgTree, "appearance-dialog").attrs.on_size_change({ width: 340, height: 480 }, w.ctx.cx);
     const narrowTree = dlg.render(w.ctx.cx);
     problems.push(...audit(narrowTree, C.surface, `appearance narrow ${name}`, optsFor(name)));
     assert.ok(findById(narrowTree, "appearance-dialog") && findById(narrowTree, "example-link"));
@@ -865,7 +865,7 @@ test("the three agent cards' dots keep the statistics charts' exact colours, wit
     const page = new mods.stats.StatsPage(w.ctx.cx);
     page.size = { width: 1200, height: 900 };
     page.feed.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
-    page.feed.lookState = { tried: NOW, on: true };
+    page.feed.feed.lookState = { tried: NOW, on: true };
     page.feed.version++;
     const tree = page.render(w.ctx.cx);
     const costs = findById(tree, "costs");
@@ -1085,7 +1085,7 @@ test("light pages with the original colours: the palette and every drawn colour 
   { const w = world({ setup: { jira: true, slack: true } });
     const page = new mods.stats.StatsPage(w.ctx.cx); page.size = { width: 1200, height: 900 };
     page.feed.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
-    page.feed.lookState = { tried: NOW, on: true }; page.feed.version++;
+    page.feed.feed.lookState = { tried: NOW, on: true }; page.feed.version++;
     collect(page.render(w.ctx.cx)); }
   // Worker panel with a message from you.
   { const w = world({});

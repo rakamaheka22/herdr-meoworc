@@ -38,7 +38,8 @@ export class Sidebar {
     this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
     // The one counted-usage feed the Board, Statistics and the worker panel share too. The sidebar is always
-    // visible, so it asks only while some agent runs (nothing to show otherwise; no Python run on an idle app).
+    // visible, so its view asks only while some agent runs (nothing to show otherwise; no Python run on an
+    // idle app from it). The Board's Agents card and Statistics ask whenever they show, agents or not.
     this.usage = usageFeed(cx, { wanted: () => liveAgents().length > 0 });
     this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
     this.photos = new Redraws(); // redraw briefly when the pictures shown change (start, new worker, unfolded space)

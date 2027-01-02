@@ -225,6 +225,39 @@ test("the sidebar's token number is the worker panel's new tokens, helpers inclu
   assert.equal(sessionTokens(d, models, "box/t1", live), null);
   assert.equal(sessionTokens(data([]), models, "t1", [at("t1", "Add login")]), null);
 });
+test("a session over two days: the sidebar and worker panel count the whole session, Statistics counts the chosen time", () => {
+  const live = [{ agent: "codex", address: "t1", title: "Add login", cwd: "/code/web" }];
+  const d = data([
+    row({ session: "s1", day: TODAY, input: 500_000, replies: 1 }),
+    row({ session: "s1", day: "2026-12-29", input: 1_000_000, replies: 1 }),
+  ], { sessions: { "codex:s1": { title: "Add login", parent: null } } });
+  // The sidebar row and the worker panel: the whole session in the loaded records, every day it has there.
+  assert.deepEqual(sessionTokens(d, models, "t1", live), { fresh: 1_500_000, cached: 0 });
+  assert.match(workerLine(d, models, "t1", live), /^1\.5M new /);
+  // Statistics: what was used in the chosen time. Today is only today's row; 7 days covers both.
+  const of = (range) => summary(d, models, { range, now: NOW, live }).workers.find((w) => w.address === "t1");
+  assert.equal(of("today").fresh, 500_000);
+  assert.equal(tokens(of("today").fresh), "500K");
+  assert.equal(of("7").fresh, 1_500_000);
+});
+test("two coordinator sessions: Statistics puts C.A.T's sessions together, the sidebar row shows the live one", () => {
+  const vault = "/vault/AI Harness";
+  const live = [{ agent: "codex", address: "t1", title: "Plan this week", cwd: vault, name: "C.A.T" }];
+  const d = data([
+    row({ session: "old", cwd: vault, input: 2_000_000, replies: 2 }),
+    row({ session: "now", cwd: vault, input: 300_000, replies: 1 }),
+  ], { sessions: { "codex:old": { title: "Plan last week", parent: null }, "codex:now": { title: "Plan this week", parent: null } } });
+  // C.A.T's sidebar row and the worker panel: the session running in its terminal.
+  assert.deepEqual(sessionTokens(d, models, "t1", live), { fresh: 300_000, cached: 0 });
+  assert.match(workerLine(d, models, "t1", live), /^300K new /);
+  // Statistics: C.A.T's row is every session in the notes folder together, for the chosen days.
+  const s = summary(d, models, { range: "7", now: NOW, harness: vault, live });
+  const cat = s.workers.filter((w) => w.key === "coordinator");
+  assert.equal(cat.length, 1, "one C.A.T row, never one per session");
+  assert.equal(cat[0].name, "C.A.T");
+  assert.equal(cat[0].fresh, 2_300_000);
+  assert.equal(s.workers.find((w) => w.address === "t1"), undefined, "the live session is not a row of its own beside it");
+});
 test("an own price keeps what it does not name, and counts for fast requests too", () => {
   const { models: own, problem } = readPrices(shipped, '{"nope": {"input": 1, "cached": 0.1, "output": 4}, "gpt-6.2-sol": {"input": 3, "output": 10}, "gpt-5.5": {"input": 5, "output": 30}, "twice": {"input": 1, "output": 1, "fast": 2}}');
   const of = (model, more) => cost(row({ model, input: M, ...more }), own).dollars;

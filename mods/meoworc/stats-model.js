@@ -294,8 +294,9 @@ export function sessionAt(d, address, live) {
 }
 
 /** What the session in a terminal used, its helpers included, or null when it is not certain which it is.
- *  One function for the sidebar's token number and the worker panel's line (and the Statistics page's
- *  per-session fresh, the same quantity). */
+ *  The whole session in the loaded records, every day it has there: one function for the sidebar's token
+ *  number and the worker panel's line. Statistics' "Agents and workers" board is a different number: what
+ *  was used in the chosen time (Today, 7 days or 30 days), and for C.A.T all its sessions together. */
 export function sessionUsage(d, models, address, live) {
   const key = sessionAt(d, address, live);
   if (!key) return null;
@@ -304,14 +305,15 @@ export function sessionUsage(d, models, address, live) {
   return sum.read();
 }
 
-/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
+/** What the session in a terminal used (the whole session in the loaded records), its helpers included, or
+ *  null when it is not certain which it is. */
 export function workerLine(d, models, address, live) {
   const s = sessionUsage(d, models, address, live);
   return s && s.fresh + s.cached > 0 ? workerWords(s) : null;
 }
 
-/** The sidebar's number: the session's new tokens (`fresh`), its helpers included; null when it is not certain
- *  which session it is or nothing new was used (then the sidebar shows nothing). */
+/** The sidebar's number: the whole session's new tokens (`fresh`) in the records loaded, its helpers
+ *  included; null when it is not certain which session it is or nothing new was used (then it shows nothing). */
 export function sessionTokens(d, models, address, live) {
   const s = sessionUsage(d, models, address, live);
   return s && s.fresh > 0 ? { fresh: s.fresh, cached: s.cached } : null;

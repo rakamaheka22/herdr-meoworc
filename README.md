@@ -37,16 +37,16 @@ C.A.T, the coordinator, has its own avatar. Every worker gets one of the ten oth
 
 ## Main features
 
-- **Sidebar:** every space, worker and helper agent with its photo, status, task, time and progress, such as `3/7 · 43%`. Each worker's row shows the new tokens its session used as a small number, such as `820`, `12K` or `3.4M`; hover it, or let your screen reader read it, for the words with the cached tokens. Spaces fold shut with `-` or by pressing their heading and open with `+`; **New worker** and **New space** sit at the bottom.
+- **Sidebar:** every space, worker and helper agent with its photo, status, task, time and progress, such as `3/7 · 43%`. Each worker's row shows the new tokens of the whole session in that terminal as a small number, such as `820`, `12K` or `3.4M`; hover it, or let your screen reader read it, for the words with the cached tokens. Spaces fold shut with `-` or by pressing their heading and open with `+`; **New worker** and **New space** sit at the bottom.
 - **Board:** all agents with the most urgent first, your Jira sprint or, with Jira off, what waits in the Inbox and the pull requests that ask for your review, your own open pull requests, and the focused agent's terminal.
 - **C.A.T, the coordinator:** give it a goal, get a plan, press Start. One worker opens for each project, with OpenCode, Claude Code, Codex, Antigravity or another agent that Herdr knows.
 - **Inbox:** plans to start, questions to answer and finished work, together with new Jira tickets and Slack messages that wait for you.
 - **Investigate:** one worker, RCA Agent, looks for the root cause of a ticket, thread or issue and reports as HTML or as a Confluence page.
 - **Tasks:** all work under Queued, Working, Needs you and Done, with each worker's branch, progress and last conversation.
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, with descriptions and commits.
-- **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills. A session's large number of new tokens is the same one its row shows in the sidebar.
+- **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills. Its numbers count what was used in the chosen time (Today, 7 days or 30 days), and C.A.T's row there is all its sessions together; a sidebar row shows the whole session in that terminal, while the records loaded reach back 31 days.
 - **Dark pages:** the moon button beside the logo turns the pages dark; press it again for light. The sidebar, terminals and Herdr's own menus keep their colours.
-- **Appearance** (the palette button beside the moon): own **Main**, **Second** and **Links** colours for the pages, shown live in a small example, and Herdr's own attention sounds (**Needs you**, **Done**) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
+- **Appearance** (the palette button beside the moon): own **Main** and **Second** colours for the pages and a **Links** colour for link buttons and badges, shown live in a small example, and Herdr's own attention sounds (**Needs you**, **Done**) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
 - **Browser preview:** a web page beside any page, such as the app a worker is building.
 
 Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction, and how the numbers and settings work.

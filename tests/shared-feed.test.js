@@ -133,3 +133,34 @@ test("a load that never answers is forgotten after the time limit, and its late 
     Date.now = realNow;
   }
 });
+
+test("a refresh while a load is already running starts no second load and leaves the wait where it was", async () => {
+  const realNow = Date.now;
+  let now = 3_000_000_000;
+  Date.now = () => now;
+  try {
+    const waiting = [], loads = [];
+    const feed = sharedFeed("busy", () => { loads.push(now); return new Promise((r) => waiting.push(r)); });
+    const a = view(), b = view();
+    const va = new SharedView(a.ctx, feed);
+    new SharedView(b.ctx, feed);
+    await a.fire(500);
+    assert.equal(loads.length, 1);
+    const tried = feed.lookState.tried;
+    now += 20_000;
+    va.refresh(a.ctx); // Load again while that load is still running
+    await a.runTasks();
+    assert.equal(loads.length, 1, "no second load");
+    assert.equal(feed.lookState.tried, tried, "the wait is not moved to the click");
+    waiting[0]({ lists: { review: { items: ["one"] } }, problem: null });
+    await settle();
+    assert.equal(feed.state.loading, false);
+    // The next scheduled load is five minutes after the first load started, not after the refresh click.
+    now = tried + 299_999;
+    await b.fire(2_000);
+    assert.equal(loads.length, 1, "still waiting 4m59.999s after the first load");
+    now = tried + 300_000;
+    await b.fire(2_000);
+    assert.equal(loads.length, 2, "five minutes after the first load it asks again");
+  } finally { Date.now = realNow; }
+});
