@@ -12,6 +12,7 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -30,9 +31,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          node --test --test-reporter=spec > tests-output.txt 2>&1
-          status=$?
-          cat tests-output.txt
+          node --test --test-reporter=spec --test-timeout=120000 2>&1 | tee tests-output.txt
+          status=${PIPESTATUS[0]}
           exit $status
       - name: Say how many tests were skipped
         if: always()
