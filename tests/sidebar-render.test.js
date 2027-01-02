@@ -389,8 +389,8 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   setLook({ dark: false, colours: null });
   const w = world({ files: { "/app/settings.json": '{"zoom": 1, "sounds": {"enabled": true}}' } });
   const tree = draw(w.sidebar, w.ctx);
-  // The dialog takes the height its rows need; a shorter window makes it shrink so the body scrolls and
-  // Cancel and Save stay inside the window.
+  // The dialog takes the size its rows need; a smaller window makes it shrink (height and width), so the
+  // body scrolls and Cancel and Save stay inside the window.
   const root = byId(tree, "sidebar-root");
   assert.equal(typeof root.attrs.on_size_change, "function", "the sidebar tracks its height (the window's, less the padding)");
   // Unknown size (never reported): a safe smaller size, so the dialog scrolls rather than being cut.
@@ -424,7 +424,8 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]], ["link", ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"]]]) {
     for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
   }
-  // The body scrolls with its bar always shown (a cut row looks like scrolling); the example stands beside the colours.
+  // The body scrolls with its bar always shown (a cut row looks like scrolling); in a wide dialog the example
+  // stands beside the colours.
   const body = byId(d, "appearance-body");
   assert.ok(body && body.attrs.min_h === 0 && "flex_1" in body.attrs && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the body scrolls and shows its bar when it does");
   const twoUp = body.kids.find((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
@@ -693,6 +694,31 @@ test("Appearance Save: copies the MP3 under our name, writes the relative paths,
   assert.equal(byId(d6.render(w6.ctx.cx), "appearance-error").text, COPY_ERROR);
   assert.equal(w6.state.writes?.length ?? 0, 0, "settings.json is not written when the copy failed");
   assert.equal(w6.state.files[`${app6}/settings.json`], '{"sounds": {"enabled": true}}');
+});
+
+test("Appearance: in a narrow dialog the example goes under the colours, so swatches and example never overlap", async () => {
+  setLook({ dark: false, colours: null });
+  const w = world({ files: { "/app/settings.json": "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  const root = byId(dialog.render(w.ctx.cx), "appearance-dialog");
+  assert.equal(typeof root.attrs.on_size_change, "function", "the dialog tracks its own width");
+  let d = dialog.render(w.ctx.cx);
+  assert.ok(byId(d, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), "wide: the example is beside the colours");
+  assert.equal(byId(d, "colour-example").attrs.w, 190);
+  // A narrow dialog (e.g. 340 px): the colour rows take the full width and the example sits below them.
+  root.attrs.on_size_change({ width: 340, height: 480 });
+  d = dialog.render(w.ctx.cx);
+  const body = byId(d, "appearance-body");
+  assert.equal(body.kids.find((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), undefined, "narrow: nothing stands beside the colours");
+  const stack = body.kids.find((k) => k.tag === "v_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  assert.ok(stack, "narrow: colours and example stack in a column");
+  assert.ok(byId(stack.kids[0], "main-hex") && byId(stack.kids[0], "main-swatch-#D4EE5B") && byId(stack.kids[0], "link-note"), "the colour rows come first, whole");
+  assert.equal(stack.kids[1].elId, "colour-example");
+  assert.ok("w_full" in stack.kids[1].attrs && !("w" in stack.kids[1].attrs), "the example takes the dialog's width below the rows");
+  assert.ok("w_full" in stack.attrs && !("flex_1" in stack.attrs) || "w_full" in stack.attrs, "the stack fills the dialog width");
+  // Back to wide: beside the colours again.
+  root.attrs.on_size_change({ width: 600, height: 560 });
+  assert.ok(byId(dialog.render(w.ctx.cx), "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example")), "wide again: beside");
 });
 
 test("the Appearance dialog's height and width follow the window and the zoom, and never exceed the window less the margin", async () => {

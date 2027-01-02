@@ -13,6 +13,8 @@ import { chooseSound, playOne, readSounds, saveSounds } from "./sounds.js";
 /** The size the dialog's rows fit in at normal size; a smaller window shows less and the body scrolls. */
 export const APPEARANCE_HEIGHT = 570;
 export const APPEARANCE_WIDTH = 600;
+/** Below this width the example goes under the colour rows instead of beside them, so neither is squeezed. */
+export const APPEARANCE_STACK_BELOW = 560;
 /** When the window's size is not known yet (neither part has reported its own), a safe smaller size: the body
  *  scrolls rather than a cut dialog, and it is narrower than a small window. */
 export const APPEARANCE_SAFE_HEIGHT = 420;
@@ -52,6 +54,7 @@ export class Appearance {
     this.saved = { enabled: true, loaded: false, blocked: null, done: null };
     this.saveError = null;
     this.busy = false;
+    this.width = null; // the dialog's own width, from its last layout
     if (checking()) this.saved = { ...this.saved, loaded: true }; // herdr-app check reads nothing and runs nothing
     else cx.spawn(async (cx) => {
       try {
@@ -151,9 +154,9 @@ export class Appearance {
       .when(Boolean(note), (el) => el.child(div().id(`${row}-note`).text_size(11.5).text_color(C.label).child(note)));
   }
 
-  example(c, link) {
+  example(c, link, beside) {
     const mainInk = inkOnColour(c.main), secondInk = inkOnColour(c.second);
-    return v_flex().id("colour-example").flex_none().w(190).gap(8).p(12).rounded(14).bg(C.soft)
+    return v_flex().id("colour-example").flex_none().when(beside, (el) => el.w(190)).when(!beside, (el) => el.w_full()).gap(8).p(12).rounded(14).bg(C.soft)
       .child(div().text_size(11.5).text_color(C.label).child("Example"))
       .child(h_flex().flex_wrap().gap(8).items_center()
         .child(h_flex().id("example-button").h(30).px(14).flex_none().items_center().rounded_full().bg(c.main).text_color(mainInk)
@@ -180,19 +183,26 @@ export class Appearance {
 
   render(cx) {
     const c = this.draft(), link = linkColours(c.link);
+    const beside = (this.width ?? APPEARANCE_WIDTH) >= APPEARANCE_STACK_BELOW;
+    const colourRows = (grow) => v_flex().gap(10).min_w(0).when(grow, (el) => el.flex_1())
+      .child(this.row("main", ROWS[0][1], cx))
+      .child(this.row("second", ROWS[1][1], cx))
+      .child(this.row("link", ROWS[2][1], cx, "For link buttons and badges. Links inside messages keep the original colour."));
     return v_flex().id("appearance-dialog").size_full().min_h(0).p(20).gap(12).rounded(22).bg(C.surface).text_color(C.ink)
+      .on_size_change(({ width }) => { this.width = width; })
       .child(div().id("appearance-title").flex_none().text_size(18).font_semibold().child("Appearance"))
       // The rows scroll inside the dialog when the window is short; the buttons stay below. The bar shows
       // whenever scrolling is possible, so a cut row looks like scrolling and not like a broken box.
       .child(v_flex().id("appearance-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("always")
         .child(div().id("colours-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Colours"))
-        // The example stands beside the colours, which keeps the dialog short.
-        .child(h_flex().flex_none().gap(16).items_start()
-          .child(v_flex().flex_1().min_w(0).gap(10)
-            .child(this.row("main", ROWS[0][1], cx))
-            .child(this.row("second", ROWS[1][1], cx))
-            .child(this.row("link", ROWS[2][1], cx, "For link buttons and badges. Links inside messages keep the original colour.")))
-          .child(this.example(c, link)))
+        // Wide: the example stands beside the colours, which keeps the dialog short. Narrow: it goes under them
+        // and takes the width, so the six swatches and the box are never squeezed against it.
+        .when(beside, (el) => el.child(h_flex().flex_none().gap(16).items_start()
+          .child(colourRows(true))
+          .child(this.example(c, link, true))))
+        .when(!beside, (el) => el.child(v_flex().flex_none().w_full().gap(12)
+          .child(colourRows(false))
+          .child(this.example(c, link, false))))
         .child(div().id("sounds-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Sounds"))
         .child(div().id("sounds-note").flex_none().text_size(11.5).text_color(C.label).child("Sounds are a Herdr setting for all of Herdr, not only this layout."))
         .when(this.saved.enabled === false, (el) => el.child(div().id("sounds-off").flex_none().text_size(11.5).text_color(C.label)

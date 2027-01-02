@@ -495,6 +495,11 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     assert.ok(findById(dlgTree, "sound-done-error") && findById(dlgTree, "sound-blocked-missing"));
     const body = findById(dlgTree, "appearance-body");
     assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
+    // In a narrow dialog the example moves under the colours; its colours still pass the same check.
+    findById(dlgTree, "appearance-dialog").attrs.on_size_change({ width: 340, height: 480 });
+    const narrowTree = dlg.render(w.ctx.cx);
+    problems.push(...audit(narrowTree, C.surface, `appearance narrow ${name}`, optsFor(name)));
+    assert.ok(findById(narrowTree, "appearance-dialog") && findById(narrowTree, "example-link"));
   }
   setLook({ dark: false, colours: null });
   noBad(problems);

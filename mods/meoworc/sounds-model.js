@@ -1,6 +1,6 @@
 // Paths and words for the sounds in Appearance. What a file is (MP3, at most 5 MB) and copying it are done by
-// sounds.py, a small helper the way keys.py is run: it may read and write the files the person chooses and
-// the app's sounds folder, with no sandbox and on Windows too. Pure, so Node can test it.
+// sounds.py, a small helper the way keys.py is run: it reads and writes the files the person chooses and the
+// app's sounds folder as a normal program, outside the mod's own file limits, on Windows too. Pure, so Node can test it.
 
 /** The two sounds Herdr plays, their settings key, and the name our copy takes. */
 export const SOUND_ROLES = [["blocked", "Needs you", "needs-you"], ["done", "Done", "done"]];
