@@ -100,7 +100,7 @@ const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
   branches, switchBranch, stashes, stashFiles, stashFileDiff, stashPush, stashPop,
-  checkTimedOut, timedOutWrite, unlockTimedOut, GIT_LIMITS,
+  checkTimedOut, timedOutWrite, unlockTimedOut, GIT_LIMITS, boundedExec, setGitTimer,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -1755,6 +1755,29 @@ test("a held output on a read: probe ends at our own limit instead of hanging", 
     Object.assign(GIT_LIMITS, saved);
     herdr.__state.execTimeoutMode = "git";
     herdr.__state.heldWhen = null;
+    herdr.__state.held = [];
+  }
+});
+
+test("our upper limit uses the panel's timer when there is no global setTimeout (the mod runtime)", async () => {
+  const saved = { ...GIT_LIMITS };
+  let asked = 0, fire = null, cancelled = false;
+  try {
+    GIT_LIMITS.grace = 40;
+    herdr.__state.execTimeoutMode = "held";
+    herdr.__state.heldWhen = null;
+    herdr.__state.held = [];
+    setGitTimer({ after(ms, handler) { asked = ms; fire = handler; return { cancel() { cancelled = true; } }; } });
+    const p = boundedExec("git", ["push"], { timeout: 60 });
+    assert.equal(asked, 100, "the host timer is asked for Herdr's limit plus our grace");
+    assert.equal(typeof fire, "function");
+    fire();
+    await assert.rejects(p, /timed out waiting for its output/);
+    assert.equal(cancelled, true, "the host timer is cancelled once the answer is there");
+  } finally {
+    setGitTimer(null);
+    Object.assign(GIT_LIMITS, saved);
+    herdr.__state.execTimeoutMode = "git";
     herdr.__state.held = [];
   }
 });

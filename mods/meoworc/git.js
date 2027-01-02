@@ -24,6 +24,23 @@ const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", 
  *  same honest time-out; tests lower these so a held output is proven in milliseconds, never in seconds. */
 export const GIT_LIMITS = { read: 15_000, quick: 5_000, status: 20_000, grace: 10_000 };
 
+/** The panel hands us its own timer (`cx.timer`): the mod runtime has no global setTimeout. Plain Node (tests)
+ *  uses the normal one. */
+let hostTimer = null;
+export function setGitTimer(timer) { hostTimer = timer && typeof timer.after === "function" ? timer : null; }
+function afterMs(ms, fn) {
+  if (hostTimer) return hostTimer.after(ms, () => fn());
+  if (typeof setTimeout === "function") return setTimeout(fn, ms);
+  return null;
+}
+function cancelAfter(handle) {
+  if (handle == null) return;
+  try {
+    if (typeof handle === "number") { if (typeof clearTimeout === "function") clearTimeout(handle); }
+    else handle.cancel?.();
+  } catch { /* gone */ }
+}
+
 /** Runs Herdr's exec with our own upper limit. A late answer of an exec we gave up on is dropped: it can never
  *  overwrite anything newer, open a lock, or go unhandled. */
 export function boundedExec(command, args, options = {}) {
@@ -32,14 +49,14 @@ export function boundedExec(command, args, options = {}) {
   const upper = limit + GIT_LIMITS.grace;
   const answer = exec(command, args, options);
   answer.catch(() => { /* a late failure after our limit is dropped */ });
-  let timer;
+  let timer = null;
   const own = new Promise((_, reject) => {
-    timer = setTimeout(() => {
+    timer = afterMs(upper, () => {
       const seconds = Math.round(upper / 100) / 10;
       reject(new Error(`${command} timed out waiting for its output after ${seconds} s: it may have finished and a program it started still holds its output`));
-    }, upper);
+    });
   });
-  return Promise.race([answer, own]).finally(() => clearTimeout(timer));
+  return Promise.race([answer, own]).finally(() => cancelAfter(timer));
 }
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
 export const NO_REPO = "No repository here. Open a terminal in a project folder, or make one with git init.";

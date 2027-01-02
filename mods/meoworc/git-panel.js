@@ -13,7 +13,7 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { branches, checkTimedOut, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, timedOutWrite, uncommittedFiles, unlockTimedOut, worktrees, writeRunning } from "./git.js";
+import { branches, checkTimedOut, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, setGitTimer, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, timedOutWrite, uncommittedFiles, unlockTimedOut, worktrees, writeRunning } from "./git.js";
 import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
@@ -82,6 +82,7 @@ const folderLabel = (name) => `${name || "This worker"}'s folder`;
 
 export class GitPanel {
   constructor(cx) {
+    setGitTimer(cx.timer); // the mod runtime has no setTimeout: our exec upper limit uses the panel's timer
     this.focus = cx.focus_handle();
     this.closed = false;
     this.scans = new Map(); // key folder+machine -> shared scan
