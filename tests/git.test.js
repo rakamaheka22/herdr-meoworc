@@ -3,7 +3,7 @@
 // code runs against real repositories. No Herdr window is opened, nothing touches the person's repositories.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -24,6 +24,8 @@ const pkg = (name, src) => {
 pkg("herdr", `
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+const settimeout = globalThis.setTimeout; // kept so a test can remove the globals as in the Herdr mod runtime
+const cleartimeout = globalThis.clearTimeout;
 import { readFile } from "node:fs/promises";
 export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null, readRefuse: null, held: [], heldWhen: null, waitForFile: null };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
@@ -45,14 +47,14 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
   child.stdout.on("data", (d) => { stdout += d; });
   child.stderr.on("data", (d) => { stderr += d; });
-  const timer = setTimeout(async () => {
+  const timer = settimeout(async () => {
     // Under heavy load a hook or helper may still be starting when the limit hits. Wait (bounded) for the file it
     // writes first, so the kill tests what it means to; then kill.
     if (__state.waitForFile) {
       const waitStart = Date.now();
       while (Date.now() - waitStart < 30000) {
         try { if (readFileSync(__state.waitForFile, "utf8").length > 0) break; } catch { /* not yet */ }
-        await new Promise((r) => setTimeout(r, 20));
+        await new Promise((r) => settimeout(r, 20));
       }
       if (done) return;
     }
@@ -77,10 +79,10 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
     // Herdr's own words for a timeout: a plain error with no killed field.
     reject(new Error(command + " took longer than " + (timeout / 1000) + " s and was stopped"));
   }, timeout);
-  child.on("error", (err) => { if (done) return; done = true; clearTimeout(timer); reject(err); });
+  child.on("error", (err) => { if (done) return; done = true; cleartimeout(timer); reject(err); });
   child.on("close", (code) => {
     if (done) return;
-    done = true; clearTimeout(timer);
+    done = true; cleartimeout(timer);
     let out = stdout, err = stderr;
     if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
     if (__state.execTransform) {
@@ -100,7 +102,7 @@ const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
   branches, switchBranch, stashes, stashFiles, stashFileDiff, stashPush, stashPop,
-  checkTimedOut, timedOutWrite, unlockTimedOut, GIT_LIMITS, boundedExec, setGitTimer,
+  checkTimedOut, timedOutWrite, unlockTimedOut, GIT_LIMITS, boundedExec,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -1759,26 +1761,71 @@ test("a held output on a read: probe ends at our own limit instead of hanging", 
   }
 });
 
-test("our upper limit uses the panel's timer when there is no global setTimeout (the mod runtime)", async () => {
+test("our upper limit uses the caller's timer; with no global setTimeout and a dead timer it still ends honestly", async () => {
   const saved = { ...GIT_LIMITS };
-  let asked = 0, fire = null, cancelled = false;
+  const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
   try {
     GIT_LIMITS.grace = 40;
     herdr.__state.execTimeoutMode = "held";
     herdr.__state.heldWhen = null;
+    // 1) The caller's own timer is asked for limit + grace and cancelled when the answer is there.
     herdr.__state.held = [];
-    setGitTimer({ after(ms, handler) { asked = ms; fire = handler; return { cancel() { cancelled = true; } }; } });
-    const p = boundedExec("git", ["push"], { timeout: 60 });
-    assert.equal(asked, 100, "the host timer is asked for Herdr's limit plus our grace");
+    let asked = 0, fire = null, cancelled = false;
+    const timer = { after(ms, handler) { asked = ms; fire = handler; return { cancel() { cancelled = true; } }; } };
+    const p = boundedExec("git", ["push"], { timeout: 60, timer });
+    assert.equal(asked, 100, "Herdr's limit plus our grace");
     assert.equal(typeof fire, "function");
     fire();
-    await assert.rejects(p, /timed out waiting for its output/);
-    assert.equal(cancelled, true, "the host timer is cancelled once the answer is there");
+    await assert.rejects(p, (e) => e.ownLimit === true && /timed out waiting for its output/.test(e.message));
+    assert.equal(cancelled, true, "the caller's timer is cancelled once the answer is there");
+    // 2) Like the mod runtime: no global setTimeout at all. A dead caller timer throws: no throw, honest limit at once.
+    globalThis.setTimeout = undefined; globalThis.clearTimeout = undefined;
+    const dead = { after() { throw new Error("dead cx"); } };
+    await assert.rejects(boundedExec("git", ["push"], { timeout: 60, timer: dead }), (e) => e.ownLimit === true);
+    // 3) No global setTimeout, a live caller timer: our own limit fires from that timer.
+    herdr.__state.held = [];
+    const live = { after(ms, handler) { const t = realSetTimeout(handler, ms); return { cancel() { realClearTimeout(t); } }; } };
+    const again = await Promise.race([
+      boundedExec("git", ["push"], { timeout: 40, timer: live }).then(() => ({ ok: true }), (e) => ({ err: e })),
+      new Promise((r) => realSetTimeout(() => r({ hung: true }), 5000)),
+    ]);
+    assert.equal(again.hung, undefined, "ends from the caller's timer");
+    assert.equal(again.err?.ownLimit, true); assert.match(again.err.message, /timed out waiting for its output/);
+    // 4) A read and a write run through git.js without any global setTimeout (as in Herdr).
+    herdr.__state.execTimeoutMode = "git";
+    const repo = newRepo("no settimeout");
+    commit(repo, "a.txt", "one\n", "one");
+    const pr = await probe(repo, { timer: live });
+    assert.equal(pr.ok, true, pr.sentence);
+    for (const [, , opts] of herdr.__state.calls.slice(-8)) {
+      assert.equal("timer" in opts, false, "the host exec never gets our timer object");
+      assert.equal(Object.values(opts).some((v) => typeof v === "function"), false, "host options are plain data only");
+    }
+    const bare = bareRemote("no settimeout bare");
+    git(repo, ["remote", "add", "origin", bare]);
+    const plan = await planPush(repo, { timer: live });
+    assert.equal(plan.ok, true, plan.sentence);
+    const pushed = await pushBranch(plan, { timeout: 30_000, timer: live });
+    assert.equal(pushed.ok, true, pushed.sentence);
   } finally {
-    setGitTimer(null);
+    globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout;
     Object.assign(GIT_LIMITS, saved);
     herdr.__state.execTimeoutMode = "git";
     herdr.__state.held = [];
+  }
+});
+
+test("mod code uses only globals the Herdr runtime has (no bare setTimeout, setInterval, AbortController and the like)", () => {
+  const bad = /(^|[^.\w])(setTimeout|setInterval|setImmediate|clearTimeout|clearInterval|AbortController|AbortSignal|queueMicrotask|requestAnimationFrame)\s*\(/;
+  const dir = new URL("../mods/meoworc/", import.meta.url);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".js"))) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    for (const [i, line] of src.split("\n").entries()) {
+      if (/^\s*(\/\/|\*)/.test(line)) continue;
+      if (line.includes("typeof setTimeout === \"function\"") || line.includes("typeof clearTimeout === \"function\"")) continue; // guarded Node-test fallback
+      const m = bad.exec(line);
+      assert.equal(m, null, `${f}:${i + 1} uses ${m?.[2]} which the Herdr mod runtime may lack: ${line.trim().slice(0, 90)}`);
+    }
   }
 });
 
@@ -1793,6 +1840,15 @@ test("only a missing program is Git is not installed; other host refusals are Gi
   assert.equal(r.kind, "finish");
   assert.match(r.sentence, /Git could not finish/);
   assert.match(r.detail, /Command killed by host/);
+  // Another error whose words mention a timeout is not Herdr's time limit: it is Git could not finish, with Details.
+  const confusing = await runWrite(dir, { what: "fetch", timeout: 2000 }, async (run) => {
+    herdr.__state.execReject = "host said: connection timed out; timeout is not git's answer";
+    try { return await run(fetchCommand("origin")); } finally { herdr.__state.execReject = null; }
+  });
+  assert.equal(confusing.ok, false);
+  assert.equal(confusing.kind, "finish");
+  assert.match(confusing.sentence, /Git could not finish/);
+  assert.match(confusing.detail, /connection timed out/);
   const m = await runWrite(dir, { what: "fetch", timeout: 2000 }, async (run) => {
     herdr.__state.missing = true;
     try { return await run(fetchCommand("origin")); } finally { herdr.__state.missing = false; }

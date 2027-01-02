@@ -1720,6 +1720,34 @@ test("a question belongs to one repository: cleared on repo, worker, branch and 
   assert.equal(panel.busy, null);
 });
 
+test("each panel's commands use that caller's own timer: a closed panel or its dead timer does not affect another", async () => {
+  light();
+  const a = newRepo("timer panel a"); commit(a, [["a.txt", "a\n"]], "one");
+  const b = newRepo("timer panel b"); commit(b, [["b.txt", "b\n"]], "one");
+  const wa = world({ repo: a }), wb = world({ repo: b });
+  const asks = { a: 0, b: 0 };
+  const wrap = (w, k) => {
+    const t = w.ctx.cx.timer;
+    w.ctx.cx.timer = { after(ms, fn) { if (ms >= 15000) asks[k]++; return t.after(ms, fn); }, every(ms, fn) { return t.every(ms, fn); } };
+  };
+  wrap(wa, "a"); wrap(wb, "b");
+  const pa = new GitPanel(wa.ctx.cx), pb = new GitPanel(wb.ctx.cx);
+  await pa.scan(wa.ctx.cx);
+  assert.ok(asks.a > 0, "panel A asked its own timer for the exec upper limit");
+  assert.equal(asks.b, 0, "panel B's timer was not used for panel A's reads");
+  pa.close();
+  await pb.scan(wb.ctx.cx);
+  assert.ok(asks.b > 0, "panel B asks its own timer after panel A closed");
+  assert.ok(pb.repo?.folder, "panel B read its repository");
+  const beforeA = asks.a;
+  await pb.scan(wb.ctx.cx, { force: true });
+  assert.equal(asks.a, beforeA, "no read of panel B used panel A's timer");
+  // A dead cx timer throws when asked: nothing throws out of a read and B keeps working (Node falls back to setTimeout).
+  wb.ctx.cx.timer = { after() { throw new Error("dead cx"); }, every() { return { cancel() {} }; } };
+  await pb.scan(wb.ctx.cx, { force: true });
+  assert.ok(pb.repo?.folder, "a dead timer never throws out of a read nor leaves the panel unreadable");
+});
+
 test("after a time limit the panel says Still running with the time, has no Stop button, and keeps a timeout card with Check again", async () => {
   light();
   const repo = newRepo("timeout card");

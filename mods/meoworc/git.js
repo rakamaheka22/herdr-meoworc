@@ -24,13 +24,25 @@ const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", 
  *  same honest time-out; tests lower these so a held output is proven in milliseconds, never in seconds. */
 export const GIT_LIMITS = { read: 15_000, quick: 5_000, status: 20_000, grace: 10_000 };
 
-/** The panel hands us its own timer (`cx.timer`): the mod runtime has no global setTimeout. Plain Node (tests)
- *  uses the normal one. */
-let hostTimer = null;
-export function setGitTimer(timer) { hostTimer = timer && typeof timer.after === "function" ? timer : null; }
-function afterMs(ms, fn) {
-  if (hostTimer) return hostTimer.after(ms, () => fn());
-  if (typeof setTimeout === "function") return setTimeout(fn, ms);
+/** Runs Herdr's exec with an own upper limit: Herdr answers at its limit when it has to stop the child itself,
+ *  but when the child ended by itself and a program it started still holds its output open, Herdr's call joins
+ *  the readers with no limit. At the limit plus GRACE we stop waiting with the same honest time-out. The timer
+ *  is the caller's own (`cx.timer`): the mod runtime has no global setTimeout; when the caller's timer is dead
+ *  we fall back to Node's for tests, and when there is none we fail honestly at once instead of hanging. A late
+ *  answer of an exec we gave up on is dropped: it can never overwrite anything newer, open a lock, or go
+ *  unhandled. */
+function ownLimitError(command, upper) {
+  const e = new Error(`${command} timed out waiting for its output after ${Math.round(upper / 100) / 10} s: it may have finished and a program it started still holds its output`);
+  e.ownLimit = true;
+  return e;
+}
+function afterMs(timer, ms, fn) {
+  if (timer && typeof timer.after === "function") {
+    try { return timer.after(ms, () => fn()); } catch { /* a dead cx: fall through */ }
+  }
+  try {
+    if (typeof setTimeout === "function") return setTimeout(fn, ms); // Node tests only; Herdr throws here
+  } catch { /* the Herdr runtime has no setTimeout: handled as no timer below */ }
   return null;
 }
 function cancelAfter(handle) {
@@ -40,24 +52,31 @@ function cancelAfter(handle) {
     else handle.cancel?.();
   } catch { /* gone */ }
 }
-
-/** Runs Herdr's exec with our own upper limit. A late answer of an exec we gave up on is dropped: it can never
- *  overwrite anything newer, open a lock, or go unhandled. */
 export function boundedExec(command, args, options = {}) {
   const timeout = Number(options?.timeout);
   const limit = Number.isFinite(timeout) && timeout > 0 ? timeout : 30_000;
   const upper = limit + GIT_LIMITS.grace;
-  const answer = exec(command, args, options);
+  const timer = options?.timer ?? null;
+  // The host call takes plain data only: never hand it our timer object (it holds functions).
+  const { timer: _timer, ...hostOptions } = options ?? {};
+  const answer = exec(command, args, hostOptions);
   answer.catch(() => { /* a late failure after our limit is dropped */ });
-  let timer = null;
+  let handle = null;
   const own = new Promise((_, reject) => {
-    timer = afterMs(upper, () => {
-      const seconds = Math.round(upper / 100) / 10;
-      reject(new Error(`${command} timed out waiting for its output after ${seconds} s: it may have finished and a program it started still holds its output`));
-    });
+    const fail = () => reject(ownLimitError(command, upper));
+    handle = afterMs(timer, upper, fail);
+    if (handle == null) fail();
   });
-  return Promise.race([answer, own]).finally(() => cancelAfter(timer));
+  return Promise.race([answer, own]).finally(() => cancelAfter(handle));
 }
+
+/** Whether a host error is a time limit: Herdr's own sentence or our own limit's marker, nothing else. */
+const isTimeLimit = (e) => {
+  if (e?.ownLimit === true) return true;
+  const msg = typeof e === "string" ? e : String(e?.message ?? "");
+  return /^git took longer than [0-9.]+ s(?: on .+)? and was stopped$/.test(msg.trim());
+};
+
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
 export const NO_REPO = "No repository here. Open a terminal in a project folder, or make one with git init.";
 export const UNTRUSTED = "Git does not trust this folder's owner (dubious ownership). Ask your administrator about the folder's owner; Meoworc adds no exception.";
@@ -107,10 +126,10 @@ export function classifyGitError(stderr, { on = null, code = null } = {}) {
 
 /** Clears every configured filter driver for this repository (local, global and system config), so a read never
  *  runs a clean, smudge or process filter. Works on every git version and on SHA-1 and SHA-256 repositories. */
-async function filterArgs(folder, on) {
+async function filterArgs(folder, on, timer = null) {
   let r;
   try {
-    r = await boundedExec("git", [...GIT, "config", "--name-only", "-z", "--get-regexp", "^filter\\."], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
+    r = await boundedExec("git", [...GIT, "config", "--name-only", "-z", "--get-regexp", "^filter\\."], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick, timer });
   } catch { return []; }
   if (r.code !== 0 || !r.stdout) return [];
   const drivers = new Set();
@@ -128,17 +147,17 @@ async function filterArgs(folder, on) {
   return out;
 }
 
-async function git(folder, args, { on = null, filters = [], timeout = GIT_LIMITS.read, allowDiff = false } = {}) {
+async function git(folder, args, { on = null, filters = [], timeout = GIT_LIMITS.read, allowDiff = false, timer = null } = {}) {
   let r;
   try {
-    r = await boundedExec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
+    r = await boundedExec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined, timer });
   } catch (e) {
     const msg = e?.message ?? String(e);
     // A missing folder's message carries the folder path: check it before the word "timeout" in a folder name.
     if (/no such folder|not a directory|cannot change to|chdir/i.test(msg) || (/ENOENT/i.test(msg) && /cwd|chdir|folder|directory/i.test(msg) && !/spawn\s+\S+\s+ENOENT/i.test(msg) && !/cannot run git/i.test(msg))) {
       return { ok: false, kind: "nofolder", sentence: NO_FOLDER, detail: safeDetail(msg) };
     }
-    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout|took longer than|and was stopped/i.test(msg)) return { ok: false, kind: "timeout", sentence: "Git took too long.", detail: safeDetail(msg) };
+    if (isTimeLimit(e)) return { ok: false, kind: "timeout", sentence: "Git took too long.", detail: safeDetail(msg) };
     if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(msg)) {
       return { ok: false, kind: "machine", sentence: `The machine ${on} cannot be reached now.`, detail: safeDetail(msg) };
     }
@@ -153,9 +172,9 @@ async function git(folder, args, { on = null, filters = [], timeout = GIT_LIMITS
 }
 
 /** git for one folder, with the filter drivers cleared once for the whole operation. */
-async function folderGit(folder, on) {
-  const filters = await filterArgs(folder, on);
-  return (args, opts = {}) => git(folder, args, { on, filters, ...opts });
+async function folderGit(folder, on, timer = null) {
+  const filters = await filterArgs(folder, on, timer);
+  return (args, opts = {}) => git(folder, args, { on, filters, timer, ...opts });
 }
 
 /** A path as a literal pathspec: git takes every character as it is, never as a pattern or an option. */
@@ -190,8 +209,8 @@ function aliasOf(folder, on = null) {
 
 /** A repository folder: its top level (or the git folder of a bare repository), name, branch, head, upstream,
  *  ahead/behind, the state of a merge or rebase, and when the remote was last fetched. */
-export async function probe(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function probe(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const first = await g(["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--is-bare-repository", "--is-inside-work-tree"]);
   if (!first.ok) return { ok: false, kind: first.kind, sentence: first.sentence, detail: first.detail };
   const [gitDirRaw, commonDirRaw, bareRaw, insideRaw] = first.out.trim().split("\n");
@@ -273,16 +292,16 @@ export async function probe(folder, { on = null } = {}) {
 }
 
 /** The branch, upstream and changed paths of a work tree, from git status --porcelain=v2 --branch -z. */
-export async function status(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function status(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const r = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: GIT_LIMITS.status });
   if (!r.ok) return r;
   return { ok: true, status: parseStatusZ(r.out) };
 }
 
 /** One page of commits newest first, with parents, exact labels from for-each-ref and the full message. */
-export async function log(folder, { skip = 0, count = 40, on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function log(folder, { skip = 0, count = 40, on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const [r, refs, head] = await Promise.all([
     g(["log", "-z", "-n", String(count + 1), "--skip", String(skip), "--date-order",
       "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%B", "HEAD", "--"], { timeout: GIT_LIMITS.status }),
@@ -302,31 +321,31 @@ export async function log(folder, { skip = 0, count = 40, on = null } = {}) {
 }
 
 /** How many commits the current branch has. 0 when there is none yet (or it cannot be read). */
-export async function commitCount(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function commitCount(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const r = await g(["rev-list", "--count", "HEAD", "--"]);
   return r.ok ? Number(r.out.trim()) || 0 : 0;
 }
 
 /** The common git folder of the repository a folder is in (same for every worktree), or null. Read only. */
-export async function commonDirOf(folder, { on = null } = {}) {
+export async function commonDirOf(folder, { on = null, timer = null } = {}) {
   try {
-    const r = await boundedExec("git", [...GIT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
+    const r = await boundedExec("git", [...GIT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick, timer });
     return r.code === 0 ? trimEnd(String(r.stdout ?? "").trim()) || null : null;
   } catch { return null; }
 }
 
 /** Every worktree of the repository (main and linked): folder, head, branch or detached. */
-export async function worktrees(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function worktrees(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const r = await g(["worktree", "list", "--porcelain"]);
   if (!r.ok) return r;
   return { ok: true, worktrees: parseWorktrees(r.out) };
 }
 
 /** How many local and remote branches and stashes there are (the tabs' counts). */
-export async function counts(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function counts(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const [refs, stash] = await Promise.all([
     g(["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"]),
     g(["stash", "list", "--format=%H"]),
@@ -337,8 +356,8 @@ export async function counts(folder, { on = null } = {}) {
 
 /** The changed files of one commit: kind, name, folder, added and removed lines. A merge commit is read
  *  against its first parent (`parents` comes from the log row), as its own diff. */
-export async function commitFiles(folder, hash, { parents = null, on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function commitFiles(folder, hash, { parents = null, on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const range = parents && parents.length > 1 ? [parents[0], hash] : [hash];
   const shared = ["diff-tree", "-r", "-M", "-z", ...(range.length === 1 ? ["--root", "--no-commit-id"] : [])];
   const [names, nums] = await Promise.all([
@@ -359,8 +378,8 @@ async function untrackedList(g) {
 }
 
 /** The uncommitted changed files, as Staged and Not staged (untracked files count as Not staged, added). */
-export async function uncommittedFiles(folder, st, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function uncommittedFiles(folder, st, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const [sn, sm, un, um, others] = await Promise.all([
     g(["diff", "--cached", "-M", "--name-status", "-z", "--"]),
     g(["diff", "--cached", "-M", "--numstat", "-z", "--"]),
@@ -415,8 +434,8 @@ async function fileFilter(g, path) {
 /** One file's unified diff, parsed: a commit's file (a merge's against its first parent), a staged or unstaged
  *  file, or an untracked file. `cut` marks a piece near Herdr's 8 MiB output cap or a hunk whose header counts
  *  do not close; `filter` names a filter attribute (such as lfs) so the view can say what it shows. */
-export async function fileDiff(folder, target, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function fileDiff(folder, target, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const names = [...new Set([target.origPath, target.path].filter(Boolean))];
   let r;
   if (target.untracked) {
@@ -492,8 +511,8 @@ function timeoutEntry(folder, on = null) {
 export const timedOutWrite = (folder, on = null) => timeoutEntry(folder, on);
 
 /** The state a write is compared against, read again right before it runs. */
-export async function freshState(folder, { on = null } = {}) {
-  return probe(folder, { on });
+export async function freshState(folder, { on = null, timer = null } = {}) {
+  return probe(folder, { on, timer });
 }
 
 /** Writes are blocked by a merge, rebase, cherry-pick, revert, bisect, git am or conflicted files (names them). */
@@ -501,9 +520,9 @@ const blockOf = (p) => writeBlocker({ ...(p?.state ?? {}), conflicted: p?.confli
 
 /** The person's own core.sshCommand (read only; null when unset). GIT_SSH_COMMAND in their environment still
  *  wins over core.sshCommand, so their environment command is kept too. */
-async function readSshCommand(folder, on) {
+async function readSshCommand(folder, on, timer = null) {
   try {
-    const r = await boundedExec("git", ["--no-pager", "config", "--get", "core.sshCommand"], { cwd: folder, timeout: GIT_LIMITS.quick, on: on ?? undefined });
+    const r = await boundedExec("git", ["--no-pager", "config", "--get", "core.sshCommand"], { cwd: folder, timeout: GIT_LIMITS.quick, on: on ?? undefined, timer });
     const value = r.code === 0 ? String(r.stdout ?? "").trim() : "";
     return value || null;
   } catch { return null; }
@@ -511,16 +530,16 @@ async function readSshCommand(folder, on) {
 
 /** Runs one write git command with the write settings and the time limit, and turns a failure into one plain
  *  sentence (Details without secrets). Never shell words: args is a list and is passed through as it is. */
-async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, ssh = null, mirrorRemote = null } = {}) {
+async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, ssh = null, mirrorRemote = null, timer = null } = {}) {
   const full = [...writePrefix({ sshCommand: ssh, mirrorRemote }), ...args];
   const started = Date.now();
   let r;
   try {
-    r = await boundedExec("git", full, { cwd: folder, timeout, on: on ?? undefined });
+    r = await boundedExec("git", full, { cwd: folder, timeout, on: on ?? undefined, timer });
   } catch (e) {
     const msg = e?.message ?? String(e);
     const detail = safeDetail(msg) || undefined;
-    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout|took longer than|and was stopped/i.test(msg)) return { ok: false, kind: "timeout", sentence: writeTimeout(what), detail };
+    if (isTimeLimit(e)) return { ok: false, kind: "timeout", sentence: writeTimeout(what), detail };
     // Only a missing program is "Git is not installed": Herdr says "cannot run git: No such file or directory
     // (os error 2)" when the program is gone, and "spawn git ENOENT" in the test stand-in.
     if (/^spawn\s+\S+\s+ENOENT/i.test(msg) || /cannot run git:\s*No such file or directory/i.test(msg)) return { ok: false, kind: "no-git", sentence: NO_GIT, detail };
@@ -567,10 +586,10 @@ async function lockPathState(path, on) {
 /** Checks candidate lock files for a repository, here or on another machine: the known names, the current branch
  *  and upstream, and every ref with its log. Returns `{ ok, found, unchecked }`; when `ok` is false something
  *  could not be read or listed, so the state is not known to be clear. Never removes anything. */
-async function lockPaths(folder, on, state) {
+async function lockPaths(folder, on, state, timer = null) {
   const found = [], unchecked = [];
   let g;
-  try { g = await folderGit(folder, on); } catch { return { ok: false, found, unchecked: ["the git folder"] }; }
+  try { g = await folderGit(folder, on, timer); } catch { return { ok: false, found, unchecked: ["the git folder"] }; }
   const names = new Set(LOCK_FIXED);
   if (state?.branch) {
     const b = safeName(state.branch);
@@ -615,8 +634,8 @@ async function lockPaths(folder, on, state) {
 }
 
 /** What changed files look like now for a timeout report. */
-async function changedSummary(folder, on) {
-  const st = await status(folder, { on });
+async function changedSummary(folder, on, timer = null) {
+  const st = await status(folder, { on, timer });
   if (!st.ok) return null;
   const entries = st.status.entries ?? [];
   const paths = entries.map((e) => e.path);
@@ -625,8 +644,8 @@ async function changedSummary(folder, on) {
 }
 
 /** Whether a stash is still listed (for a timeout during stash pop/push). */
-async function stashLine(folder, on, context, what) {
-  const g = await folderGit(folder, on);
+async function stashLine(folder, on, context, what, timer = null) {
+  const g = await folderGit(folder, on, timer);
   const list = await g(["stash", "list", "--format=%H"]);
   if (!list.ok) return null;
   const hashes = list.out.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -640,15 +659,15 @@ async function stashLine(folder, on, context, what) {
 }
 
 /** Reads the real remote branch after a push timed out: did it arrive? Read only (ls-remote). */
-async function remotePushLine(folder, context, on) {
+async function remotePushLine(folder, context, on, timer = null) {
   const p = context?.push;
   if (!p) return null;
   const cmd = lsRemoteCommand({ remote: p.remote, branch: p.remoteBranch });
   if (!cmd) return { ok: false, sha: null, arrived: false, text: `The remote ${p.remote} could not be checked; fetch to see whether ${p.branch} arrived.` };
   // It talks to a remote, so it runs with the same write prefix as fetch/push/pull: no asking, ssh BatchMode.
-  const ssh = await readSshCommand(folder, on);
+  const ssh = await readSshCommand(folder, on, timer);
   try {
-    const r = await boundedExec("git", [...writePrefix({ sshCommand: ssh }), ...cmd], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.status });
+    const r = await boundedExec("git", [...writePrefix({ sshCommand: ssh }), ...cmd], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.status, timer });
     if (r.code !== 0) return { ok: false, sha: null, arrived: false, text: `The remote ${p.remote} could not be checked; fetch to see whether ${p.branch} arrived.` };
     const line = String(r.stdout ?? "").trim().split("\n")[0] || "";
     const sha = line.split(/\s+/)[0] || null;
@@ -670,14 +689,14 @@ const composeTimeout = (base, bits, advice = {}) => `${base} ${bits.filter(Boole
 
 /** Reads the state after the time limit and builds the honest report: locks with paths, changed files, stash,
  *  and (for a push) what the remote has. */
-async function timeoutReport(folder, on, what, context, detail) {
+async function timeoutReport(folder, on, what, context, detail, timer = null) {
   const base = writeTimeout(what);
   let state = null;
-  try { state = await probe(folder, { on }); } catch { state = { ok: false }; }
+  try { state = await probe(folder, { on, timer }); } catch { state = { ok: false }; }
   const stateOk = Boolean(state?.ok);
   let locks = [], unchecked = [], locksOk = false;
   if (stateOk) {
-    try { const lr = await lockPaths(folder, on, state); locks = lr.found; unchecked = lr.unchecked; locksOk = lr.ok; }
+    try { const lr = await lockPaths(folder, on, state, timer); locks = lr.found; unchecked = lr.unchecked; locksOk = lr.ok; }
     catch { unchecked = ["the git folder"]; locksOk = false; }
   }
   const bits = [];
@@ -687,13 +706,13 @@ async function timeoutReport(folder, on, what, context, detail) {
     if (!locksOk) bits.push(`Lock files could not be checked: ${unchecked.join(", ")}.`);
     if (locksOk && !locks.length) bits.push("No lock file is left.");
   }
-  const changed = stateOk ? await changedSummary(folder, on) : null;
+  const changed = stateOk ? await changedSummary(folder, on, timer) : null;
   if (changed) bits.push(changed);
-  const stashText = stateOk ? await stashLine(folder, on, context, what) : null;
+  const stashText = stateOk ? await stashLine(folder, on, context, what, timer) : null;
   if (stashText) bits.push(stashText);
   let remoteText = null, remoteArrived = false, remoteOk = false;
   if (context?.push && stateOk) {
-    const rc = await remotePushLine(folder, context, on);
+    const rc = await remotePushLine(folder, context, on, timer);
     if (rc) { remoteText = rc.text; remoteArrived = Boolean(rc.arrived); remoteOk = Boolean(rc.ok); bits.push(remoteText); }
   }
   const pushWaiting = Boolean(context?.push) && !remoteArrived;
@@ -701,9 +720,9 @@ async function timeoutReport(folder, on, what, context, detail) {
   return { base, found: bits, locks, unchecked, locksOk, changed, stashText, remoteText, remoteArrived, remoteOk, stateOk, detail: detail ?? "", sentence: composeTimeout(base, bits, { pushWaiting, locksOk }) };
 }
 
-async function recordTimedOut(root, on, what, result, context) {
+async function recordTimedOut(root, on, what, result, context, timer = null) {
   let report;
-  try { report = await timeoutReport(root, on, what, context, result.detail); }
+  try { report = await timeoutReport(root, on, what, context, result.detail, timer); }
   catch {
     report = { base: writeTimeout(what), found: [], locks: [], unchecked: ["the repository"], locksOk: false, changed: null, stashText: null, remoteText: null, remoteArrived: false, remoteOk: false, stateOk: false, detail: result.detail ?? "", sentence: composeTimeout(writeTimeout(what), ["Could not read the folder after the time limit."], { pushWaiting: Boolean(context?.push), locksOk: false }) };
   }
@@ -713,17 +732,17 @@ async function recordTimedOut(root, on, what, result, context) {
 
 /** Checks a repository locked after a timeout: over only when the repository reads, no lock is left, and (for a
  *  push) the remote has the branch. Updates a push's remote answer each time. Never removes a lock. */
-export async function checkTimedOut(folder, { on = null } = {}) {
+export async function checkTimedOut(folder, { on = null, timer = null } = {}) {
   let entry = timeoutEntry(folder, on);
   if (!entry) {
     let st = null;
-    try { st = await probe(folder, { on }); } catch { st = null; }
+    try { st = await probe(folder, { on, timer }); } catch { st = null; }
     if (st?.ok) entry = timedOutWrites.get(timeoutKey(st.folder, on)) ?? null;
     if (!entry) return { ok: true, blocked: false };
   }
   const root = entry.root;
   let state = null;
-  try { state = await probe(root, { on }); } catch { state = { ok: false }; }
+  try { state = await probe(root, { on, timer }); } catch { state = { ok: false }; }
   if (!state?.ok && (state.kind === "nofolder" || state.kind === "none")) {
     timedOutWrites.delete(entry.key);
     return { ok: true, blocked: false, vanished: true, report: entry.report };
@@ -731,13 +750,13 @@ export async function checkTimedOut(folder, { on = null } = {}) {
   const stateOk = Boolean(state?.ok);
   let locks = [], unchecked = [], locksOk = false;
   if (stateOk) {
-    try { const lr = await lockPaths(root, on, state); locks = lr.found; unchecked = lr.unchecked; locksOk = lr.ok; }
+    try { const lr = await lockPaths(root, on, state, timer); locks = lr.found; unchecked = lr.unchecked; locksOk = lr.ok; }
     catch { unchecked = ["the git folder"]; locksOk = false; }
   }
   let remoteText = entry.report.remoteText, remoteArrived = Boolean(entry.report.remoteArrived), remoteOk = Boolean(entry.report.remoteOk);
   const pushPending = Boolean(entry.context?.push);
   if (pushPending) {
-    const rc = stateOk ? await remotePushLine(root, entry.context, on) : null;
+    const rc = stateOk ? await remotePushLine(root, entry.context, on, timer) : null;
     if (rc) { remoteText = rc.text; remoteArrived = Boolean(rc.arrived); remoteOk = Boolean(rc.ok); }
     else { remoteArrived = false; remoteOk = false; }
   }
@@ -767,11 +786,11 @@ export async function checkTimedOut(folder, { on = null } = {}) {
 
 /** Unlocks a timed-out repository at the person's request (for a push whose remote is not known yet), returning
  *  its report so the panel can say what was known when it was unlocked. */
-export async function unlockTimedOut(folder, { on = null } = {}) {
+export async function unlockTimedOut(folder, { on = null, timer = null } = {}) {
   let entry = timeoutEntry(folder, on);
   if (!entry) {
     let st = null;
-    try { st = await probe(folder, { on }); } catch { st = null; }
+    try { st = await probe(folder, { on, timer }); } catch { st = null; }
     if (st?.ok) entry = timedOutWrites.get(timeoutKey(st.folder, on)) ?? null;
   }
   if (!entry) return { ok: true, unlocked: false };
@@ -782,13 +801,13 @@ export async function unlockTimedOut(folder, { on = null } = {}) {
 /** The one write runner: refuses while another write runs (one at a time), refuses a repository locked after a
  *  timeout (keyed by the root git gives), reads the state again right before, lets `expect(fresh)` refuse when
  *  the state changed meanwhile (nothing runs then), and hands `work` the run function and that fresh state. */
-export async function runWrite(folder, { on = null, what = "", timeout = null, expect = null, mirrorRemote = null } = {}, work) {
+export async function runWrite(folder, { on = null, what = "", timeout = null, expect = null, mirrorRemote = null, timer = null } = {}, work) {
   if (currentWrite) return { ok: false, kind: "busy", sentence: "Another git action is already running. Wait for it to finish." };
   if (typeof work !== "function") return { ok: false, kind: "git", sentence: "Git could not do that." };
   const lock = { what, folder };
   currentWrite = lock;
   try {
-    const state = await freshState(folder, { on });
+    const state = await freshState(folder, { on, timer });
     if (!state.ok) return { ok: false, kind: state.kind, sentence: state.sentence, ...(state.detail ? { detail: state.detail } : {}) };
     const root = state.folder ?? folder;
     rememberAlias(folder, root, on);
@@ -799,14 +818,14 @@ export async function runWrite(folder, { on = null, what = "", timeout = null, e
       const refusal = expect(state);
       if (refusal) return refusal;
     }
-    const ssh = await readSshCommand(folder, on);
+    const ssh = await readSshCommand(folder, on, timer);
     const limit = Number.isFinite(timeout) && timeout > 0 ? timeout : WRITE_TIMEOUTS[what] ?? 60_000;
     const run = (args, opts = {}) => {
       if (!Array.isArray(args)) return Promise.resolve({ ok: false, kind: "git", sentence: "Git could not do that." });
-      return writeGit(root, args, { on, what, timeout: Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : limit, ssh, mirrorRemote: opts.mirrorRemote ?? mirrorRemote });
+      return writeGit(root, args, { on, what, timeout: Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : limit, ssh, mirrorRemote: opts.mirrorRemote ?? mirrorRemote, timer });
     };
     const result = await work(run, state);
-    if (result?.kind === "timeout") return await recordTimedOut(root, on, what, result, result.timeoutContext ?? null);
+    if (result?.kind === "timeout") return await recordTimedOut(root, on, what, result, result.timeoutContext ?? null, timer);
     return result;
   } catch (e) {
     return { ok: false, kind: "git", sentence: "Git could not do that.", detail: safeDetail(e?.message ?? String(e)) };
@@ -819,8 +838,8 @@ export async function runWrite(folder, { on = null, what = "", timeout = null, e
 
 /** `git fetch <remote>` in the folder. The remote comes from the fresh state (origin, else the one remote);
  *  fetching changes no file of the working tree or the index. */
-export async function fetchRemote(folder, { on = null, timeout = null } = {}) {
-  return runWrite(folder, { on, what: "fetch", timeout, expect: (state) => blockOf(state) }, async (run, state) => {
+export async function fetchRemote(folder, { on = null, timeout = null, timer = null } = {}) {
+  return runWrite(folder, { on, what: "fetch", timeout, timer, expect: (state) => blockOf(state) }, async (run, state) => {
     if (!state.remote) return { ok: false, kind: "remote", sentence: "This repository has no remote to fetch from." };
     const cmd = fetchCommand(state.remote);
     if (!cmd) return { ok: false, kind: "git", sentence: "That remote's name cannot be passed to git safely." };
@@ -832,9 +851,9 @@ export async function fetchRemote(folder, { on = null, timeout = null } = {}) {
 
 /** `git pull --ff-only` on the current branch. `expected` is the branch and HEAD the person looked at: if either
  *  changed meanwhile, nothing is pulled. No upstream, a detached HEAD or a merge/rebase under way say so. */
-export async function pullFastForward(folder, { on = null, timeout = null, expected = null } = {}) {
+export async function pullFastForward(folder, { on = null, timeout = null, expected = null, timer = null } = {}) {
   return runWrite(folder, {
-    on, what: "pull", timeout,
+    on, what: "pull", timeout, timer,
     expect: (state) => {
       const blocked = blockOf(state);
       if (blocked) return blocked;
@@ -865,9 +884,9 @@ async function readBranchConfig(g, branch) {
 
 /** A ref's commit id from a read-only `rev-parse --verify -q`: sha null when the ref is missing (git's quiet
  *  exit 1 with no words), a failure result when the read itself failed. */
-async function readRef(folder, ref, on) {
+async function readRef(folder, ref, on, timer = null) {
   try {
-    const r = await boundedExec("git", [...GIT, "rev-parse", "--verify", "-q", ref], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
+    const r = await boundedExec("git", [...GIT, "rev-parse", "--verify", "-q", ref], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick, timer });
     if (r.code === 0) return { ok: true, sha: String(r.stdout ?? "").trim() || null };
     if (r.code === 1 && !String(r.stderr ?? "").trim()) return { ok: true, sha: null };
     return { ok: false, kind: "git", sentence: "Git could not read the branch.", detail: safeDetail(r.stderr) };
@@ -876,21 +895,21 @@ async function readRef(folder, ref, on) {
   }
 }
 
-async function readRemoteTarget(folder, remote, remoteBranch, on) {
-  return readRef(folder, `refs/remotes/${remote}/${remoteBranch}`, on);
+async function readRemoteTarget(folder, remote, remoteBranch, on, timer = null) {
+  return readRef(folder, `refs/remotes/${remote}/${remoteBranch}`, on, timer);
 }
 
 /** What a push would do, read before asking: the branch shown, the remote and branch on both sides (from
  *  branch.<name>.remote / .merge, else origin or the one remote as a new upstream), and how many commits would
  *  go. Null/refusal with a plain sentence when there is nothing to push or the state forbids it. */
-export async function planPush(folder, { on = null } = {}) {
-  const p = await probe(folder, { on });
+export async function planPush(folder, { on = null, timer = null } = {}) {
+  const p = await probe(folder, { on, timer });
   if (!p.ok) return p;
   if (p.bare) return { ok: false, kind: "bare", sentence: "A bare repository has no branch to push." };
   const blocked = blockOf(p);
   if (blocked) return blocked;
   if (!p.branch) return { ok: false, kind: "detached", sentence: "HEAD is detached. Switch to a branch before pushing." };
-  const g = await folderGit(folder, on);
+  const g = await folderGit(folder, on, timer);
   const cfg = await readBranchConfig(g, p.branch);
   let remote = cfg.remote && cfg.remote !== "." ? cfg.remote : null;
   let remoteBranch = cfg.merge && cfg.merge.startsWith("refs/heads/") ? cfg.merge.slice("refs/heads/".length) : null;
@@ -931,8 +950,8 @@ export async function planPush(folder, { on = null } = {}) {
 /** Pushes only the branch shown, with its full refspec (never tags, never a mirror, never remote.*.push),
  *  after reading HEAD, the branch and the remote target again; anything changed after the question means
  *  nothing is pushed. No force is ever offered or passed; a moved remote branch is git's own refusal. */
-export async function pushBranch(plan, { on = null, timeout = null } = {}) {
-  return runWrite(plan.folder, { on, what: "push", timeout, mirrorRemote: plan.remote, expect: (state) => {
+export async function pushBranch(plan, { on = null, timeout = null, timer = null } = {}) {
+  return runWrite(plan.folder, { on, what: "push", timeout, timer, mirrorRemote: plan.remote, expect: (state) => {
     const blocked = blockOf(state);
     if (blocked) return blocked;
     if (!state.branch) return { ok: false, kind: "detached", sentence: "HEAD is detached now. Nothing was pushed." };
@@ -940,7 +959,7 @@ export async function pushBranch(plan, { on = null, timeout = null } = {}) {
     if (plan.head && state.head !== plan.head) return { ok: false, kind: "changed", sentence: "HEAD changed since you looked. Nothing was pushed; look again and push." };
     return null;
   } }, async (run) => {
-    const now = await readRemoteTarget(plan.folder, plan.remote, plan.remoteBranch, on);
+    const now = await readRemoteTarget(plan.folder, plan.remote, plan.remoteBranch, on, timer);
     if (!now.ok) return now;
     const target = now.sha;
     if (target !== (plan.remoteTarget ?? null)) return { ok: false, kind: "changed", sentence: `The remote branch's recorded commit changed since you looked (${plan.upstream}). Nothing was pushed; look again and push.` };
@@ -961,10 +980,10 @@ export async function pushBranch(plan, { on = null, timeout = null } = {}) {
 
 /** The Branches tab's rows: local branches (current first) with their last commit, upstream and ahead/behind,
  *  remote branches, and which local branch is open in another worktree. A read only. */
-export async function branches(folder, { on = null } = {}) {
-  const p = await probe(folder, { on });
+export async function branches(folder, { on = null, timer = null } = {}) {
+  const p = await probe(folder, { on, timer });
   if (!p.ok) return p;
-  const g = await folderGit(folder, on);
+  const g = await folderGit(folder, on, timer);
   const [local, remote, wt] = await Promise.all([
     g(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(upstream:short)%00%(upstream:track)", "refs/heads"]),
     g(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)", "refs/remotes"]),
@@ -983,9 +1002,9 @@ export async function branches(folder, { on = null } = {}) {
  *  the person looked, a merge/rebase under way, a branch already current, a branch open in another worktree
  *  (saying where), a local branch that appeared where a remote one would be created, or a missing target each
  *  mean nothing is run. Uncommitted changes are left to git's decision (its refusal comes back in plain words). */
-export async function switchBranch(folder, target, { on = null, timeout = null, expected = null } = {}) {
+export async function switchBranch(folder, target, { on = null, timeout = null, expected = null, timer = null } = {}) {
   return runWrite(folder, {
-    on, what: "switch", timeout,
+    on, what: "switch", timeout, timer,
     expect: (state) => {
       const blocked = blockOf(state);
       if (blocked) return blocked;
@@ -995,7 +1014,7 @@ export async function switchBranch(folder, target, { on = null, timeout = null, 
       return null;
     },
   }, async (run, state) => {
-    const g = await folderGit(folder, on);
+    const g = await folderGit(folder, on, timer);
     const wt = await g(["worktree", "list", "--porcelain"]);
     const worktrees = wt.ok ? parseWorktrees(wt.out) : [];
     const same = (a, b) => pathInside(a, b) && pathInside(b, a);
@@ -1003,7 +1022,7 @@ export async function switchBranch(folder, target, { on = null, timeout = null, 
     if (target?.kind === "local") {
       const name = safeName(target.name);
       if (!name) return { ok: false, kind: "git", sentence: "That branch name cannot be passed to git safely." };
-      const exists = await readRef(folder, `refs/heads/${name}`, on);
+      const exists = await readRef(folder, `refs/heads/${name}`, on, timer);
       if (!exists.ok) return exists;
       if (!exists.sha) return { ok: false, kind: "no-branch", sentence: `The branch ${name} is no longer there.` };
       if (state.branch === name) return { ok: false, kind: "current", sentence: `You are already on ${name}.` };
@@ -1013,10 +1032,10 @@ export async function switchBranch(folder, target, { on = null, timeout = null, 
     } else if (target?.kind === "remote") {
       const remote = safeName(target.remote), branch = safeName(target.branch), local = safeName(target.local ?? target.branch);
       if (!remote || !branch || !local) return { ok: false, kind: "git", sentence: "That branch name cannot be passed to git safely." };
-      const localThere = await readRef(folder, `refs/heads/${local}`, on);
+      const localThere = await readRef(folder, `refs/heads/${local}`, on, timer);
       if (!localThere.ok) return localThere;
       if (localThere.sha) return { ok: false, kind: "exists", sentence: `A local branch named ${local} already exists. Switch to it instead.` };
-      const remoteThere = await readRef(folder, `refs/remotes/${remote}/${branch}`, on);
+      const remoteThere = await readRef(folder, `refs/remotes/${remote}/${branch}`, on, timer);
       if (!remoteThere.ok) return remoteThere;
       if (!remoteThere.sha) return { ok: false, kind: "no-branch", sentence: `The remote branch ${remote}/${branch} is no longer there.` };
       cmd = switchRemoteCommand({ local, remote, remoteBranch: branch }); label = local;
@@ -1038,8 +1057,8 @@ export async function switchBranch(folder, target, { on = null, timeout = null, 
 // ------------------------------------------------------------------------------------------------ writes: stashes
 
 /** The Stashes tab's list: each stash's commit id, number, message, branch, age time and file count. Read only. */
-export async function stashes(folder, { on = null } = {}) {
-  const g = await folderGit(folder, on);
+export async function stashes(folder, { on = null, timer = null } = {}) {
+  const g = await folderGit(folder, on, timer);
   const r = await g(["stash", "list", "--format=%H%x00%gd%x00%ct%x00%s%x00%P"]);
   if (!r.ok) return r;
   const raw = [];
@@ -1065,10 +1084,10 @@ export async function stashes(folder, { on = null } = {}) {
 
 /** One stash's changed files, as for a commit: the tracked changes against its first parent, plus the untracked
  *  files from its third parent when it has one. Read only. */
-export async function stashFiles(folder, hash, { on = null } = {}) {
+export async function stashFiles(folder, hash, { on = null, timer = null } = {}) {
   const h = isHash(hash);
   if (!h) return { ok: false, kind: "git", sentence: "That stash is no longer there." };
-  const g = await folderGit(folder, on);
+  const g = await folderGit(folder, on, timer);
   const par = await g(["show", "-s", "--format=%P", h]);
   if (!par.ok) return par;
   const parents = par.out.trim().split(/\s+/).filter(Boolean);
@@ -1094,10 +1113,10 @@ export async function stashFiles(folder, hash, { on = null } = {}) {
 
 /** One file's changes in a stash, parsed as for a commit file: tracked differences against the stash's first
  *  parent, or an untracked file from its third parent. Read only. */
-export async function stashFileDiff(folder, hash, file, { on = null } = {}) {
+export async function stashFileDiff(folder, hash, file, { on = null, timer = null } = {}) {
   const h = isHash(hash);
   if (!h || !file?.path) return { ok: false, kind: "git", sentence: "That stash file is not known." };
-  const g = await folderGit(folder, on);
+  const g = await folderGit(folder, on, timer);
   const par = await g(["show", "-s", "--format=%P", h]);
   if (!par.ok) return par;
   const parents = par.out.trim().split(/\s+/).filter(Boolean);
@@ -1119,9 +1138,9 @@ export async function stashFileDiff(folder, hash, file, { on = null } = {}) {
 /** Stashes the uncommitted changes: tracked ones, and untracked ones when asked (ignored files are never taken:
  *  no --all). The branch and HEAD are read again first; a changed state, a merge/rebase under way, or nothing
  *  to save each say so and run nothing. */
-export async function stashPush(folder, { on = null, timeout = null, message = "", untracked = true, expected = null } = {}) {
+export async function stashPush(folder, { on = null, timeout = null, message = "", untracked = true, expected = null, timer = null } = {}) {
   return runWrite(folder, {
-    on, what: "stashPush", timeout,
+    on, what: "stashPush", timeout, timer,
     expect: (state) => {
       const blocked = blockOf(state);
       if (blocked) return blocked;
@@ -1139,7 +1158,7 @@ export async function stashPush(folder, { on = null, timeout = null, message = "
     const r = await run(cmd);
     if (!r.ok) return r;
     if (/No local changes to save/i.test(`${r.out}\n${r.err}`)) return { ok: true, kind: "nothing", sentence: "Nothing to stash: there were no changes to save." };
-    const ref = await readRef(folder, "refs/stash", on);
+    const ref = await readRef(folder, "refs/stash", on, timer);
     return { ok: true, kind: "ok", stash: ref.ok ? ref.sha : null, sentence: untracked ? "Stashed your changes, untracked files included." : "Stashed your changes." };
   });
 }
@@ -1147,11 +1166,11 @@ export async function stashPush(folder, { on = null, timeout = null, message = "
 /** Pops a stash by its commit id (the list is looked up again right before: present by that id, never only by its
  *  number). A conflict keeps the stash and lists the files in conflict in the sentence; an untracked file that
  *  would be overwritten is git's refusal in plain words, stash kept. */
-export async function stashPop(folder, hash, { on = null, timeout = null, expected = null } = {}) {
+export async function stashPop(folder, hash, { on = null, timeout = null, expected = null, timer = null } = {}) {
   const h = isHash(hash);
   if (!h) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
   return runWrite(folder, {
-    on, what: "stashPop", timeout,
+    on, what: "stashPop", timeout, timer,
     expect: (state) => {
       const blocked = blockOf(state);
       if (blocked) return blocked;
@@ -1161,7 +1180,7 @@ export async function stashPop(folder, hash, { on = null, timeout = null, expect
       return null;
     },
   }, async (run) => {
-    const g = await folderGit(folder, on);
+    const g = await folderGit(folder, on, timer);
     const readList = async () => {
       const list = await g(["stash", "list", "--format=%H%x00%gd"]);
       if (!list.ok) return list;
