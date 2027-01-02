@@ -35,46 +35,6 @@ jobs:
           cat tests-output.txt
           exit $status
 
-      - name: TEMP harness.sh init 100 times (Windows)
-        if: always() && runner.os == 'Windows'
-        shell: bash
-        run: |
-          set -u
-          root="$RUNNER_TEMP/harness-100"
-          rm -rf "$root"
-          mkdir -p "$root"
-          mod="$PWD/mods/meoworc"
-          fails=0
-          for ((i=1; i<=100; i++)); do
-            vault="$root/run $i/My Vault"
-            mkdir -p "$vault"
-            err="$root/run-$i.err"
-            bash "$mod/harness.sh" init "$vault" "AI Harness" > "$root/run-$i.out" 2> "$err"
-            code=$?
-            if [ "$code" -ne 0 ]; then
-              fails=$((fails+1))
-              printf 'sequential run %s exit %s stderr: %s\n' "$i" "$code" "$(cat "$err")"
-            fi
-          done
-          echo "sequential exits: $fails of 100 not 0"
-          cfails=0
-          for ((i=1; i<=20; i++)); do
-            (
-              vault="$root/concurrent $i/My Vault"
-              mkdir -p "$vault"
-              bash "$mod/harness.sh" init "$vault" "AI Harness" > "$root/concurrent-$i.out" 2> "$root/concurrent-$i.err"
-              printf '%s %s\n' "$i" "$?" > "$root/concurrent-$i.code"
-            ) &
-          done
-          wait
-          for ((i=1; i<=20; i++)); do
-            code=$(cut -d' ' -f2 "$root/concurrent-$i.code")
-            if [ "$code" != "0" ]; then
-              cfails=$((cfails+1))
-              printf 'concurrent run %s exit %s stderr: %s\n' "$i" "$code" "$(cat "$root/concurrent-$i.err")"
-            fi
-          done
-          echo "concurrent exits: $cfails of 20 not 0"
       - name: Say how many tests were skipped
         if: always()
         shell: bash

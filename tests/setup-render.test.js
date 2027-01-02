@@ -1497,3 +1497,39 @@ test("while Finish runs the Test button is locked too: no on_click, disabled loo
   tree = draw(w.setup, ctx);
   assert.equal(typeof byId(tree, "jira-test").handlers.click, "function", "Test works again after Finish");
 });
+
+test("when harness.sh init fails, Setup says why, leaves nothing made, and Finish can be tried again", async () => {
+  let inits = 0;
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && String(args?.[0]).endsWith("harness.sh") && args?.[1] === "init") {
+        inits++;
+        if (inits === 1) return { code: 1, stdout: "", stderr: "AI Harness already exists in this vault and was not made by Meoworc." };
+        return { code: 0, stdout: `${args[2]}/${args[3]}`, stderr: "" };
+      }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const toFinish = async () => {
+    for (let i = 0; i < 2; i++) await press(ctx, draw(w.setup, ctx), "setup-next");
+    await press(ctx, draw(w.setup, ctx), "jira-no");
+    await press(ctx, draw(w.setup, ctx), "setup-next");
+    await press(ctx, draw(w.setup, ctx), "slack-no");
+    await press(ctx, draw(w.setup, ctx), "setup-next");
+  };
+  await toFinish();
+  assert.equal(inits, 1, "Finish asked harness.sh to make the folder");
+  assert.equal(w.setup.step, 0, "back on the Folder step");
+  assert.equal(w.setup.state.activity, null, "Finish has ended, so it can be tried again");
+  let tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "setup-error")?.text, "AI Harness already exists in this vault and was not made by Meoworc.");
+  assert.equal(w.state.shared["meoworc.setup"], undefined, "no choice was saved by the failed Finish");
+  assert.equal(w.state.shared["meoworc.harness"], undefined, "no notes folder was recorded");
+  assert.equal(typeof byId(tree, "setup-next").handlers.click, "function", "Next works again");
+  await toFinish();
+  assert.equal(inits, 2, "Finish tried again");
+  assert.equal(w.setup.step, 3);
+  assert.equal(w.setup.error, "", "the second try went through");
+  assert.equal(w.state.shared["meoworc.harness"].folder, "/home/mia/Meoworc", "the folder is recorded only when made");
+});
