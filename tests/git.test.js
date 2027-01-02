@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WIN } from "./helpers.mjs";
 
@@ -14,26 +15,47 @@ const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento git mod "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
 writeFileSync(join(temp, "package.json"), JSON.stringify({ type: "module" }));
-for (const f of ["git.js", "git-model.js"]) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+for (const f of ["git.js", "git-model.js", "git-write-model.js"]) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
 const pkg = (name, src) => {
   mkdirSync(join(temp, "node_modules", name), { recursive: true });
   writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
   writeFileSync(join(temp, "node_modules", name, "index.js"), src);
 };
 pkg("herdr", `
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-export const __state = { missing: false, offline: new Set(), cutDiff: 0 };
+export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [] };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
+  __state.calls.push([command, args, { ...options }]);
   if (__state.missing) { reject(new Error("spawn " + command + " ENOENT")); return; }
   if (options.on && __state.offline.has(options.on)) { reject(new Error("machine " + options.on + " is unreachable")); return; }
   if (options.cwd && !existsSync(options.cwd)) { reject(new Error("no such folder: " + options.cwd)); return; }
-  execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 30000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8", env: process.env }, (err, stdout, stderr) => {
-    if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
-    let out = stdout ?? "";
+  const timeout = options.timeout ?? 30000;
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" };
+  const child = spawn(command, args, { cwd: options.cwd, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "", stderr = "", done = false;
+  child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (d) => { stdout += d; });
+  child.stderr.on("data", (d) => { stderr += d; });
+  const timer = setTimeout(() => {
+    // Like Herdr's exec: the time limit ends the command and its children.
+    if (process.platform === "win32") { try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {} }
+    else { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
+    try { child.kill("SIGKILL"); } catch {}
+    if (done) return;
+    done = true;
+    const err = new Error("Command timed out after " + timeout + " ms");
+    err.killed = true;
+    reject(err);
+  }, timeout);
+  child.on("error", (err) => { if (done) return; done = true; clearTimeout(timer); reject(err); });
+  child.on("close", (code) => {
+    if (done) return;
+    done = true; clearTimeout(timer);
+    let out = stdout;
     if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
-    resolve({ code: err ? (err.code ?? 1) : 0, stdout: out, stderr: stderr ?? "" });
+    resolve({ code: code ?? 1, stdout: out, stderr });
   });
 });
 export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
@@ -41,8 +63,9 @@ export const readTextFile = async (p) => { try { return await readFile(p, "utf8"
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
-  uncommittedFiles,
+  uncommittedFiles, runWrite, freshState, writeRunning,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
+const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
 const root = mkdtempSync(join(tmpdir(), "bento git repo "));
 const norm = (p) => { let q = String(p); try { q = realpathSync(q); } catch { /* not there */ } return q.replaceAll("\\", "/").replace(/\/+$/, ""); };
@@ -616,4 +639,155 @@ test("a new untracked folder counts its files, and past 1,000 untracked files th
   assert.equal(mp.ok, true, mp.sentence);
   assert.equal(mp.untracked, 1000);
   assert.equal(mp.untrackedCapped, true, "1,000+ instead of waiting for the whole count");
+});
+
+// ------------------------------------------------------------------------------------------------ writes: runner
+/** A tiny HTTP git server that asks for Basic auth once, then answers an empty smart advertisement. */
+const authServer = async (user = "mia", pass = "secret-token") => {
+  const seen = [];
+  const expected = "Basic " + Buffer.from(`${user}:${pass}`).toString("base64");
+  const server = http.createServer((req, res) => {
+    seen.push({ url: req.url, auth: req.headers.authorization ?? null });
+    if (req.headers.authorization !== expected) {
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' });
+      res.end("auth needed");
+      return;
+    }
+    if (req.url.includes("/info/refs")) {
+      res.writeHead(200, { "Content-Type": "application/x-git-upload-pack-advertisement" });
+      res.end("001e# service=git-upload-pack\n0000" + "0000");
+      return;
+    }
+    res.writeHead(404); res.end("no");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { port: server.address().port, seen, close: () => new Promise((r) => server.close(r)) };
+};
+/** A repository whose origin is an http address, with a fetch refspec (so fetch names the remote, not HEAD). */
+const httpClient = (label, url) => {
+  const dir = newRepo(label);
+  git(dir, ["remote", "add", "origin", url]);
+  git(dir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  return dir;
+};
+const gitCalls = (match) => herdr.__state.calls.filter(([cmd, args]) => cmd === "git" && args.includes(match)).map(([, args]) => args);
+
+test("the write runner: one write at a time, fresh state read right before, refusal when it changed", async () => {
+  const dir = newRepo("runner");
+  commit(dir, "a.txt", "a\n", "one");
+  let seen = null;
+  const first = await runWrite(dir, { what: "fetch", timeout: 5000 }, async (_run, state) => { seen = state; return { ok: true }; });
+  assert.equal(first.ok, true);
+  assert.equal(seen?.branch, "main");
+  assert.equal(seen?.headShort?.length > 0, true, "the fresh state is read right before the write");
+  assert.equal(writeRunning(), null, "the lock is released");
+  // `expect` refuses when the state changed meanwhile: the work never runs.
+  let ran = 0;
+  const refused = await runWrite(dir, { what: "fetch", expect: (s) => s.branch === "main" ? { ok: false, kind: "changed", sentence: "The branch changed since you looked. Nothing was done." } : null }, async () => { ran++; return { ok: true }; });
+  assert.equal(refused.ok, false); assert.equal(refused.kind, "changed"); assert.equal(ran, 0);
+  // One at a time: another write while one runs is refused at once, with a plain sentence.
+  let release; const gate = new Promise((r) => { release = r; });
+  const running = runWrite(dir, { what: "fetch" }, async () => { await gate; return { ok: true, out: "first" }; });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(writeRunning(), "a write is running");
+  assert.equal(writeRunning().what, "fetch");
+  const busy = await runWrite(dir, { what: "fetch" }, async () => ({ ok: true }));
+  assert.equal(busy.ok, false); assert.equal(busy.kind, "busy");
+  assert.match(busy.sentence, /already running/i);
+  release();
+  assert.equal((await running).ok, true);
+  assert.equal(writeRunning(), null);
+});
+
+test("write settings: helpers kept, asking forbidden, BatchMode added to the person's ssh where possible, plain failures", async () => {
+  const bare = join(root, `${++n} runner remote.git`);
+  git(root, ["init", "-q", "--bare", bare]);
+  const dir = newRepo("runner cfg");
+  commit(dir, "a.txt", "a\n", "one");
+  git(dir, ["remote", "add", "origin", bare]);
+  const runFetch = () => runWrite(dir, { what: "fetch", timeout: 8000 }, (run) => run(fetchCommand("origin")));
+  // Unset core.sshCommand: the default ssh gets BatchMode=yes; credential helpers are never cleared.
+  herdr.__state.calls = [];
+  assert.equal((await runFetch()).ok, true);
+  let args = gitCalls("fetch")[0];
+  assert.ok(args.includes("--no-pager"));
+  assert.ok(args.join(" ").includes("-c credential.interactive=false"), "credential.interactive=false");
+  assert.ok(args.join(" ").includes("-c core.askPass="), "empty core.askPass: no askpass window");
+  assert.ok(args.includes("core.sshCommand=ssh -o BatchMode=yes"), "default ssh gets BatchMode=yes");
+  assert.equal(args.some((a) => /credential\.helper=|filter\.|hooksPath|no-ext-diff|no-textconv|fsmonitor/.test(a)), false, "the person's helpers, filters, hooks and signing stay theirs");
+  // Their own ssh command: BatchMode is appended, not replacing it.
+  git(dir, ["config", "core.sshCommand", "ssh -i ~/.ssh/id_ed25519"]);
+  herdr.__state.calls = [];
+  await runFetch();
+  args = gitCalls("fetch")[0];
+  assert.ok(args.includes("core.sshCommand=ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes"), "their ssh command is kept, with BatchMode added");
+  // A wrapper command is left exactly as it is (it may not understand -o).
+  git(dir, ["config", "core.sshCommand", "/opt/company-ssh --fast"]);
+  herdr.__state.calls = [];
+  await runFetch();
+  args = gitCalls("fetch")[0];
+  assert.equal(args.some((a) => a.startsWith("core.sshCommand=")), false, "a wrapper ssh command is not replaced or extended");
+  // A lock file says what it is in plain words.
+  git(dir, ["branch", "other"]);
+  writeFileSync(join(dir, ".git", "index.lock"), "");
+  herdr.__state.calls = [];
+  const locked = await runWrite(dir, { what: "switch" }, (run) => run(switchLocalCommand("other")));
+  assert.equal(locked.ok, false);
+  assert.equal(locked.kind, "locked");
+  assert.match(locked.sentence, /index\.lock/);
+  rmSync(join(dir, ".git", "index.lock"));
+  const switched = await runWrite(dir, { what: "switch" }, (run) => run(switchLocalCommand("other")));
+  assert.equal(switched.ok, true, switched.sentence);
+});
+
+test("writes never ask: a helper that signs in succeeds, one that hangs ends at the time limit, and none fails at once", async () => {
+  const srv = await authServer();
+  try {
+    // A made-up helper that gives a sign-in: the fetch is authorized and succeeds; the secret is never shown.
+    const good = httpClient("helper good", `http://127.0.0.1:${srv.port}/repo.git`);
+    git(good, ["config", "credential.helper", "!f() { echo username=mia; echo password=secret-token; }; f"]);
+    const ok = await runWrite(good, { what: "fetch", timeout: 5000 }, (run) => run(fetchCommand("origin")));
+    assert.equal(ok.ok, true, ok.sentence);
+    assert.ok(srv.seen.some((r) => r.auth === "Basic " + Buffer.from("mia:secret-token").toString("base64")), "the helper's sign-in was used");
+    assert.equal(JSON.stringify(ok).includes("secret-token"), false, "the helper's secret is never read, shown or logged");
+    // No helper: git would have to ask, so it fails at once with a clear sentence, never waiting for the limit.
+    const none = httpClient("helper none", `http://127.0.0.1:${srv.port}/repo.git`);
+    const startedNone = Date.now();
+    const missing = await runWrite(none, { what: "fetch", timeout: 8000 }, (run) => run(fetchCommand("origin")));
+    assert.equal(missing.ok, false);
+    assert.equal(missing.kind, "auth");
+    assert.match(missing.sentence, /no sign-in was available/i);
+    assert.ok(Date.now() - startedNone < 3000, "none fails at once, not at the time limit");
+    assert.equal(JSON.stringify(missing).includes("secret-token"), false);
+    // A helper that hangs: the time limit ends git and its children, with a sentence saying what is untouched.
+    const hang = httpClient("helper hang", `http://127.0.0.1:${srv.port}/repo.git`);
+    git(hang, ["config", "credential.helper", "!f() { while :; do echo x >> hang-marker.txt; done; }; f"]);
+    const startedHang = Date.now();
+    const timed = await runWrite(hang, { what: "fetch", timeout: 900 }, (run) => run(fetchCommand("origin")));
+    const took = Date.now() - startedHang;
+    assert.equal(timed.ok, false);
+    assert.equal(timed.kind, "timeout");
+    assert.match(timed.sentence, /took too long and was stopped/i);
+    assert.match(timed.sentence, /working tree and index are untouched/i);
+    assert.ok(took >= 700 && took < 5000, `it ends at the limit (took ${took} ms)`);
+    const marker = join(hang, "hang-marker.txt");
+    assert.ok(existsSync(marker), "the helper was running when the limit hit");
+    await new Promise((r) => setTimeout(r, 400));
+    const size1 = statSync(marker).size;
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(statSync(marker).size, size1, "the helper child ended with git, not left running");
+    assert.equal(JSON.stringify(timed).includes("secret-token"), false);
+  } finally { await srv.close(); }
+});
+
+test("a failed write keeps git's words under Details without any sign-in from the address", async () => {
+  const srv = await authServer();
+  try {
+    const dir = httpClient("helper secret", `http://mia:verysecret@127.0.0.1:${srv.port}/repo.git?access_token=TOPSECRET`);
+    const r = await runWrite(dir, { what: "fetch", timeout: 5000 }, (run) => run(fetchCommand("origin")));
+    assert.equal(r.ok, false);
+    assert.ok(r.sentence.length > 10, "one plain sentence");
+    assert.equal(JSON.stringify(r).includes("verysecret"), false, "the address password is gone");
+    assert.equal(JSON.stringify(r).includes("TOPSECRET"), false, "the query token is gone");
+  } finally { await srv.close(); }
 });

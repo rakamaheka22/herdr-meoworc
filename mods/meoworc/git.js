@@ -10,6 +10,7 @@ import {
   attachLabels, fileRows, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
   reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
+import { WRITE_TIMEOUTS, writeFailure, writePrefix, writeTimeout } from "./git-write-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
@@ -355,4 +356,87 @@ export async function fileDiff(folder, target, { on = null } = {}) {
   const cut = Boolean(parsed.cut) || (r.out?.length ?? 0) >= DIFF_CAP - 4096;
   const filter = target.path ? await fileFilter(g, target.path) : null;
   return { ok: true, text: r.out, diff: parsed, cut, filter };
+}
+
+// ------------------------------------------------------------------------------------------------ writes
+// A write runs one at a time in the whole app (`currentWrite` is the lock the panel's buttons follow), after the
+// state is read again (probe, and each operation's own checks), with the person's own credential helpers and SSH
+// command kept and only asking forbidden (credential.interactive=false, empty core.askPass; BatchMode=yes for ssh
+// where it can be added without replacing their command), their own filters, hooks and signing left to run, and a
+// time limit. Every failure gives one plain sentence; git's own words go under Details, with any sign-in in an
+// address removed by safeDetail. What a helper prints is never read, shown or logged here.
+
+let currentWrite = null;
+
+/** The write running now ({ what, folder }) or null: the panel locks its buttons while one runs. */
+export const writeRunning = () => currentWrite;
+
+/** The state a write is compared against, read again right before it runs. */
+export async function freshState(folder, { on = null } = {}) {
+  return probe(folder, { on });
+}
+
+/** The person's own core.sshCommand (read only; null when unset). GIT_SSH_COMMAND in their environment still
+ *  wins over core.sshCommand, so their environment command is kept too. */
+async function readSshCommand(folder, on) {
+  try {
+    const r = await exec("git", ["--no-pager", "config", "--get", "core.sshCommand"], { cwd: folder, timeout: 5000, on: on ?? undefined });
+    const value = r.code === 0 ? String(r.stdout ?? "").trim() : "";
+    return value || null;
+  } catch { return null; }
+}
+
+/** Runs one write git command with the write settings and the time limit, and turns a failure into one plain
+ *  sentence (Details without secrets). Never shell words: args is a list and is passed through as it is. */
+async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, ssh = null, mirrorRemote = null } = {}) {
+  const full = [...writePrefix({ sshCommand: ssh, mirrorRemote }), ...args];
+  let r;
+  try {
+    r = await exec("git", full, { cwd: folder, timeout, on: on ?? undefined });
+  } catch (e) {
+    const msg = e?.message ?? String(e);
+    const detail = safeDetail(msg) || undefined;
+    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout/i.test(msg)) return { ok: false, kind: "timeout", sentence: writeTimeout(what), detail };
+    const c = classifyGitError(msg, { on });
+    if (c.kind !== "git") return { ok: false, kind: c.kind, sentence: c.sentence, detail };
+    if (/no such folder|not a directory|cannot change to|chdir/i.test(msg)) return { ok: false, kind: "nofolder", sentence: NO_FOLDER, detail };
+    return { ok: false, kind: "no-git", sentence: NO_GIT, detail };
+  }
+  if (r.code === 0) return { ok: true, out: String(r.stdout ?? ""), err: String(r.stderr ?? "") };
+  const stderr = String(r.stderr ?? "");
+  const detail = safeDetail(stderr) || undefined;
+  const c = classifyGitError(stderr, { on, code: r.code });
+  if (c.kind !== "git") return { ok: false, kind: c.kind, sentence: c.sentence, detail };
+  if (/is not a git command/i.test(stderr)) return { ok: false, kind: "old", sentence: TOO_OLD, detail };
+  const w = writeFailure(stderr, { what, code: r.code });
+  return { ok: false, kind: w.kind, sentence: w.sentence, ...(detail ? { detail } : {}) };
+}
+
+/** The one write runner: refuses while another write runs (one at a time), reads the state again right before,
+ *  lets `expect(fresh)` refuse when the state changed meanwhile (nothing runs then), and hands `work` the run
+ *  function and that fresh state. `timeout` is per command by default (WRITE_TIMEOUTS); tests pass shorter limits. */
+export async function runWrite(folder, { on = null, what = "", timeout = null, expect = null, mirrorRemote = null } = {}, work) {
+  if (currentWrite) return { ok: false, kind: "busy", sentence: "Another git action is already running. Wait for it to finish." };
+  if (typeof work !== "function") return { ok: false, kind: "git", sentence: "Git could not do that." };
+  const lock = { what, folder };
+  currentWrite = lock;
+  try {
+    const state = await freshState(folder, { on });
+    if (!state.ok) return { ok: false, kind: state.kind, sentence: state.sentence, ...(state.detail ? { detail: state.detail } : {}) };
+    if (typeof expect === "function") {
+      const refusal = expect(state);
+      if (refusal) return refusal;
+    }
+    const ssh = await readSshCommand(folder, on);
+    const limit = Number.isFinite(timeout) && timeout > 0 ? timeout : WRITE_TIMEOUTS[what] ?? 60_000;
+    const run = (args, opts = {}) => {
+      if (!Array.isArray(args)) return Promise.resolve({ ok: false, kind: "git", sentence: "Git could not do that." });
+      return writeGit(folder, args, { on, what, timeout: Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : limit, ssh, mirrorRemote: opts.mirrorRemote ?? mirrorRemote });
+    };
+    return await work(run, state);
+  } catch (e) {
+    return { ok: false, kind: "git", sentence: "Git could not do that.", detail: safeDetail(e?.message ?? String(e)) };
+  } finally {
+    if (currentWrite === lock) currentWrite = null;
+  }
 }
