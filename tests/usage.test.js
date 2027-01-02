@@ -1,9 +1,9 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { WIN, homeEnv, privateRights, pythonSpawn, readOnlyFolder, unreadableFile } from "./helpers.mjs";
 import { claudeTitle, codexCount, codexMeta, codexRecord, codexSkill, codexTier, codexTurn, ocReply, person, reply, SECRET } from "./stand-ins/records.mjs";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/usage.py", import.meta.url));
@@ -12,7 +12,7 @@ const dayOf = (t) => new Date(t).toLocaleDateString("sv");
 const A = "aaaaaaaa-0000-4000-8000-000000000001", B = "bbbbbbbb-0000-4000-8000-000000000002";
 
 async function load(p, { env = {}, harness, kill } = {}) {
-  const child = spawn("python3", [helper, "load", join(p.home, "saved"), ...(harness ? [harness] : [])], { env: { PATH: process.env.PATH, HOME: p.home, ...env } });
+  const child = pythonSpawn([helper, "load", join(p.home, "saved"), ...(harness ? [harness] : [])], { env: homeEnv(p.home, env) });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   if (kill) setTimeout(() => child.kill("SIGKILL"), kill);
@@ -28,6 +28,18 @@ const sums = (rows) => FIELDS.map((f) => rows.reduce((n, r) => n + r[f], 0));
 const saved = (p) => join(p.home, "saved", "totals.json");
 
 describe("usage", { concurrency: 4 }, () => {
+test("OpenCode's database is read from OPENCODE_DB when it is set", async () => {
+  const p = person(), db = p.opencode({
+    sessions: [{ id: "ses_1", directory: "/none", title: "T", cost: 0, time_created: NOON, time_updated: NOON }],
+    messages: [ocReply("m1", "ses_1", NOON, [1, 0, 0, 0, 0], 0)],
+  });
+  const moved = join(p.home, "custom", "opencode.db");
+  mkdirSync(dirname(moved), { recursive: true });
+  renameSync(db, moved);
+  const { agents, rows } = await load(p, { env: { OPENCODE_DB: moved } });
+  assert.equal(agents.opencode, "ok");
+  assert.deepEqual([rows.length, rows[0].agent], [1, "opencode"]);
+});
 test("a reply written on three lines counts once, and a helper's tokens belong to its session", async () => {
   const p = person(), r = reply("m1", NOON);
   p.claude(A, [r, r, claudeTitle("Fix login"), r, reply("m2", NOON + 1000), reply("s", NOON, [0, 0, 0, 0, 0], { model: "<synthetic>" })]);
@@ -47,13 +59,23 @@ test("a copy of another session's replies is not counted, a fast reply is kept a
 });
 test("each reply counts on its local day", async () => {
   const p = person(), year = new Date().getUTCFullYear(), utc = (s) => Date.parse(s);
-  const d = new Date(Date.now() - 5 * DAY).toISOString().slice(0, 10), next = new Date(Date.parse(d) + DAY).toISOString().slice(0, 10);
-  p.claude(A, [reply("m1", utc(`${d}T16:59:00Z`)), reply("m2", utc(`${d}T17:01:00Z`))]); // 23:59 and 00:01 in Jakarta
-  assert.deepEqual((await load(p, { env: { TZ: "Asia/Jakarta" } })).rows.map((r) => r.day).sort(), [d, next]);
+  if (!WIN) {
+    const d = new Date(Date.now() - 5 * DAY).toISOString().slice(0, 10), next = new Date(Date.parse(d) + DAY).toISOString().slice(0, 10);
+    p.claude(A, [reply("m1", utc(`${d}T16:59:00Z`)), reply("m2", utc(`${d}T17:01:00Z`))]); // 23:59 and 00:01 in Jakarta
+    assert.deepEqual((await load(p, { env: { TZ: "Asia/Jakarta" } })).rows.map((r) => r.day).sort(), [d, next]);
+  } else {
+    // Windows cannot be handed another time zone: two replies either side of this computer's own midnight.
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0); midnight.setDate(midnight.getDate() - 5);
+    const before = midnight.getTime() - 60_000, after = midnight.getTime() + 60_000;
+    p.claude(A, [reply("m1", before), reply("m2", after)]);
+    assert.deepEqual((await load(p)).rows.map((r) => r.day).sort(), [dayOf(before), dayOf(after)]);
+  }
   // The day of a clock change, asked of the function itself: such a day may be months away.
-  const child = spawn("python3", ["-c", "import sys; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import usage; print(*[usage.day_of(x) for x in sys.argv[2:]])", dirname(helper), `${year}-03-29T00:30:00Z`, "2026-03-28T23:30:00Z", "2026-03-29T21:59:00Z", "2026-03-29T22:01:00Z"], { env: { PATH: process.env.PATH, TZ: "Europe/Berlin" } });
+  const child = pythonSpawn(["-c", "import sys; sys.dont_write_bytecode=True; sys.path.insert(0,sys.argv[1]); import usage; print(*[usage.day_of(x) for x in sys.argv[2:]])", dirname(helper), `${year}-03-29T00:30:00Z`, "2026-03-28T23:30:00Z", "2026-03-29T21:59:00Z", "2026-03-29T22:01:00Z"], { env: homeEnv(process.env.HOME ?? "", WIN ? {} : { TZ: "Europe/Berlin" }) });
   let out = ""; child.stdout.on("data", (x) => { out += x; }); await new Promise((done) => child.on("close", done));
-  assert.deepEqual(out.trim().split(" ").slice(1), ["2026-03-29", "2026-03-29", "2026-03-30"]);
+  assert.deepEqual(out.trim().split(" ").slice(1), WIN
+    ? ["2026-03-28T23:30:00Z", "2026-03-29T21:59:00Z", "2026-03-29T22:01:00Z"].map((t) => dayOf(Date.parse(t)))
+    : ["2026-03-29", "2026-03-29", "2026-03-30"]);
 });
 test("Codex: records count once by response, and only the session's own", async () => {
   const p = person();
@@ -86,7 +108,7 @@ test("Codex: helpers, names, moved files", async () => {
   const first = await load(p);
   assert.deepEqual([first.sessions[`codex:${A}`], first.sessions[`codex:${B}`].parent], [{ title: "New name", parent: null }, A]);
   mkdirSync(join(p.home, ".codex/archived_sessions"));
-  renameSync(from, join(p.home, ".codex/archived_sessions", from.split("/").pop()));
+  renameSync(from, join(p.home, ".codex/archived_sessions", basename(from)));
   assert.deepEqual(sums((await load(p)).rows), sums(first.rows));
 });
 test("OpenCode: thinking is output, a compaction counts, the left-over cost is on the first day", async () => {
@@ -116,8 +138,8 @@ test("OpenCode: old tables, no message twice, a fork without its parent's messag
 test("OpenCode's database opens when it is closed in a read-only folder, and is not changed", async () => {
   const p = person(), db = p.opencode({ sessions: [{ id: "ses_1", directory: "/none", title: "T", cost: 0, time_created: NOON, time_updated: NOON }], messages: [ocReply("m1", "ses_1", NOON, [1, 0, 0, 0, 0], 0)] });
   const before = [readFileSync(db).toString("hex"), readdirSync(dirname(db)).sort()];
-  chmodSync(dirname(db), 0o500);
-  try { assert.deepEqual(sums((await load(p)).rows), [1, 1, 0, 0, 0, 0]); } finally { chmodSync(dirname(db), 0o700); }
+  const writeAgain = readOnlyFolder(dirname(db));
+  try { assert.deepEqual(sums((await load(p)).rows), [1, 1, 0, 0, 0, 0]); } finally { writeAgain(); }
   assert.deepEqual([readFileSync(db).toString("hex"), readdirSync(dirname(db)).sort()], before);
   writeFileSync(db, "this is no database");
   const broken = await load(p);
@@ -176,9 +198,8 @@ test("one odd line costs one reply, not the rest of the file, and is said", asyn
 });
 test("a session that may not be read is said", async () => {
   const p = person(), file = p.claude(A, [reply("m1", NOON)]);
-  chmodSync(file, 0);
-  assert.equal((await load(p)).skipped, 1);
-  chmodSync(file, 0o600);
+  const readAgain = unreadableFile(file);
+  try { assert.equal((await load(p)).skipped, 1); } finally { readAgain(); }
   assert.deepEqual([(await load(p)).skipped, sums((await load(p)).rows)[0]], [0, 1]);
 });
 test("a fork whose parent is gone does not count the parent's replies", async () => {
@@ -223,7 +244,7 @@ test("a deleted session keeps its numbers, two loads at once and a killed one do
   rmSync(file);
   assert.equal(sums((await load(p)).rows)[0], 2);
   assert.equal(sums((await load(p)).rows)[0], 2);
-  assert.equal(statSync(join(p.home, "saved")).mode & 0o777, 0o700);
+  assert.ok(privateRights(join(p.home, "saved"), 0o700), "the saved numbers folder is private");
   writeFileSync(saved(p), "{broken");
   assert.equal(sums((await load(p)).rows)[0], 1); // the deleted one is only in the file that was put aside
   assert.equal(readFileSync(join(p.home, "saved/totals.bad.json"), "utf8"), "{broken");

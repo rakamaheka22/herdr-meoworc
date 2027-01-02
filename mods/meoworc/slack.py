@@ -127,7 +127,11 @@ def settings(typed=False):
     if not good_me(me):
         raise Problem("own-settings" if own_form else "settings")
     words = lambda x: [str(w).strip() for w in x if isinstance(w, str) and w.strip()] if isinstance(x, list) else []
-    path = lambda x: os.path.expanduser(x) if isinstance(x, str) and x else None
+    def path(x):
+        if not isinstance(x, str) or not x:
+            return None
+        full = os.path.expanduser(x)
+        return full.replace("\\", "/") if os.name == "nt" else full
     return {
         "token": token, "me": me, "own": own_form is not None, "who": asked, "source": c.get("channelSource", "starred"),
         "channels": [x for x in c["channels"] if isinstance(x, dict) and isinstance(x.get("id"), str)] if isinstance(c.get("channels"), list) else [],

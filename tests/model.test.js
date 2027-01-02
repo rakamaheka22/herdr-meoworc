@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withoutLead, covered, ownPage, Typing, coordinatorPlan, openStep, localSpace, mailStep,
   counts, snapshot, record, today, dots, workerRows, agentOrder, pageStep, stamp, helpers, workers, taskText, ago, byUrgency,
+  foldedIds, visibleRows, spaceCounts,
   shortcut, shortFolder, inkOn,
 } from "../mods/meoworc/model.js";
 
@@ -148,6 +149,10 @@ test("shortFolder shortens only the home folder itself", () => {
   assert.equal(shortFolder("/home/me/code/api", "/home/me"), "~/code/api");
   assert.equal(shortFolder("/home/mercy", "/home/me"), "/home/mercy");
   assert.equal(shortFolder(null, "/home/me"), "");
+  // On Windows Herdr's home may hold backslashes while a folder has forward slashes: the home is still shortened.
+  assert.equal(shortFolder("C:/Users/mia/code/api", "C:\\Users\\mia"), "~/code/api");
+  assert.equal(shortFolder("C:\\Users\\mia", "C:\\Users\\mia"), "~");
+  assert.equal(shortFolder("/home/me/code", "/home/me"), "~/code", "elsewhere unchanged");
 });
 
 test("inkOn picks the readable ink for a program's background", () => {
@@ -391,4 +396,23 @@ test("starting C.A.T uses the chosen agent and knows whether Claude may continue
   assert.deepEqual(step, { act: "start", lead: { key: "claude", name: "Claude Code", installed: true }, again: true });
   const codex = openStep({ h, program: null, running: false, saved: { lead: "codex" }, known: AGENTS });
   assert.deepEqual([codex.act, codex.lead.key, codex.again], ["start", "codex", false]);
+});
+
+test("folded spaces: only ids still there, kept in order, and their rows hidden under their heading", () => {
+  const spaces = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(foldedIds(undefined, spaces), [], "first time: all open");
+  assert.deepEqual(foldedIds(["c", "gone", "a", "c"], spaces), ["c", "a"]);
+  assert.deepEqual(foldedIds("x", spaces), []);
+  const rows = [
+    { kind: "space", id: "a", name: "A" }, { kind: "tab", id: "t1", status: "blocked", active: false }, { kind: "agent", id: "t2", status: "working" },
+    { kind: "space", id: "b", name: "B" }, { kind: "tab", id: "t3", status: "working", active: true }, { kind: "helper", id: "h1" },
+    { kind: "space", id: "c", name: "C" }, { kind: "tab", id: "t4", status: null, active: false },
+  ];
+  assert.deepEqual(visibleRows(rows, []).map((r) => r.id), ["a", "t1", "t2", "b", "t3", "h1", "c", "t4"], "all open: every row");
+  assert.deepEqual(visibleRows(rows, ["b"]).map((r) => r.id), ["a", "t1", "t2", "b", "c", "t4"], "folded: its heading stays, its rows go");
+  assert.deepEqual(visibleRows(rows, ["a", "c"]).map((r) => r.id), ["a", "b", "t3", "h1", "c"]);
+  const counts = spaceCounts(rows);
+  assert.deepEqual(counts.get("a"), { workers: 2, needs: true, open: false });
+  assert.deepEqual(counts.get("b"), { workers: 2, needs: false, open: true });
+  assert.deepEqual(counts.get("c"), { workers: 1, needs: false, open: false });
 });

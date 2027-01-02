@@ -12,8 +12,8 @@ const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento setup draw "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
 for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
-// Herdr lets a mod write only under the app home: give the copied mods a stand-in for fs/promises that
-// refuses any other write or delete, as the real app does, so a draft outside it cannot be removed here either.
+// Herdr lets a mod write only under the app home, and its fs/promises has `exists`: give the copied mods a
+// stand-in that refuses any other write or delete, as the real app does.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
 import { readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 const norm = (p) => String(p).replaceAll("\\\\", "/");
@@ -22,6 +22,7 @@ const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).s
 const deny = (p) => { const e = new Error(Date.now ? p + " is outside every granted write root" : ""); e.code = "EACCES"; throw e; };
 export const readFile = (...a) => realReadFile(...a);
 export const readdir = (...a) => realReaddir(...a);
+export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
 export const unlink = async (p) => { if (!allowed(p)) deny(p); return realUnlink(p); };
 `);
@@ -101,6 +102,16 @@ export class InputState {
   focus() {}
 }
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
+export class TextareaState {
+  constructor(opts = {}) { this._value = opts.value ?? ""; this.placeholder = opts.placeholder ?? ""; this.rows = opts.rows ?? 1; this.listeners = {}; }
+  static new(opts) { return new TextareaState(opts); }
+  value() { return this._value; }
+  set_value(v) { this._value = v; }
+  set_rows(r) { this.rows = r; }
+  on(event, cb) { (this.listeners[event] ??= []).push(cb); }
+  focus() {}
+}
+export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: () => __el("textview") };
 `);
 pkg("herdr", `
@@ -122,7 +133,7 @@ export const writeTextFile = (p, t, e) => (s.writeTextFile ? s.writeTextFile(p, 
 export const run = (...a) => { (s.log ??= []).push(["run", ...a]); return null; };
 export const notify = () => {};
 export const settings = () => s.settings ?? {};
-export const window = () => s.window ?? { platform: "macos", visible: true };
+export const window = () => (s.window !== undefined ? s.window : { platform: "macos", visible: true });
 export const layout = () => s.layout ?? null;
 export const panes = () => [];
 export const spaces = () => [];
@@ -134,6 +145,7 @@ export const agents = () => [];
 const setupMod = await import(pathToFileURL(join(temp, "mods/meoworc/setup.js")));
 const { Setup } = setupMod;
 const { C } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
+const { VERSION } = await import(pathToFileURL(join(temp, "mods/meoworc/version.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
 const TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -163,7 +175,8 @@ function context() {
 
 /** The stand-ins' Herdr, with the answers a setup asks for. */
 function world({ shared = {}, agents = AGENTS, found = { jira: null, slack: null }, lookupOk = true, py = true, exec, readTextFile, writeTextFile } = {}) {
-  const state = { appHome: "/app", home: "/home/mia", shared: { ...shared }, knownAgents: agents, log: [], calls: [], readTextFile, writeTextFile };
+  const state = { appHome: "/app", home: "/home/mia", shared: { ...shared }, knownAgents: agents, log: [], writes: [], calls: [], readTextFile, writeTextFile };
+  state.writeTextFile = async (p, t, e) => { state.writes.push([p, t]); return writeTextFile ? writeTextFile(p, t, e) : undefined; };
   state.exec = async (cmd, args, options) => {
     state.calls.push([cmd, args ?? []]);
     if (exec) { const r = await exec(cmd, args, options); if (r !== undefined) return r; }
@@ -171,7 +184,7 @@ function world({ shared = {}, agents = AGENTS, found = { jira: null, slack: null
     if (cmd === "python3" && String(args?.[0]).endsWith("keys.py")) {
       if (args[1] === "status") {
         return lookupOk
-          ? { code: 0, stdout: JSON.stringify({ ok: true, jira: found.jira ?? null, slack: found.slack ?? null, words: false, tools: { uvx: found.uvx !== false } }) }
+          ? { code: 0, stdout: JSON.stringify({ ok: true, jira: found.jira ?? null, slack: found.slack ?? null, ...(found.rights ? { rights: found.rights } : {}), words: false, tools: { uvx: found.uvx !== false } }) }
           : { code: 1, stdout: "", stderr: "not found" };
       }
       if (args[1] === "draft") return { code: 0, stdout: JSON.stringify({ ok: true, path: "/app/data/meoworc/picked/draft.json" }) };
@@ -200,12 +213,18 @@ async function press(ctx, tree, id) {
   await ctx.settle();
 }
 const draw = (setup, ctx) => setup.render(ctx.cx);
+/** Typing into a feedback box: sets its text and tells the state, as the text box does on a change. */
+function type(w, ctx, service, text) {
+  w.setup.feedback[service].set_value(text);
+  for (const cb of w.setup.feedback[service].listeners.change ?? []) cb({}, ctx.cx);
+}
 
 test("the Jira and Slack steps draw their switches, and Yes shows the part for it while No brings back the off text", async () => {
   const w = world(); const ctx = w.ctx; await w.ready();
   w.setup.step = 2;
   let tree = draw(w.setup, ctx);
   assert.ok(byId(tree, "jira-no") && byId(tree, "jira-yes"), "the No and Yes of Jira are there");
+  assert.ok("self_start" in byId(tree, "jira-switch").attrs, "the switch group is only as wide as its two choices");
   assert.deepEqual([byId(tree, "jira-no").labels, byId(tree, "jira-yes").labels], [["No"], ["Yes"]]);
   assert.match(text(tree), /Jira is off\./);
   assert.ok(!text(tree).includes("Site address") && !byId(tree, "jira-test"));
@@ -227,6 +246,7 @@ test("the Jira and Slack steps draw their switches, and Yes shows the part for i
   w.setup.step = 3;
   tree = draw(w.setup, ctx);
   assert.ok(byId(tree, "slack-no") && byId(tree, "slack-yes"), "the No and Yes of Slack are there");
+  assert.ok("self_start" in byId(tree, "slack-switch").attrs, "Slack's switch group is only as wide as its two choices");
   assert.match(text(tree), /Slack is off\./);
   assert.ok(!text(tree).includes("User token") && !byId(tree, "slack-test"));
   await press(ctx, tree, "slack-yes");
@@ -425,6 +445,26 @@ test("every step and the closing screen: buttons, fields, links, notes and error
   assert.ok(w.state.log.some(([kind]) => kind === "closeOverlay"), "Send and open C.A.T closes the dialog");
 });
 
+test("a saved key whose rights are not confirmed is not shown as Saved.", async () => {
+  let w = world({ found: { jira: "own", slack: null, rights: { jira: false, slack: null } } });
+  let ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  assert.doesNotMatch(text(tree), /Saved\./, "unconfirmed rights are not called Saved.");
+  assert.match(text(tree), /the key file is there, but Meoworc could not confirm that only you can read it/i);
+  assert.ok(byId(tree, "jira-replace") && byId(tree, "jira-remove"), "Replace and Remove stay");
+  // Confirmed rights (and a status that does not say) still show Saved.
+  w = world({ found: { jira: "own", slack: null, rights: { jira: true, slack: null } } });
+  ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  assert.ok(text(tree).includes("Saved.") && !/could not confirm/.test(text(tree)));
+  w = world({ found: { jira: "own", slack: null } });
+  ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  assert.ok(text(draw(w.setup, ctx)).includes("Saved."), "an older status answer without rights is not treated as a failure");
+});
+
 test("a lookup that failed says so, and no agent, or a missing tool, is told where it shows", async () => {
   // No python3: the note and its link are on both steps, whether the service is off or on.
   let w = world({ py: false, lookupOk: false }); let ctx = w.ctx; await w.ready();
@@ -476,6 +516,118 @@ test("a lookup that failed says so, and no agent, or a missing tool, is told whe
   assert.ok(byId(tree, "setup-next") && !byId(tree, "folder-home"));
 });
 
+test("the feedback form is under the off text only while No is chosen, and opens a new GitHub issue", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "jira-feedback") && byId(tree, "jira-feedback-open"));
+  for (const part of [
+    "Jira is off.",
+    "Do you use something else for your tickets?",
+    "This opens a public issue on GitHub in your browser. Nothing is sent until you submit it there. Do not write keys or private details.",
+    `It adds Meoworc ${VERSION} on macos.`,
+    "Open on GitHub",
+  ]) assert.ok(text(tree).includes(part), part);
+  assert.ok(input(tree, "Such as Linear, Trello or GitHub Issues"));
+
+  // The same for Slack, with its own question and placeholder.
+  w.setup.step = 3;
+  tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "slack-feedback") && byId(tree, "slack-feedback-open"));
+  for (const part of ["Slack is off.", "Do you use something else to talk with your team?", "Open on GitHub"]) assert.ok(text(tree).includes(part), part);
+  assert.ok(input(tree, "Such as Teams, Discord or Google Chat"));
+
+  // With Yes chosen the form is not there, and No brings it back.
+  w.setup.step = 2;
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "jira-yes");
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-feedback"), null);
+  assert.equal(byId(tree, "jira-feedback-open"), null);
+  assert.ok(!text(tree).includes("Do you use something else for your tickets?"));
+  await press(ctx, tree, "jira-no");
+  tree = draw(w.setup, ctx);
+  assert.ok(byId(tree, "jira-feedback") && byId(tree, "jira-feedback-open"));
+
+  // Nothing written: an empty box opens nothing and says so.
+  ctx.urls.length = 0;
+  await press(ctx, tree, "jira-feedback-open");
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-feedback-problem")?.text, "Write what you use first.");
+  assert.deepEqual(ctx.urls, []);
+  assert.equal(w.setup.feedback.jira.value(), "");
+
+  // What is written goes in full, then the version and the system: nothing else, and nothing saved.
+  const words = 'Linear & Trello #1 100% "quoted" &body=evil é 語\nsecond line';
+  type(w, ctx, "jira", words);
+  tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "jira-feedback-problem"), null, "typing again clears the sentence");
+  await press(ctx, tree, "jira-feedback-open");
+  tree = draw(w.setup, ctx);
+  assert.equal(ctx.urls.length, 1);
+  const url = new URL(ctx.urls[0]);
+  assert.equal(`${url.origin}${url.pathname}`, "https://github.com/rakamaheka22/herdr-meoworc/issues/new");
+  assert.deepEqual([...url.searchParams.keys()], ["title", "body"]);
+  assert.equal(url.searchParams.get("title"), "Feedback: another service than Jira");
+  assert.equal(url.searchParams.get("body"), `${words}\n\nMeoworc ${VERSION} on macos`);
+  assert.ok(ctx.urls[0].includes("%26") && ctx.urls[0].includes("%23") && ctx.urls[0].includes("%E8%AA%9E"));
+  assert.equal(ctx.urls[0].split("&").length, 2, "the text cannot add or change a parameter");
+  for (const extra of ["/home/mia", "Claude", "OpenCode", "mia@example.com"]) assert.ok(!ctx.urls[0].includes(extra), extra);
+  assert.equal(w.setup.feedback.jira.value(), words, "the text stays after opening");
+  assert.ok(!JSON.stringify(w.state.shared).includes("Linear"));
+  assert.ok(!JSON.stringify(w.state.writes).includes("Linear"));
+  assert.ok(!JSON.stringify(w.state.log).includes("Linear"));
+
+  // The box takes at most 1000 characters while typing.
+  type(w, ctx, "jira", "x".repeat(1200));
+  assert.equal(w.setup.feedback.jira.value().length, 1000);
+  // A text whose address would be longer than 6000 is refused, not cut.
+  const wide = "語".repeat(700);
+  type(w, ctx, "jira", wide);
+  tree = draw(w.setup, ctx);
+  ctx.urls.length = 0;
+  await press(ctx, tree, "jira-feedback-open");
+  tree = draw(w.setup, ctx);
+  assert.match(byId(tree, "jira-feedback-problem")?.text ?? "", /too long/);
+  assert.deepEqual(ctx.urls, []);
+  assert.equal(w.setup.feedback.jira.value(), wide, "the text is not cut");
+  // A browser that cannot be opened is one sentence; the text stays.
+  type(w, ctx, "jira", "Linear");
+  tree = draw(w.setup, ctx);
+  const open = ctx.cx.open_url;
+  ctx.cx.open_url = () => { throw new Error("no browser"); };
+  await press(ctx, tree, "jira-feedback-open");
+  tree = draw(w.setup, ctx);
+  assert.match(byId(tree, "jira-feedback-problem")?.text ?? "", /could not be opened/);
+  assert.equal(w.setup.feedback.jira.value(), "Linear");
+  ctx.cx.open_url = open;
+
+  // It stays while Back and Next are pressed, and is gone when the dialog closes.
+  await press(ctx, tree, "jira-feedback-open");
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "setup-back");
+  tree = draw(w.setup, ctx);
+  await press(ctx, tree, "setup-next");
+  tree = draw(w.setup, ctx);
+  assert.equal(w.setup.feedback.jira.value(), "Linear");
+  assert.ok(input(tree, "Such as Linear, Trello or GitHub Issues"));
+  await press(ctx, tree, "setup-cancel");
+  assert.equal(w.setup.feedback.jira.value(), "");
+  assert.equal(w.setup.feedbackProblem.jira, "");
+});
+
+test("Slack's feedback opens a new issue with Slack in the title", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  w.setup.step = 3;
+  let tree = draw(w.setup, ctx);
+  type(w, ctx, "slack", "Teams & Discord");
+  await press(ctx, tree, "slack-feedback-open");
+  assert.equal(ctx.urls.length, 1);
+  const url = new URL(ctx.urls[0]);
+  assert.equal(url.searchParams.get("title"), "Feedback: another service than Slack");
+  assert.equal(url.searchParams.get("body"), `Teams & Discord\n\nMeoworc ${VERSION} on macos`);
+});
+
 test("when the lookup failed, Finish stays allowed and saves nothing for Jira or Slack", async () => {
   const w = world({ lookupOk: false, readTextFile: async (path) => (path.endsWith("/.modern-bento") ? "x" : null) });
   const ctx = w.ctx; await w.ready();
@@ -483,11 +635,13 @@ test("when the lookup failed, Finish stays allowed and saves nothing for Jira or
   let tree = draw(w.setup, ctx);
   assert.match(text(tree), /Meoworc could not look for a Jira connection\. Choose No or Yes\./);
   assert.doesNotMatch(text(tree), /Jira is off\./);
+  assert.equal(byId(tree, "jira-feedback"), null, "the feedback form shows only with a real No, not when not known");
   w.setup.step = 3;
   tree = draw(w.setup, ctx);
   assert.match(text(tree), /Meoworc could not look for a Slack connection\. Choose No or Yes\./);
   assert.doesNotMatch(text(tree), /Slack is off\./);
   assert.ok(!text(tree).includes("User token"));
+  assert.equal(byId(tree, "slack-feedback"), null, "no feedback form for Slack when it is not known");
   await press(ctx, tree, "setup-next"); // Finish
   assert.ok(w.state.shared["meoworc.setup"], "Finish saved the rest of the choices");
   assert.deepEqual(Object.keys(w.state.shared["meoworc.setup"]).filter((k) => k === "jira" || k === "slack"), []);
@@ -757,6 +911,37 @@ test("the fs stand-in refuses writes and deletes outside the app home, as Herdr 
   } finally {
     globalThis.__herdrAppHome = before;
   }
+});
+
+test("a feedback text cut at 1000 keeps an emoji whole, and Open on GitHub still opens", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  w.setup.step = 2;
+  let tree = draw(w.setup, ctx);
+  const text = "a".repeat(999) + "😀"; // 1000 characters, 1001 UTF-16 units
+  type(w, ctx, "jira", text);
+  assert.equal(w.setup.feedback.jira.value(), text, "the emoji is not split in half");
+  assert.equal(w.setup.feedback.jira.value().isWellFormed(), true);
+  tree = draw(w.setup, ctx);
+  ctx.urls.length = 0;
+  await press(ctx, tree, "jira-feedback-open");
+  assert.equal(ctx.urls.length, 1, "the browser is asked to open the issue");
+  assert.equal(new URL(ctx.urls[0]).searchParams.get("body"), `${text}\n\nMeoworc ${(await import(pathToFileURL(join(temp, "mods/meoworc/version.js")))).VERSION} on macos`);
+  assert.equal(w.setup.feedbackProblem.jira, "", "no error sentence");
+  assert.equal(w.setup.feedback.jira.value(), text, "the text stays");
+  // One more character past 1000: the emoji is dropped whole, never cut in half.
+  type(w, ctx, "jira", "a".repeat(999) + "😀x");
+  assert.equal(w.setup.feedback.jira.value(), "a".repeat(999) + "😀");
+  type(w, ctx, "jira", "a".repeat(1000) + "😀");
+  assert.equal(w.setup.feedback.jira.value(), "a".repeat(1000));
+});
+
+test("without a window the feedback says unknown, not macos", async () => {
+  const w = world(); const ctx = w.ctx; await w.ready();
+  herdr.__get().window = null;
+  w.setup.step = 2;
+  const tree = draw(w.setup, ctx);
+  assert.equal(w.setup.system(), "unknown");
+  assert.match(text(tree), /It adds Meoworc .* on unknown\./);
 });
 
 test("M1: an older Test ending after No never deletes the newer Test's draft", async () => {
@@ -1311,4 +1496,40 @@ test("while Finish runs the Test button is locked too: no on_click, disabled loo
   w.setup.after = null; w.setup.step = 2;
   tree = draw(w.setup, ctx);
   assert.equal(typeof byId(tree, "jira-test").handlers.click, "function", "Test works again after Finish");
+});
+
+test("when harness.sh init fails, Setup says why, leaves nothing made, and Finish can be tried again", async () => {
+  let inits = 0;
+  const w = world({
+    exec: async (cmd, args) => {
+      if (cmd === "sh" && String(args?.[0]).endsWith("harness.sh") && args?.[1] === "init") {
+        inits++;
+        if (inits === 1) return { code: 1, stdout: "", stderr: "AI Harness already exists in this vault and was not made by Meoworc." };
+        return { code: 0, stdout: `${args[2]}/${args[3]}`, stderr: "" };
+      }
+      return undefined;
+    },
+  });
+  const ctx = w.ctx; await w.ready();
+  const toFinish = async () => {
+    for (let i = 0; i < 2; i++) await press(ctx, draw(w.setup, ctx), "setup-next");
+    await press(ctx, draw(w.setup, ctx), "jira-no");
+    await press(ctx, draw(w.setup, ctx), "setup-next");
+    await press(ctx, draw(w.setup, ctx), "slack-no");
+    await press(ctx, draw(w.setup, ctx), "setup-next");
+  };
+  await toFinish();
+  assert.equal(inits, 1, "Finish asked harness.sh to make the folder");
+  assert.equal(w.setup.step, 0, "back on the Folder step");
+  assert.equal(w.setup.state.activity, null, "Finish has ended, so it can be tried again");
+  let tree = draw(w.setup, ctx);
+  assert.equal(byId(tree, "setup-error")?.text, "AI Harness already exists in this vault and was not made by Meoworc.");
+  assert.equal(w.state.shared["meoworc.setup"], undefined, "no choice was saved by the failed Finish");
+  assert.equal(w.state.shared["meoworc.harness"], undefined, "no notes folder was recorded");
+  assert.equal(typeof byId(tree, "setup-next").handlers.click, "function", "Next works again");
+  await toFinish();
+  assert.equal(inits, 2, "Finish tried again");
+  assert.equal(w.setup.step, 3);
+  assert.equal(w.setup.error, "", "the second try went through");
+  assert.equal(w.state.shared["meoworc.harness"].folder, "/home/mia/Meoworc", "the folder is recorded only when made");
 });

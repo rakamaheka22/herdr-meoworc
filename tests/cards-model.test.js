@@ -221,3 +221,18 @@ test("a plan's workers take the chosen default agent when they name none", () =>
   const named = parseCard("b.md", '---\nkind: plan\ntitle: x\nworkers: [{"name":"web","folder":"/w","agent":"claude","task":"t"}]\n---\n', "codex");
   assert.equal(named.workers[0].agent, "claude");
 });
+
+test("a plan's folder may be a Windows full path, and backslashes become slashes", () => {
+  const c = parseCard("x.md", formatCard(plan([worker("web", { folder: "C:\\code\\web" })])));
+  assert.equal(c.workers[0].folder, "C:/code/web");
+  const ok = (folder) => canStart(plan([worker("web", { folder })]), 0);
+  assert.deepEqual([ok("C:/code/web"), ok("C:\\code\\web")], [{ ok: true }, { ok: true }]);
+  assert.match(ok("C:web").reason, /full path/);
+  assert.match(ok("code/web").reason, /full path/);
+});
+
+test("a network share is refused with a sentence", () => {
+  // A plan a person or C.A.T writes: backslashes become slashes when the card is read.
+  const share = (folder) => canStart(parseCard("c.md", formatCard(plan([worker("web", { folder })]))), 0);
+  for (const folder of ["//server/share/web", "\\\\server\\share\\web"]) assert.match(share(folder).reason, /network share, which is not supported yet/);
+});

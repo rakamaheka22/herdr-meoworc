@@ -11,9 +11,9 @@
 Prints JSON. The settings are read each time; the token is never printed, copied or put in a command.
 A key of the person's own, kept in ~/.config/meoworc/jira.json, comes before the OpenCode settings.
 """
-import base64, json, os, re, signal, socket, subprocess, sys, urllib.error, urllib.request
+import base64, json, os, re, shutil, signal, socket, subprocess, sys, urllib.error, urllib.request
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, LIMIT, Problem, hide, late, merge, private, run, secrets
+from outside import CONFIG, LIMIT, Problem, children, end_child, hide, late, merge, private, run, secrets
 
 KEY = re.compile(r"[A-Z][A-Z0-9_]{0,30}-\d{1,9}", re.A)
 UNSURE = re.compile(r"\b5\d\d\b|time[d ]*out|gateway|connection|remote end", re.I)
@@ -24,7 +24,7 @@ def filled(value):
     """OpenCode fills {env:NAME} and {file:path} in its settings."""
     value = re.sub(r"\{env:(\w+)\}", lambda m: os.environ.get(m[1], ""), str(value))
     def read(m):
-        with open(os.path.expanduser(m[1])) as f:
+        with open(os.path.expanduser(m[1]), encoding="utf-8") as f:
             return f.read().strip()
     return re.sub(r"\{file:([^}]+)\}", read, value)
 
@@ -153,6 +153,10 @@ def confluence(env):
 class Server:
     def __init__(self, tool, writes, wiki=False):
         self.command, env, self.own = entry()
+        if os.name == "nt" and self.command:
+            found = shutil.which(self.command[0])  # npm's and uv's shims are .cmd/.exe files there
+            if found:
+                self.command = [found, *self.command[1:]]
         if self.own:
             late.detail = "own"  # a timeout here is likely uvx still downloading
         self.wiki = confluence(env) if wiki else None
@@ -161,9 +165,11 @@ class Server:
         env = {**os.environ, **env, "READ_ONLY_MODE": "false" if writes else "true", "ENABLED_TOOLS": tool, "TZ": "UTC"}
         try:
             # Its own group, so that the server and what it started can be stopped together.
-            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+            own_group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, **own_group)
         except OSError:
             raise Problem("program", (self.command[0].split() or [""])[0])  # the rest may hold a token
+        children.append(self.process)
         self.tool = tool
 
     def send(self, message):
@@ -200,9 +206,10 @@ class Server:
         return text
 
     def stop(self):
+        end_child(self.process)
         try:
-            os.killpg(self.process.pid, signal.SIGKILL)
-        except OSError:
+            children.remove(self.process)
+        except ValueError:
             pass
 
 

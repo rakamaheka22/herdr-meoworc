@@ -3,11 +3,11 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, home, knownAgents, shared, window } from "herdr";
 import { C } from "./palette.js";
 import { Asking } from "./asking.js";
-import { byAge, inboxItems, sendText, withWords } from "./cards-model.js";
+import { byAge, sendText, withWords } from "./cards-model.js";
+import { inboxWaiting } from "./board-todo-model.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { detailOf } from "./detail-model.js";
 import { feedAge } from "./feed-bar.js";
-import { Feed } from "./feed.js";
 import { cardActions, Cards, harness, openCard, summaryText } from "./harness.js";
 import { history, historyName } from "./history.js";
 import { Investigate } from "./investigate.js";
@@ -23,13 +23,21 @@ import { canSend, linkOf, mentions, messages, threadDone, watched } from "./slac
 import { detail, link, row, section, splitView, turn, WIDE } from "./split.js";
 import { Choice } from "./split-model.js";
 import { button, clock, filterPill, INBOX_AT, openLink, page, pill, prose, Sized, startSteps, tag, TextBox, waiting, waitingPart } from "./ui.js";
+import { SharedView, sharedFeed } from "./shared-feed.js";
 import { LEAD } from "./names.js";
 import { Hold } from "./watch.js";
 import { services } from "./services.js";
+import { armProblem, gitProblem, preparePlatform } from "./platform.js";
 import { draftButtonsOff, draftLine, filterWhenOff, isOff, offSentence, pageButtonsOff, sendingIn, shownFor } from "./setup-model.js";
 
 const FILTERS = { all: "All", plan: "Plans", question: "Questions", jira: "Jira", slack: "Slack", watched: "Watched", draft: "To send", waiting: "Waiting", done: "Done" };
-const TAG = { plan: ["Plan", C.lavender], question: ["Question", C.lime], jira: ["Jira", C.lavender], slack: ["Slack", C.lavender], watched: ["Watched", C.soft], comment: ["To send", C.lime], reply: ["To send", C.lime], waiting: ["Waiting", C.lime], done: ["Done", C.soft], broken: ["Cannot read", C.soft] };
+const TAG = {
+  get plan() { return ["Plan", C.second]; }, get question() { return ["Question", C.main]; },
+  get jira() { return ["Jira", C.second]; }, get slack() { return ["Slack", C.second]; },
+  get watched() { return ["Watched", C.soft]; }, get comment() { return ["To send", C.main]; },
+  get reply() { return ["To send", C.main]; }, get waiting() { return ["Waiting", C.main]; },
+  get done() { return ["Done", C.soft]; }, get broken() { return ["Cannot read", C.soft]; },
+};
 const kindOf = (item) => (item.kind === "comment" || item.kind === "reply" ? "draft" : item.kind);
 const ONWAY = 60_000; // ms in which a text may still be on its way
 const HELD = "This button does not send what you wrote. Send it, or clear the box first.";
@@ -43,8 +51,9 @@ export class InboxPage extends Sized {
   constructor(cx) {
     super();
     this.cards = new Cards(cx);
-    this.tickets = new Feed(cx, ticketNews, () => true, () => services().jira !== false);
-    this.slack = new Feed(cx, messages, () => true, () => services().slack !== false);
+    // The lists are shared with the sidebar and the Board's card, so each is loaded once.
+    this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => services().jira !== false });
+    this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => services().slack !== false });
     this.filter = "all";
     this.busy = new Set(); // keys of cards whose button was pressed
     this.errors = new Map();
@@ -71,6 +80,7 @@ export class InboxPage extends Sized {
     this.setupAgentsError = false;
     cx.spawn(async (cx) => {
       if (checking()) return;
+      await preparePlatform();
       this.setupAgents = await knownAgents().catch(() => { this.setupAgentsError = true; return []; });
       cx.notify();
     });
@@ -419,11 +429,11 @@ export class InboxPage extends Sized {
   /** Setup is offered, never done by itself: a missing folder may just be a vault that moved. */
   setup() {
     const missing = this.cards.state === "missing";
-    return h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
+    return h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk)
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(div().text_size(15).font_semibold().child(missing ? "The notes folder is not where it was" : "Choose where notes go"))
         .child(div().text_size(13).child(missing ? `Put it back at ${shortFolder(this.cards.folder, home())}, or choose again.` : "Plans and questions from your agents need a folder in your notes vault.")))
-      .child(pill("inbox-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: openSetup }));
+      .child(pill("inbox-setup", missing ? "Choose again" : "Set up", { bg: C.charcoal, fg: C.card, hover: C.primaryHover, onClick: openSetup }));
   }
 
   /** Whether the open item is among those of a filter. */
@@ -437,7 +447,7 @@ export class InboxPage extends Sized {
   render(cx) {
     for (const b of [this.box, this.task, this.rca.space]) b.typing.begin();
     this.cards.watch(cx);
-    this.items = [...inboxItems(this.cards.list, everyone()), ...newTickets(this.tickets), ...mentions(this.slack)].sort(byAge);
+    this.items = inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).sort(byAge);
     const others = watched(this.slack); // not among all: a word rule finds them, so many are nothing
     this.sent();
     const now = Date.now();
@@ -476,12 +486,16 @@ export class InboxPage extends Sized {
         .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
-      .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.lime)
+      .when(Boolean(gitProblem()), (el) => el.child(h_flex().id("no-git").flex_none().p(16).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13)
+        .child(div().min_w(0).child(gitProblem() ?? ""))))
+      .when(Boolean(armProblem()), (el) => el.child(h_flex().id("no-arm").flex_none().p(16).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13)
+        .child(div().min_w(0).child(armProblem() ?? ""))))
+      .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk)
         .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for ${LEAD}, which is not running.`))
-        .child(pill("inbox-kept", `Open ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, onClick: () => openCoordinator() }))))
+        .child(pill("inbox-kept", `Open ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.primaryHover, onClick: () => openCoordinator() }))))
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notice = null; cx.notify(); }).child(this.notice ?? "")))
-      .children(outside.says.filter((s) => shown.length || s !== from?.problem).map((s) => h_flex().flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(s))))
+      .children(outside.says.filter((s) => shown.length || s !== from?.problem).map((s) => h_flex().flex_none().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).child(div().min_w(0).child(s))))
       .child(!shown.length && !choice.item && !needsSetup && (this.cards.state === "loading" || feeds.some((f) => !f.state.lists && !f.state.problem)) ? waiting()
         : shown.length || choice.item
         ? splitView({ id: "inbox", choice, width: this.size?.width, items: shown, row: (i, on) => this.row(i, on, now), open: (i) => this.detail(i, now) })
@@ -494,6 +508,6 @@ export class InboxPage extends Sized {
           .when(needsSetup || !harness() || harness().met || this.setupAgents === null, (el) => el
             .child(div().text_size(18).font_medium().child(quiet[0]))
             .child(div().text_size(13).text_color(C.label).max_w(420).text_center().child(quiet[1]))
-            .when(!needsSetup, (el2) => el2.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "coordinator", onClick: () => openCoordinator() }))))));
+            .when(!needsSetup, (el2) => el2.child(div().pt(10).child(pill("inbox-coordinator", `Talk to ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.primaryHover, icon: "coordinator", onClick: () => openCoordinator() }))))));
   }
 }

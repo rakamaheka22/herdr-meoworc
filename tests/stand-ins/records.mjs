@@ -1,5 +1,5 @@
 // Writes made-up records as Claude Code, Codex and OpenCode keep them, in a home folder of its own.
-import { spawnSync } from "node:child_process";
+import { python } from "../helpers.mjs";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -18,7 +18,7 @@ export function person() {
     /** `spec`: {sessions, messages, parts, old: {sessions, messages, parts}}; `closed` leaves no -wal behind. */
     opencode(spec) {
       const path = put(".local/share/opencode/.keep", "") && join(home, ".local/share/opencode/opencode.db");
-      const r = spawnSync("python3", ["-c", MAKE, path], { input: JSON.stringify(spec), encoding: "utf8" });
+      const r = python(["-c", MAKE, path], { input: JSON.stringify(spec) });
       if (r.status) throw new Error(r.stderr);
       return path;
     },

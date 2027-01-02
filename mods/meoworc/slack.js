@@ -1,13 +1,14 @@
 // The only file that runs slack.py, which reads the settings of the person's own watcher.
-import { appHome, exec, setShared, shared } from "herdr";
+import { appHome, setShared, shared } from "herdr";
 import { countArrivals } from "./arrivals.js";
 import { slackDone, slackItems } from "./news.js";
 import { savePicked } from "./picked.js";
 import { readSlack, replyWay, slackProblem, threadEntries, threadText, threadUrl } from "./slack-model.js";
 import { sites } from "./ui.js";
+import { runPython, slash } from "./platform.js";
 import { services } from "./services.js";
 
-const run = async (...args) => JSON.parse((await exec("python3", [`${appHome()}/mods/meoworc/slack.py`, ...args], { timeout: 50_000 })).stdout);
+const run = async (...args) => JSON.parse((await runPython([slash(`${appHome()}/mods/meoworc/slack.py`), ...args], { timeout: 50_000 })).stdout);
 const asError = (e) => (e instanceof Error ? e : new Error(String(e)));
 
 const NEWS = "meoworc.news"; // ids and times only

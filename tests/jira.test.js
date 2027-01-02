@@ -4,14 +4,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { WIN, homeEnv, linkLoop, privateRights, pythonSpawn, removeFile, withPath } from "./helpers.mjs";
+import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { jiraProblem, LIST_FIELDS, readIssue, readSprint, readTickets, SPRINT, sprintLabel, TICKETS } from "../mods/meoworc/jira-model.js";
 
 const at = (p) => fileURLToPath(new URL(p, import.meta.url));
 const TOKEN = "tok-very-secret-1", SITE = "https://site.example";
-
-const PY = spawnSync("which", ["python3"], { encoding: "utf8" }).stdout.trim();
 
 /** Runs jira.py with made-up OpenCode settings, or the person's own key file. */
 async function jira(args, { say = "", entry = {}, settings, limit, env = {}, own, uvx, path, opencode = true, home: given } = {}) {
@@ -26,7 +25,7 @@ async function jira(args, { say = "", entry = {}, settings, limit, env = {}, own
     writeFileSync(join(home, "meoworc", "jira.json"), typeof own === "string" ? own : JSON.stringify(own));
     chmodSync(join(home, "meoworc", "jira.json"), 0o600);
   }
-  const child = spawn(PY, [at("../mods/meoworc/jira.py"), ...args], { env: { PATH: path ?? (uvx ? `${uvx}:${process.env.PATH}` : process.env.PATH), HOME: home, XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }), ...(own !== undefined && { LOG: log, SAY: say }), ...env } });
+  const child = pythonSpawn([at("../mods/meoworc/jira.py"), ...args], { env: { ...homeEnv(home), PATH: path ?? (uvx ? withPath(uvx) : process.env.PATH), XDG_CONFIG_HOME: home, ...(limit && { MEOWORC_LIMIT: String(limit) }), ...(own !== undefined && { LOG: log, SAY: say }), ...env } });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
@@ -41,8 +40,16 @@ async function jira(args, { say = "", entry = {}, settings, limit, env = {}, own
 function standInUvx(home, { sleep = 0 } = {}) {
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  const script = join(bin, "uvx"), uvxLog = join(home, "uvx-log");
-  writeFileSync(script, sleep ? `#!/bin/sh\nsleep ${sleep}\n` : `#!/bin/sh\nprintf '%s\\n' "$*" >> "${uvxLog}"\nexec "${process.execPath}" "${at("stand-ins/mcp.mjs")}"\n`);
+  const uvxLog = join(home, "uvx-log"), mcp = at("stand-ins/mcp.mjs");
+  if (WIN) {
+    const script = join(bin, "uvx.cmd"); // Python finds uvx by PATHEXT on Windows
+    writeFileSync(script, sleep
+      ? `@echo off\r\nping -n ${sleep + 1} 127.0.0.1 >nul\r\n`
+      : `@echo off\r\n>>"${uvxLog}" echo %*\r\n"${process.execPath}" "${mcp}"\r\n`);
+    return { bin, uvxLog };
+  }
+  const script = join(bin, "uvx");
+  writeFileSync(script, sleep ? `#!/bin/sh\nsleep ${sleep}\n` : `#!/bin/sh\nprintf '%s\\n' "$*" >> "${uvxLog}"\nexec "${process.execPath}" "${mcp}"\n`);
   chmodSync(script, 0o755);
   return { bin, uvxLog };
 }
@@ -117,6 +124,7 @@ test("a ticket with a strange key or link is dropped", () => {
 });
 test("not being able to run the helper is said too", () => {
   assert.match(jiraProblem(new Error("No such file or directory")), /python3/);
+  assert.match(jiraProblem(new Error(NEEDS_PYTHON)), /Jira needs Python 3 for Windows/);
   assert.match(jiraProblem(new Error("odd")), /odd/);
 });
 
@@ -313,7 +321,7 @@ test("test reads a typed draft over the saved file, keeps the saved token when n
   const r = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
   assert.deepEqual([r.answer.ok, r.answer.who], [true, "Mia R"]);
   assert.equal(fake.calls.at(-1).auth, `Basic ${Buffer.from(`mia@site.example:${NEW}`).toString("base64")}`);
-  assert.equal((await import("node:fs")).statSync(join(dir, "jira.draft.json")).mode & 0o777, 0o600);
+  assert.ok(privateRights(join(dir, "jira.draft.json"), 0o600), "the draft is private");
   // No new token typed: the saved one is used.
   writeDraft({ url: "https://team.atlassian.net", username: "mia@site.example" });
   const kept = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: fake.url } });
@@ -321,8 +329,8 @@ test("test reads a typed draft over the saved file, keeps the saved token when n
   assert.equal(fake.calls.at(-1).auth, `Basic ${Buffer.from(`mia@site.example:${TOKEN}`).toString("base64")}`);
   // A draft that cannot be made private is removed and named.
   const link = join(dir, "jira.draft.json");
-  spawnSync("rm", ["-f", link]);
-  symlinkSync("/dev/null", link);
+  removeFile(link);
+  linkLoop(link);
   const bad = await jira(["test"], { home, opencode: false, env: { MEOWORC_JIRA: "http://127.0.0.1:1" } });
   assert.equal(bad.answer.problem, "private");
   assert.match(jiraProblem(bad.answer), /kept private/);

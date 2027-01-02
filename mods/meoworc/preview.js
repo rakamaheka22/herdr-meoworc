@@ -3,7 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, focused, layout, run, setShared, shared, window } from "herdr";
 import { Buffer } from "buffer";
 import { unlink, writeFile } from "fs/promises";
-import { C } from "./palette.js";
+import { C, originalLook } from "./palette.js";
 import { address, keyFields, pageSize, ring, shortAddress, steady } from "./preview-model.js";
 import { devServers, Tab } from "./preview-browser.js";
 import { findNode, icon, page, TextBox } from "./ui.js";
@@ -306,7 +306,7 @@ export class Preview {
       .child(icon("globe", 24, C.label)).child(div().text_size(16).font_medium().child("Preview a web app"))
       .child(div().max_w(280).text_center().text_size(12.5).text_color(C.label).child("Type its address above. 3000 is enough for localhost:3000."))
       .when(this.servers.length > 0, (el) => el.child(div().pt(6).text_size(12).text_color(C.label).child("Running in your workers' folders"))
-        .children(this.servers.slice(0, 6).map((s) => h_flex().id(`preview-server-${s.port}`).h(34).px(14).gap(8).items_center().rounded_full().bg(C.card).text_size(12.5).cursor_pointer().hover((x) => x.opacity(0.8))
+        .children(this.servers.slice(0, 6).map((s) => h_flex().id(`preview-server-${s.port}`).h(34).px(14).gap(8).items_center().rounded_full().bg(C.card).text_size(12.5).cursor_pointer().hover((x) => (originalLook() ? x.opacity(0.8) : x.bg(C.soft)))
           .on_click((_e, cx) => { this.open(`http://localhost:${s.port}`, cx); this.fill(); }).child(div().font_medium().child(`localhost:${s.port}`)).child(div().text_color(C.label).child(s.command)))));
   }
 
@@ -329,7 +329,7 @@ export class Preview {
         .child(this.tool("open", "arrow", "Open in your browser", url ? (_e, cx) => cx.open_url(this.at ?? url) : null))
         .child(this.tool("close", "close", "Close the preview", () => togglePreview())))
       .child(this.box.draw().flex_none())
-      .when(Boolean(this.problem), (el) => el.child(div().id("preview-problem").flex_none().px(14).py(8).rounded(16).bg(C.lime).text_size(12.5).cursor_pointer()
+      .when(Boolean(this.problem), (el) => el.child(div().id("preview-problem").flex_none().px(14).py(8).rounded(16).bg(C.main).text_color(C.mainInk).text_size(12.5).cursor_pointer()
         .on_click((_e, cx) => { this.problem = null; cx.notify(); }).child(this.problem ?? "")))
       .child(v_flex().id("preview-frame").flex_1().min_h(0).items_center().justify_center().rounded(14).overflow_hidden().bg(C.soft).track_focus(this.focus)
         .on_size_change((to, cx) => { this.frame = to; cx.notify(); }).on_key_down((e, cx) => this.keyDown(e, cx)).on_key_up((e, cx) => this.keyUp(e, cx))

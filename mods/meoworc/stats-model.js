@@ -268,6 +268,7 @@ export function barHeights(days, height) {
 export function usageProblem(answer) {
   if (answer.ok) return null;
   if (answer.problem === "time" || (answer instanceof Error && /tim(ed|e) ?out/i.test(answer.message))) return "Counting took too long. It goes on at the next load.";
+  if (answer instanceof Error && /Python 3 is not installed/.test(answer.message)) return "The records could not be counted. This needs Python 3, which is not installed. Get it from https://www.python.org/downloads/windows/.";
   if (answer instanceof Error) return "The records could not be counted. This needs python3: run python3 --version in a terminal to see whether it is there.";
   return `The records could not be counted (${oneLine(answer.detail || answer.problem, 80)}).`;
 }

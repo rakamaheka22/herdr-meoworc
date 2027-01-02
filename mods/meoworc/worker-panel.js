@@ -2,7 +2,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, readTextFile, window } from "herdr";
 import { C } from "./palette.js";
-import { face } from "./avatar.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { crewRows } from "./crew.js";
 import { harness } from "./harness.js";
 import { ask } from "./coordinator.js";
@@ -10,6 +11,7 @@ import { gitFacts, Letters, placeOf, sent, who } from "./kanban-model.js";
 import { ago, shortFolder } from "./model.js";
 import { LEAD } from "./names.js";
 import { request } from "./requests.js";
+import { runShell, slash } from "./platform.js";
 import { factLines, section } from "./split.js";
 import { AGENTS, sessionAt, workerLine } from "./stats-model.js";
 import { talk } from "./talk.js";
@@ -22,6 +24,7 @@ const LOOK_EVERY = 5000;
 /** One worker beside the columns: what it does, where, what was said last, and a box to write to it or about it. */
 export class WorkerPanel {
   constructor(cx, say) {
+    this.photos = new Redraws();
     this.row = null; // the worker it shows
     this.say = say; // tells the page a sentence
     this.letters = new Letters();
@@ -147,7 +150,7 @@ export class WorkerPanel {
       let result;
       try {
         // tell.sh types nothing where no agent runs. It may wait a minute while someone types there.
-        if (to === "worker") result = sent((await exec("sh", [`${harness().folder}/tell.sh`, row.address, text], { timeout: 200_000 })).code);
+        if (to === "worker") result = sent((await runShell([slash(`${harness().folder}/tell.sh`), row.address, text], { timeout: 200_000 })).code);
         else result = { ok: true, text: (await ask(request("worker", row, text)))?.told === false ? `Kept for ${LEAD}, which is not running.` : `${LEAD} has it, and answers in the Inbox.` };
       } catch (e) { result = to === "worker" ? sent(3) : { ok: false, text: e.message }; }
       this.keep();
@@ -163,20 +166,21 @@ export class WorkerPanel {
     const key = this.session(), said = conversation(this.said, key);
     if (!said) return [key ? waitingPart() : div().text_color(C.label).child(this.silence())];
     if (said.problem || !said.messages.length) return [div().text_color(C.label).child(said.problem ?? "Nothing was said yet.")];
-    return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.lime : C.soft)
-      .child(div().text_size(11.5).text_color(m.who === "you" ? C.charcoal : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))
-      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000)));
+    return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.main : C.soft).text_color(m.who === "you" ? C.mainInk : C.charcoal)
+      .child(div().text_size(11.5).text_color(m.who === "you" ? C.mainInk : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))
+      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000, { ink: m.who === "you" ? C.mainInk : C.charcoal })));
   }
 
-  render({ openTerminal, openNote, close }) {
+  render({ openTerminal, openNote, close }, cx) {
     const { row, git, place } = this, off = this.off(), { sending, result } = this.letters.of(this.letter()), now = Date.now(), session = this.session();
+    this.photos.changed(photoSignature([photoOf(row?.address)]), cx, !checking());
     const usage = this.usage.state.lists?.usage, used = usage && !row.machine ? workerLine(usage.data, usage.models, row.address, liveAgents()) : null;
     const branch = git && [git.branch, git.ahead ? `${git.ahead} ahead` : "", git.behind ? `${git.behind} behind` : "", git.ahead === null ? "not pushed yet" : ""].filter(Boolean).join(" · ");
     const id = session?.slice(session.indexOf(":") + 1);
-    const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.lime : C.soft).text_size(12).font_medium().cursor_pointer()
+    const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.main : C.soft).text_color(this.to === to ? C.mainInk : C.charcoal).text_size(12).font_medium().cursor_pointer()
       .accessibility_label(`Write to ${label}`).on_click((_e, cx) => this.address(to, cx)).child(label);
     return v_flex().w(360).flex_none().min_h(0).p(16).gap(12).rounded(22).bg(C.card)
-      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48))
+      .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48, { name: row.name }))
         .child(v_flex().flex_1().min_w(0).gap(1).child(div().truncate().text_size(16).font_semibold().child(row.name))
           .when(Boolean(row.task), (el) => el.child(div().id("panel-task").truncate().text_size(12.5).text_color(C.label).tooltip(row.task ?? "").child(row.task ?? ""))))
         .child(statusBadge(row.status))

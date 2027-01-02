@@ -3,14 +3,19 @@ files, and passes over what people and agents wrote. Prints JSON.
   usage.py load <folder for saved totals> [<coordinator's folder>]"""
 import sys
 sys.dont_write_bytecode = True  # a new file in the mod's folder would make Herdr load it again
-import fcntl, glob, json, os, re, sqlite3, time
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+import glob, json, os, re, sqlite3, time
 from datetime import datetime
-from outside import LIMIT, run
+from outside import LIMIT, folder_private, run
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 CODEX = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
-OPENCODE = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "opencode/opencode.db")
+OPENCODE = os.environ.get("OPENCODE_DB") or os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "opencode/opencode.db")
 START = time.time()
 END = START + LIMIT * 0.6  # after this no other file is opened, so that what was read is saved in time
 KEEP, SHOW = 90 * 86400, 31 * 86400
@@ -44,18 +49,30 @@ def word(x, most=200):
 repos = {}
 
 
+def slashed(path):
+    """Windows paths with / so that every folder in the answer reads alike."""
+    return path.replace("\\", "/") if os.name == "nt" and isinstance(path, str) else path
+
+
+def full(path):
+    return path.startswith("/") or bool(re.match(r"^[A-Za-z]:/", path))
+
+
 def repo_of(cwd):
     """The repository a folder belongs to, also for a worktree; else the folder itself."""
     if cwd not in repos:
         found, at = None, cwd
-        while cwd.startswith("/") and not found:
+        while full(at) and not found:
             git = os.path.join(at, ".git")
             if os.path.isdir(git):
                 found = at
             elif os.path.isfile(git):
                 try:
                     with open(git, encoding="utf-8", errors="replace") as f:
-                        m = re.match(r"gitdir: (/.*?)/\.git/worktrees/", f.read(4096))
+                        text = f.read(4096)
+                    if os.name == "nt":  # Git for Windows may write the path with backslashes
+                        text = text.replace("\\", "/")
+                    m = re.match(r"gitdir: ((?:/|[A-Za-z]:/).*?)/\.git/worktrees/", text)
                     found = m[1] if m else at
                 except OSError:
                     found = at
@@ -76,7 +93,7 @@ class Source:
         self.rows, self.skills, self.limits, self.title_at, self.bad, self.copied = {}, {}, [], None, False, 0
 
     def add(self, when, model, cwd, counts, long=False, fast=False, cost=None):
-        key = (day_of(when), word(model), bool(long), bool(fast), word(cwd, 1000))
+        key = (day_of(when), word(model), bool(long), bool(fast), word(slashed(cwd), 1000))
         row = self.rows.setdefault(key, [0] * len(COUNTS) + [None])
         for i, n in enumerate(counts):
             row[i] += number(n)
@@ -282,7 +299,7 @@ def read_files(agent, sources, paths, refused):
                 read_codex(path, src, paths.get, (old or {}).get("copied"))
             else:
                 read_claude(path, src)
-                helper = re.search(r"/([^/]+)/subagents/", path)
+                helper = re.search(r"/([^/]+)/subagents/", slashed(path))
                 src.parent = helper[1] if helper else None
         except FileNotFoundError:
             continue  # it went away: what was known stays
@@ -445,9 +462,21 @@ def load(args):
     folder, harness = args[1], args[2] if len(args) > 2 else None
     os.makedirs(folder, mode=0o700, exist_ok=True)
     os.chmod(folder, 0o700)
+    if os.name == "nt":
+        folder_private(folder)  # Windows ignores the mode: only the person, SYSTEM and Administrators
     path = os.path.join(folder, "totals.json")
-    with open(os.path.join(folder, "lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # let go when the program ends, however it ends
+    with open(os.path.join(folder, "lock"), "w" if fcntl else "a+b", **({"encoding": "utf-8"} if fcntl else {})) as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # let go when the program ends, however it ends
+        else:
+            # msvcrt.locking gives up after about ten seconds; wait as long as the other load runs.
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
         try:
             with open(path, encoding="utf-8") as f:
                 kept = json.load(f)

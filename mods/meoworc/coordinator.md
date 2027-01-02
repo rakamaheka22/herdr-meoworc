@@ -25,6 +25,15 @@ agents they are only instructions, and the agent follows the person's own permis
   stops you at a permission prompt until the person comes back.
 - Do not poll or wait in a loop. When you have nothing to do, stop; you are told when something happens.
 
+## On Windows
+
+Claude Code runs its Bash tool in Git for Windows' Git Bash, so the commands in this file work as they are,
+and the app's settings switch its PowerShell tool off for you. In another agent, commands may run in PowerShell,
+where `sh` is not on PATH: Git for Windows' shell is at a full path, such as `C:/Program Files/Git/bin/sh.exe`,
+and the first message names the one that was found. Run the scripts with it: `& '<sh>' './unread.sh'`.
+PowerShell has no `<<'MESSAGE'` or `<`: write the text to a file, then run `sh tell.sh t5 --file <path>`, or
+`& '<sh>' './tell.sh' t5 --file '<path>'` in PowerShell. Use single quotes with `''` for a `'` inside them.
+
 ## When you start, and whenever a message arrives
 
 Run `sh unread.sh` first. Every message is kept there; what you see typed is only a note that one waits.
@@ -40,7 +49,8 @@ own command also notes that for the numbers page. Never run `report.sh` or chang
 ## Cards
 
 A card is a new Markdown file in `Inbox/`, named with the date, the time and a short title, such as
-`2026-01-31-1405-google-login.md`. Never edit a card after writing it. If a plan must change, write a
+`2026-01-31-1405-google-login.md`. Use only letters, digits, dashes and dots in the name: no `:`, which
+Windows does not allow. Never edit a card after writing it. If a plan must change, write a
 new one. Keep every header value on one line. `replies` and `workers` are JSON. `created` is the
 time now; get it with `date -u +%Y-%m-%dT%H:%M:%SZ`. File names use the person's own time instead, here
 and in the notes; get it with `date +%Y-%m-%d-%H%M`.

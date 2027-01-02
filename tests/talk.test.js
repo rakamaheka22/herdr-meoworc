@@ -2,17 +2,18 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { homeEnv, pythonSpawn } from "./helpers.mjs";
 import { person } from "./stand-ins/records.mjs";
 import { conversation, talkProblem } from "../mods/meoworc/talk-model.js";
+import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 
 const helper = fileURLToPath(new URL("../mods/meoworc/talk.py", import.meta.url));
 const A = "aaaaaaaa-0000-4000-8000-000000000001", T0 = Date.parse("2026-12-01T10:00:00Z");
 const iso = (n) => new Date(T0 + n * 1000).toISOString();
 
 async function talk(p, ...args) {
-  const child = spawn("python3", [helper, ...args], { env: { PATH: process.env.PATH, HOME: p.home } });
+  const child = pythonSpawn([helper, ...args], { env: homeEnv(p.home) });
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
   await new Promise((done) => child.on("close", done));
@@ -93,6 +94,8 @@ test("what went wrong, for the person", () => {
   assert.match(talkProblem({ ok: false, problem: "none" }), /no record/i);
   assert.match(talkProblem({ ok: false, problem: "odd", detail: "OSError" }), /could not be read \(OSError\)/);
   assert.match(talkProblem(new Error("python3 not found")), /python3/);
+  assert.match(talkProblem(new Error(NEEDS_PYTHON)), /This needs Python 3, which is not installed/);
+  assert.doesNotMatch(talkProblem(new Error(NEEDS_PYTHON)), /python3/);
 });
 test("a conversation shows only while its session is certain", () => {
   const said = { key: "codex:a", messages: [] };

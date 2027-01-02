@@ -1,14 +1,15 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, focused, panes, run, shared } from "herdr";
-import { C } from "./palette.js";
+import { agents, checking, focused, panes, run, shared } from "herdr";
+import { C, seriesOn } from "./palette.js";
 import { byUrgency, counts, dots, paneName, today } from "./model.js";
 import { dotMatrix, KIND, pillBar } from "./charts.js";
 import { todayLine } from "./stats-model.js";
 import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
-import { face } from "./avatar.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { cardHeader, lined, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 export const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
@@ -19,6 +20,7 @@ const metric = (value, unit, size = 38) => h_flex().items_end().gap(6)
 
 export class AgentsCard {
   constructor(cx) {
+    this.photos = new Redraws();
     this.commits = new Commits(cx);
     this.feed = usageFeed(cx, () => page() === "board");
   }
@@ -37,7 +39,7 @@ export class AgentsCard {
       .hover((s) => s.bg(C.soft)).on_click(() => openWorker(r))
       .accessibility_label([r.name, STATUS[r.status]?.[0], r.task].filter(Boolean).join(", "))
       .tooltip([r.name, r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
-      .child(r.address ?? r.terminal ? face(r.address ?? r.terminal, r, 48)
+      .child(r.address ?? r.terminal ? face(r.address ?? r.terminal, r, 48, { name: r.name })
         : h_flex().size(48).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(programIcon(r, 20, C.card)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).text_size(13).font_medium().truncate().child(r.name)).child(statusBadge(r.status)))
@@ -48,6 +50,7 @@ export class AgentsCard {
   render(cx) {
     const count = counts(everyone());
     const rows = byUrgency(crewRows());
+    this.photos.changed(photoSignature(rows.map((r) => photoOf(r.address ?? r.terminal))), cx, !checking());
     this.commits.watch(rows, cx);
     const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(rows.map((r) => this.row(r))));
     const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
@@ -59,7 +62,7 @@ export class AgentsCard {
       return body.child(v_flex().flex_1().min_h(120).items_center().justify_center().gap(10)
         .child(div().text_size(18).font_medium().child("No agents running"))
         .child(div().text_size(13).text_color(C.label).child("Start one and its status shows up here."))
-        .child(pill("agents-new", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker })))
+        .child(pill("agents-new", "New worker", { bg: C.charcoal, fg: C.card, hover: C.primaryHover, icon: "plus", onClick: newWorker })))
         .when(rows.length > 0, (el) => el.child(list.flex_1()));
     }
     return body.child(div().id("agents-active").flex_none().px(6).pt(6).pb(10).tooltip("Agents that work now, of all agents").child(metric(count.working, `of ${count.total} ${count.total === 1 ? "agent" : "agents"}`)))
@@ -97,13 +100,16 @@ export class ActivityCard extends Sized {
 }
 
 export class TerminalHead {
-  render() {
+  constructor() { this.photos = new Redraws(); }
+
+  render(cx) {
     const agent = agents().find((a) => a.address === focused()?.agent);
-    const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.card);
+    this.photos.changed(photoSignature([photoOf(agent?.address)]), cx, !checking());
+    const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.onChrome);
     if (!agent) {
       const left = panes().find((p) => p.terminal === focused()?.agent); // the shell of an agent that ended
       return row.child(div().flex_1().min_w(0).child(cardHeader(paneName(left) ?? "No agent running", "terminal", { dark: true })))
-        .child(pill("terminal-new", "New worker", { bg: C.charcoalRaised, fg: C.card, hover: "#444448", icon: "plus", onClick: newWorker }));
+        .child(pill("terminal-new", "New worker", { bg: C.chromeRaised, fg: C.onChrome, hover: C.chromeHover, icon: "plus", onClick: newWorker }));
     }
     const [label, color] = STATUS[agent.status];
     const known = crewRows().find((r) => r.address === agent.address);
@@ -113,12 +119,12 @@ export class TerminalHead {
       run("agent.focus", { terminal: agent.address });
     };
     return row
-      .child(face(agent.address, agent.program, 40))
+      .child(face(agent.address, agent.program, 40, { name, agent: agent.program?.name }))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(known?.task ?? agent.space_name))
-      .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))
-      .child(h_flex().id("open-work").size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoalRaised)
+      .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(seriesOn(color, C.chrome))).child(label))
+      .child(h_flex().id("open-work").size(32).flex_none().items_center().justify_center().rounded_full().bg(C.chromeRaised)
         .cursor_pointer().hover((s) => s.bg("#444448")).tooltip("Open full size").accessibility_label("Open full size")
-        .on_click(open).child(icon("arrow", 16, C.card)));
+        .on_click(open).child(icon("arrow", 16, C.onChrome)));
   }
 }

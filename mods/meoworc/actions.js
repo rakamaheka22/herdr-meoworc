@@ -7,7 +7,8 @@ const CHANGED = "This card changed just now. Look again before you choose.";
 
 const ONWAY = 60_000; // ms in which a text may still be on its way
 
-const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`; // Git Bash's single quotes
+const psQuoted = (text) => `'${text.replaceAll("'", "''")}'`; // PowerShell's single quotes
 
 function firstMessage(worker, folder, card) {
   const report = `sh ${quoted(`${folder}/report.sh`)}`;
@@ -30,6 +31,36 @@ ${report} <<'REPORT'
 ${worker.name}: what you need
 REPORT
 Then wait. Do not write in ${folder} yourself${worker.writes ? ", except for that report" : ""}.`;
+}
+
+/** The same brief on Windows, where agents run in Git Bash or in PowerShell (Git for Windows' sh is not on PATH).
+ *  Free text goes through a file there. `windows`: { sh }, the shell that was found. */
+function firstMessageWindows(worker, folder, card, sh) {
+  const report = `${folder}/report.sh`, progress = `${folder}/progress.sh`;
+  return `${worker.task}
+
+Before you start, read these if they exist:
+- ${folder}/Projects/${worker.name}.md (this project)
+- ${folder}/Preferences.md (how the person likes to work)
+
+Split your task into steps, and show the person how far you are. Each task you give to a sub-agent is a step
+too. Run this at the start with 0, after each step, and again when the number of steps changes. More work later is counted anew:
+  Git Bash: sh ${quoted(progress)} <steps done> <steps in all>
+  PowerShell: & ${psQuoted(sh)} ${psQuoted(progress)} <steps done> <steps in all>
+
+You work for a coordinator. When all of your task is finished, tell it with:
+  Git Bash: sh ${quoted(report)} done ${quoted(card.name)} ${card.workers.length} <<'REPORT'
+${worker.name}: what you did and how you checked it
+REPORT
+  PowerShell: write your report in a file of its own, such as report.txt in your project folder (where your shell starts), then run:
+  & ${psQuoted(sh)} ${psQuoted(report)} done ${psQuoted(card.name)} ${card.workers.length} --file 'report.txt'
+When something stops you, or you need a decision you should not make alone, ask it with:
+  Git Bash: sh ${quoted(report)} <<'REPORT'
+${worker.name}: what you need
+REPORT
+  PowerShell: write your question in a file of its own, such as report.txt in your project folder (where your shell starts), then run:
+  & ${psQuoted(sh)} ${psQuoted(report)} --file 'report.txt'
+Then wait. Do not write in ${folder} yourself.`;
 }
 
 /** Names a card so the coordinator knows whom to tell and where to read it again. */
@@ -125,12 +156,14 @@ export function makeActions(io) {
       check(); // again, and with nothing awaited before the places are taken: another plan may have started
       const release = io.reserve(card.workers.length);
       const opened = [], failed = [];
+      const windows = typeof io.windows === "function" ? await io.windows() : (io.windows ?? null);
       let reason = "", marked;
       try {
         await close(shown, (t) => (marked = withStarted(t, io.now())));
         for (const [i, w] of card.workers.entries()) {
           try {
-            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: argv[i], task: firstMessage(w, io.folder, card), focus: false }, release);
+            const task = windows ? firstMessageWindows(w, io.folder, card, windows.sh) : firstMessage(w, io.folder, card);
+            const terminal = await io.newTab({ name: w.name, folder: w.folder, argv: argv[i], task, focus: false }, release);
             opened.push(`${w.name} (${terminal})`);
           } catch (e) { failed.push(w.name); reason ||= e.message; }
         }

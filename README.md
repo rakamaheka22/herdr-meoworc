@@ -48,13 +48,15 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
 | OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |
-| `python3` | optional: Statistics, conversations, Jira and Slack |
+| `python3` | optional: Statistics, conversations, Jira and Slack (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
 | [`uv`](https://docs.astral.sh/uv/) (`uvx`) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) | optional: Jira and Confluence (chosen in Setup) |
 | A Slack user token | optional: Slack (chosen in Setup) |
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |
 | An Obsidian vault, or any folder | optional: C.A.T's notes and the Inbox; the default is `~/Meoworc` |
 
-Made and tested on macOS. It may work on Linux, but the layout does not draw window buttons there yet. Windows is not supported yet.
+Made and tested on macOS. It may work on Linux, and the layout draws its own window buttons there now.
+
+**Windows (beta)** needs [Git for Windows](https://git-scm.com/download/win), and Python 3 for Statistics, conversations, Jira and Slack. Run the commands below in Git Bash. The automatic tests run on GitHub's Windows runner (Windows Server), not on a Windows 10 or 11 desktop: the mod, its scripts, the installer and the rights of the key files. It has not been tried in a real Herdr window on Windows 10 or 11 yet. Herdr's WSL mode, network folders (`\\server\...`) and Windows on ARM are not supported yet.
 
 ## Installation
 
@@ -64,7 +66,7 @@ Made and tested on macOS. It may work on Linux, but the layout does not draw win
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/rakamaheka22/herdr-meoworc
 ```
 
-**Or by hand:**
+**Or by hand** (on Windows, in Git Bash):
 
 ```sh
 git clone https://github.com/rakamaheka22/herdr-meoworc.git
@@ -73,7 +75,7 @@ sh install.sh
 herdr-app do layout.switch '{"name":"meoworc"}'
 ```
 
-**For agents:** clone the repository into a folder that stays, and install with `sh install.sh` instead of copying the files, because updating and uninstalling only work for a copy that the script made. Then run:
+**For agents:** clone the repository into a folder that stays, and install with `sh install.sh` instead of copying the files, because updating and uninstalling only work for a copy that the script made. On Windows, run it in Git for Windows' Git Bash, after installing Git for Windows and, where needed, Python 3. Then run:
 
 ```sh
 herdr-app check ~/.config/herdr-app/mods/meoworc
@@ -82,7 +84,7 @@ herdr-app do layout.switch '{"name":"meoworc"}'
 
 Before installing, tell the person what the mod does: it runs programs, reads the records of coding agents, and reaches GitHub, Jira and Slack when they are set up. Never ask for or type tokens: the person enters those in Setup.
 
-**Set up** happens in the app. The setup opens by itself the first time, and again from **Setup** in the sidebar:
+**Set up** happens in the app. The setup opens by itself the first time, and again from the **Setup** icon button in the sidebar's footer card:
 
 1. **Folder:** `~/Meoworc` by default, or a new folder in one of your Obsidian vaults or another folder you choose.
 2. **Agents:** C.A.T and the workers use any agent that Herdr knows and that is installed. Claude Code keeps today's limits for C.A.T; in another agent those limits are only instructions, and it follows your own permission settings for it.

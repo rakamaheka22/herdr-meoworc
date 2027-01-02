@@ -10,7 +10,7 @@ opens for each project in the plan. Workers use OpenCode by default unless you a
 as Claude Code, Codex or Antigravity: any agent that Herdr knows and that is installed works, and one plan
 can mix them. Workers report back to it, and it puts what only you can decide into the Inbox.
 
-The setup opens by itself the first time, and again from **Setup** in the sidebar. It asks where the notes
+The setup opens by itself the first time, and again from the **Setup** icon button in the footer card of the sidebar. It asks where the notes
 go: `~/Meoworc` unless you pick a vault or another folder. (Earlier versions used a vault and `AI Harness`;
 a folder that is already set up is shown as the current one and is never moved or renamed.) The folder holds:
 
@@ -82,7 +82,9 @@ also needs `uvx` (`uv`).
 
 **Where the keys are kept.** A key of its own is kept in `~/.config/meoworc` (`XDG_CONFIG_HOME` is respected):
 `jira.json` holds `{ "url", "username", "token" }`, and `slack.json` is `slack-watch`'s config with `"token"` added.
-The folder can be read only by you (0700) and so can the files (0600). **They are plain text**, like the other
+The folder can be read only by you (0700) and so can the files (0600); on Windows they get rights for you only
+(with SYSTEM and Administrators, as Windows expects) with `icacls`, and the rights are read back: when they cannot be
+confirmed, the file is removed and its rights are said. **They are plain text**, like the other
 settings on this computer: programs running as you can read them. A key is never put in a command line, printed in an
 output, error or notice, or written to Herdr's `shared.json` or your notes. On Test or Finish, it is written to a draft
 file beside the saved one; No, Cancel, closing the dialog, quitting or reloading removes it, and at the next start
@@ -134,12 +136,15 @@ Slack, check that its rules allow this.
   could read the same keys or settings.
 - For a ticket, the coordinator finds the folder by the line `Jira: ABC` in the project's note. It asks you the first time.
 
-**When one is off.** Jira off hides the Sprint card on the Board, the Jira filter in the Inbox, the Jira side of Issues
+**When one is off.** Jira off hides the Sprint card on the Board (the Inbox and reviews card takes its place) and the Jira filter in the Inbox, the Jira side of Issues
 and the Confluence page under Investigate; Slack off hides the Slack and Watched filters in the Inbox. With both off,
 To send hides too unless an unanswered comment or reply card is in the Inbox. Their loads stop, and a list loaded before does not count in
 badges or notices. Cards already in the Inbox stay, say that the service is off, and cannot be sent. Turning one on
 shows everything again without a restart. No keeps the saved key, so Yes works again later; **Remove** in Setup deletes
 it. Uninstalling removes these files too with the default `HERDR_APP_HOME`, and says where they are otherwise.
+
+With No chosen, each step can open a new public issue on GitHub with what you use instead, followed by the version
+of Meoworc and your system; nothing is sent until you submit it there, and what you write is kept only in the dialog.
 
 ## Tasks: the last conversation
 
@@ -199,5 +204,42 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - A terminal shows as plain until its program reports a status. Every terminal has an avatar.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
+- **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
+  menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
+- **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime and Second replaces
+  lavender, with six swatches each, a hex box and a live example; Back to the original colours, Cancel and Save.
+- **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
+  folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
+  folded state is kept across restarts. **New space** (beside **New worker**) opens Herdr's folder picker and starts a space in
+  that folder on this computer; Cancel makes nothing.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
-- Made and tested on macOS. On Linux and Windows the layout does not draw window buttons yet.
+- Made and tested on macOS. On Linux and Windows the top bar draws the window's minimize, maximize and close buttons.
+
+## On Windows (beta)
+
+Meoworc is meant for Windows 10 and 11 with [Git for Windows](https://git-scm.com/download/win): its `sh.exe` runs the
+scripts, and Claude Code's Bash tool runs in Git Bash when Git for Windows is installed (without it, Claude Code uses
+its PowerShell tool). Python 3 from python.org or `winget install Python.Python.3` is needed for Statistics,
+conversations, Jira and Slack. The automatic tests run on GitHub's Windows runner (Windows Server), not on a Windows
+10 or 11 desktop; it has not been tried in a real Herdr window on Windows 10 or 11 yet.
+
+- **Keys:** `~/.config/meoworc` and the files in it get rights for you only, with SYSTEM and Administrators, as
+  Windows expects, with `icacls`. The rights are read back; a file whose rights cannot be confirmed is removed, and
+  Setup asks for the key again. The folder hands its rights down, so a draft that Herdr replaces stays private.
+  Numbers in `data/meoworc/usage` and the picked folder get the same folder rights.
+- **Briefs:** an agent's first message is the last word of its command, and on Windows that goes through PowerShell,
+  and through `cmd.exe` for an agent installed by npm. So the brief is saved in a private file under
+  `data/meoworc/picked` (removed after 7 days as picked entries are), and the agent gets one plain line that tells it
+  to read the file. An agent may ask you before it reads a file outside its project.
+- **Git Bash or PowerShell:** the brief gives both forms of each command. In PowerShell free text goes through a file
+  (`report.sh --file <path>`, `tell.sh <terminal> --file <path>`), and the scripts are run through Git for Windows'
+  `sh.exe` by its full path. `coordinator.md` says the same for C.A.T.
+- **Preview:** Chrome, Edge or Brave is looked for in its usual folder, and only the process whose command line holds
+  the preview's own profile is ended. The list of running dev servers stays empty (it needs `lsof`): type the address.
+  If the browser cannot be started, the panel says `The preview does not work on Windows yet.`
+- **Statistics and conversations:** they read what the agents wrote, at the places their makers document for
+  Windows: Claude Code in `%USERPROFILE%\.claude` (or `CLAUDE_CONFIG_DIR`), Codex in `%USERPROFILE%\.codex` (or
+  `CODEX_HOME`), and OpenCode's `opencode.db` in `%USERPROFILE%\.local\share\opencode` (or `XDG_DATA_HOME`;
+  `OPENCODE_DB` for the file itself).
+- **Not supported yet:** Herdr's WSL mode (Setup says so once), network folders such as `\\server\share`, and
+  Windows on ARM. A plan's network folder and a network vault are refused with a sentence.

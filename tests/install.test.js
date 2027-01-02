@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sh, slashed } from "./helpers.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const MARKER = "mods/meoworc/.installed-by-meoworc";
@@ -19,14 +19,13 @@ function herdrHome() {
 // Every run gets a temporary HOME and XDG_CONFIG_HOME, so nothing ever looks at the person's own config.
 const sandboxFor = () => mkdtempSync(join(tmpdir(), "bento home "));
 const runEnv = (home, args = [], source = repo, sandbox = sandboxFor(), env = {}) =>
-  spawnSync("sh", [join(source, "install.sh"), ...args], {
-    encoding: "utf8",
+  sh([join(source, "install.sh"), ...args], {
     env: { ...process.env, HOME: sandbox, XDG_CONFIG_HOME: join(sandbox, ".config"), ...(home === undefined ? {} : { HERDR_APP_HOME: home }), ...env },
   });
 const run = (home, args = [], source = repo) => runEnv(home, args, source);
 const tree = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory())
   .map((e) => { const p = join(e.parentPath, e.name); return `${p.slice(dir.length + 1)}:${readFileSync(p, "base64")}`; }).sort();
-const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line);
+const mine = (line) => /^(mods\/meoworc(-screen)?\/|layouts\/meoworc\.)/.test(line.replaceAll("\\", "/"));
 
 test("installs the mod and layout and nothing else", () => {
   const home = herdrHome(), before = tree(home);
@@ -114,9 +113,11 @@ test("uninstall removes everything it installed and leaves other files", () => {
 test("the coordinator's files arrive, and uninstall leaves the notes in the vault", () => {
   const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/meoworc");
   mkdirSync(vault);
-  assert.equal(run(home).status, 0);
+  const installed = run(home);
+  assert.equal(installed.status, 0, installed.stderr);
   for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
-  assert.equal(spawnSync("sh", [join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
+  const init = sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]);
+  assert.equal(init.status, 0, `harness.sh init exited ${init.status}: ${init.stderr || init.stdout}`);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
   const choice = JSON.stringify({ layout: "main", "meoworc.harness": { folder: join(vault, "AI Harness") } });
   writeFileSync(join(home, "shared.json"), choice);
@@ -247,7 +248,7 @@ test("uninstall with another HERDR_APP_HOME leaves the keys and says where; inst
   const r = runEnv(home, ["--uninstall"], repo, sandbox);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(dir).sort(), ["jira.json", "slack.json"]); // another app home: the keys stay
-  assert.ok(r.stdout.includes(dir), r.stdout); // says where they are
+  assert.ok(r.stdout.includes(slashed(dir)), r.stdout); // says where they are
   assert.match(r.stdout, /keys/i);
 });
 

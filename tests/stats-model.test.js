@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { readFileSync } from "node:fs";
 import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/meoworc/stats-model.js";
 
@@ -125,6 +126,8 @@ test("every problem has a sentence", () => {
   assert.match(usageProblem({ ok: false, problem: "time" }), /too long/);
   assert.match(usageProblem({ ok: false, problem: "odd", detail: "PermissionError" }), /could not be counted \(PermissionError\)/);
   assert.match(usageProblem(new Error("No such file or directory (os error 2)")), /python3/);
+  assert.match(usageProblem(new Error(NEEDS_PYTHON)), /This needs Python 3, which is not installed/);
+  assert.doesNotMatch(usageProblem(new Error(NEEDS_PYTHON)), /python3/);
   assert.match(usageProblem(new Error("Unexpected end of JSON input")), /python3/);
   assert.match(usageProblem(new Error("timed out")), /too long/);
   assert.doesNotMatch(usageProblem({ ok: false, problem: "odd", detail: "a\nb" }), /\n/);

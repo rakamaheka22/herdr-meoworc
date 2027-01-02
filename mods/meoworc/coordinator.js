@@ -6,6 +6,7 @@ import { mailStep, openStep } from "./model.js";
 import { openSetup } from "./setup.js";
 import { LEAD } from "./names.js";
 import { showPage } from "./ui.js";
+import { windowsTools } from "./platform.js";
 
 /** The running coordinator as an agent, or null. */
 export const coordinator = () => agents().find((a) => a.address === harness()?.coordinator) ?? null;
@@ -59,7 +60,7 @@ async function start(h, again, lead, known) {
   // Another agent than the last one starts fresh: the old conversation is not its own.
   const met = h.met || h.talked;
   if (h.agent !== lead.key) save({ agent: lead.key, talked: false, seen: false, met });
-  const { argv, task } = leadTab({ agent: { key: agent.key, run: agent.run }, again, instructions: `${appHome()}/mods/meoworc/coordinator.md`, programs, waiting: (await unread(h.folder)).length > 0 });
+  const { argv, task } = leadTab({ agent: { key: agent.key, run: agent.run }, again, instructions: `${appHome()}/mods/meoworc/coordinator.md`, programs, waiting: (await unread(h.folder)).length > 0, windows: windowsTools() });
   const tab = { name: LEAD, folder: h.folder, argv, ...(task ? { task } : {}) };
   showPage("work");
   await saveCoordinator(await newLocalTab(tab));

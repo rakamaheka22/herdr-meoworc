@@ -216,8 +216,10 @@ export function shortcut(keys, mac) {
 
 export function shortFolder(cwd, home) {
   if (!cwd) return "";
-  if (cwd === home) return "~";
-  return cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
+  // On Windows Herdr's home may hold backslashes while folders have forward slashes; elsewhere this changes nothing.
+  const c = String(cwd).replaceAll("\\", "/"), h = String(home ?? "").replaceAll("\\", "/");
+  if (c === h) return "~";
+  return c.startsWith(h + "/") ? "~" + c.slice(h.length) : cwd;
 }
 
 /** "dark" or "light": which text colour contrasts more with #rrggbb. */
@@ -268,6 +270,43 @@ export function openStep({ h, program, running, saved, known }) {
 }
 
 /** The rows below the menu: the coordinator has its own place above, and its space may hold nothing else. */
+/** The folded space ids that are still there: saved ids that exist now, in order and once each.
+ *  Nothing saved yet means every space is open. */
+export function foldedIds(saved, spaces) {
+  const there = new Set((spaces ?? []).map((s) => s.id));
+  const out = [];
+  if (!Array.isArray(saved)) return out;
+  for (const id of saved) if (there.has(id) && !out.includes(id)) out.push(id);
+  return out;
+}
+
+/** The rows the sidebar shows: a folded space keeps its heading and its rows are left out. */
+export function visibleRows(rows, folded = []) {
+  const hidden = new Set(folded), out = [];
+  let left = null;
+  for (const r of rows) {
+    if (r.kind === "space") { left = hidden.has(r.id) ? r.id : null; out.push(r); continue; }
+    if (r.kind === "machine") { left = null; out.push(r); continue; }
+    if (left === null) out.push(r);
+  }
+  return out;
+}
+
+/** What each space's heading can say while folded: its workers, one needing you, one open on Work. */
+export function spaceCounts(rows) {
+  const out = new Map();
+  let at = null;
+  for (const r of rows) {
+    if (r.kind === "space") { at = r.id; out.set(at, { workers: 0, needs: false, open: false }); continue; }
+    if (r.kind === "machine" || at === null) { at = null; continue; }
+    const c = out.get(at);
+    c.workers++;
+    if (r.status === "blocked") c.needs = true;
+    if (r.active === true) c.open = true;
+  }
+  return out;
+}
+
 export function withoutLead(rows, address) {
   const at = address ? rows.findIndex((r) => r.address === address) : -1;
   if (at < 0) return rows;

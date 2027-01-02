@@ -111,7 +111,7 @@ export class IssuesPage extends Sized {
     if (choice.gone && open) choice.item = open;
     const both = h_flex().p(3).mr(6).gap(2).rounded_full().bg(C.card).children(Object.values(this.sources).map((s) => {
       const on = s === at;
-      return h_flex().id(`source-${s.name}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card).text_size(13).font_medium()
+      return h_flex().id(`source-${s.name}`).h(28).px(12).items_center().rounded_full().bg(on ? C.main : C.card).text_color(on ? C.mainInk : C.charcoal).text_size(13).font_medium()
         .cursor_pointer().accessibility_label(s.label).on_click((_e, cx) => this.show(s.name, cx)).child(s.label);
     }));
     return this.measure(v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle))

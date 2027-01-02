@@ -12,7 +12,7 @@ Prints JSON. A token is never printed, kept in an argument or left readable by o
 """
 import json, os, re, shutil, sys, tempfile, time
 sys.dont_write_bytecode = True  # Herdr reloads the mod when a file appears in it
-from outside import CONFIG, Problem, merge, private, run
+from outside import CONFIG, Problem, folder_private, merge, private, private_ok, run
 
 FOLDER = os.path.join(CONFIG, "meoworc")
 SERVICES = ("jira", "slack")
@@ -29,10 +29,9 @@ def draft_path(service):
 def make_folder():
     try:
         os.makedirs(FOLDER, exist_ok=True)
-        if os.stat(FOLDER).st_mode & 0o777 != 0o700:
-            os.chmod(FOLDER, 0o700)
     except OSError:
         raise Problem("private")
+    folder_private(FOLDER)
 
 
 URL = re.compile(r"https://[a-z0-9.-]+(:\d+)?(/[^\s@]*)?", re.I)
@@ -94,15 +93,19 @@ def keywords(c):
 
 
 def status_json():
-    """Only where a source is, never what is in it. A broken source is still named."""
+    """Only where a source is, never what is in it. A broken source is still named.
+    `rights` says, for an own file, whether only the person can read it right now (read only, nothing changed)."""
+    jira_rights = slack_rights = None
     if os.path.exists(saved_path("jira")):
         jira = "own"
+        jira_rights = private_ok(saved_path("jira"))
     else:
         jira = opencode_jira()
 
     words = False
     if os.path.exists(saved_path("slack")):
         slack = "own"
+        slack_rights = private_ok(saved_path("slack"))
         try:
             with open(saved_path("slack"), encoding="utf-8") as f:
                 words = keywords(json.load(f))
@@ -117,7 +120,7 @@ def status_json():
             words = False
     else:
         slack = None
-    return {"jira": jira, "slack": slack, "words": words, "tools": {"uvx": shutil.which("uvx") is not None}}
+    return {"jira": jira, "slack": slack, "rights": {"jira": jira_rights, "slack": slack_rights}, "words": words, "tools": {"uvx": shutil.which("uvx") is not None}}
 
 
 def make_draft(service):
@@ -128,7 +131,7 @@ def make_draft(service):
             os.remove(path)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.close(fd)
-        os.chmod(path, 0o600)
+        private(path)
     except OSError:
         raise Problem("private")
     return {"path": path}
@@ -166,7 +169,7 @@ def keep(service):
         fd, tmp = tempfile.mkstemp(dir=FOLDER, prefix=".tmp-")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(merged, f)
-        os.chmod(tmp, 0o600)
+        private(tmp)
         os.replace(tmp, saved)
         tmp = None
     except OSError:

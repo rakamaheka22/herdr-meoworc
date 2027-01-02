@@ -84,7 +84,10 @@ const SAYS = {
 
 /** What went wrong, in a sentence for the person, or null. */
 export function slackProblem(a) {
-  if (a instanceof Error) return /not found|no such file|os error 2/i.test(a.message) ? "Slack needs python3, which is not installed." : `Slack could not be read: ${a.message.split("\n")[0].slice(0, 200)}`;
+  if (a instanceof Error) {
+    if (/Python 3 is not installed/i.test(a.message)) return "Slack needs Python 3 for Windows, which is not installed. Get it from https://www.python.org/downloads/windows/.";
+    return /not found|no such file|os error 2/i.test(a.message) ? "Slack needs python3, which is not installed." : `Slack could not be read: ${a.message.split("\n")[0].slice(0, 200)}`;
+  }
   if (!a?.problem) return a?.ok ? null : "Slack could not be read: it gave no answer.";
   if (a.problem === "token" && a.detail === "own") return "Slack's saved key has no token. Add one in Setup.";
   if (a.problem === "auth" && a.detail === "own") return "Slack refused the saved token. It may have been replaced.";

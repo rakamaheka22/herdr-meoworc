@@ -1,8 +1,18 @@
 #!/bin/sh
 # report.sh [text]: a worker's report to the coordinator; without text it reads it from standard input.
 # report.sh done <card> <workers>: the same, and notes that this worker finished its part of the plan on that card.
+# --file <path>: reads the text from a file instead of an argument (PowerShell has no heredoc or <); the file is left as it is.
 # The report is saved first. The coordinator is then only told to look, so nothing is lost or doubled.
+# Git Bash's pwd says /c/...; a folder we print or store is C:/... there. Elsewhere nothing changes.
+full_path() {
+  case $1 in /[A-Za-z] | /[A-Za-z]/*) ;; *) printf '%s\n' "$1"; return ;; esac
+  case $(uname -s 2> /dev/null) in MINGW* | MSYS* | CYGWIN*) ;; *) printf '%s\n' "$1"; return ;; esac
+  letter=$(printf %s "${1#/}" | cut -c1 | tr 'a-z' 'A-Z')
+  rest=${1#/?}
+  if [ -n "$rest" ]; then printf '%s:%s\n' "$letter" "$rest"; else printf '%s:/\n' "$letter"; fi
+}
 dir=$(cd "$(dirname "$0")" && pwd) || exit 1
+dir=$(full_path "$dir")
 card= workers=
 if [ "${1:-}" = done ] && [ $# -ge 2 ]; then
   card=$2 workers=${3:-1}
@@ -10,9 +20,16 @@ if [ "${1:-}" = done ] && [ $# -ge 2 ]; then
 '*) card=/ ;; esac
   case $workers in '' | *[!0-9]* | ???*) workers=0 ;; esac
   { [ "$workers" -gt 0 ] && { [ -f "$dir/Inbox/$card" ] || [ -f "$dir/Inbox/Archive/$card" ]; }; } || { echo "There is no such plan. Report without \"done\" instead." >&2; exit 2; }
-  shift $#
+  # --file may follow; any other extra words are ignored as before (they never became the report).
+  if [ "${4:-}" = --file ] && [ $# -ge 5 ]; then shift 3; else shift $#; fi
 fi
-if [ $# -ge 1 ]; then text=$1; elif [ -t 0 ]; then text=; else text=$(cat); fi
+file=
+if [ "${1:-}" = --file ]; then
+  [ $# -eq 2 ] || { echo "Use: report.sh --file <path>" >&2; exit 2; }
+  file=$2
+  [ -f "$file" ] || { echo "There is no file at $file." >&2; exit 2; }
+  text=$(cat "$file")
+elif [ $# -ge 1 ]; then text=$1; elif [ -t 0 ]; then text=; else text=$(cat); fi
 [ -n "$(printf %s "$text" | tr -d '[:space:]')" ] || { echo "Say what happened: report.sh \"web: tests pass\"" >&2; exit 2; }
 at=$(date +%s) n=1
 # Numbered, so reports of one second stay in order; -C never writes over another worker's.

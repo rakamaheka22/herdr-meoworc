@@ -1,11 +1,12 @@
 // The only file that runs usage.py, which counts what the coding agents recorded on this computer.
-import { agents, appHome, exec, panes, readTextFile, terminals } from "herdr";
+import { agents, appHome, panes, readTextFile, terminals } from "herdr";
 import { crewRows } from "./crew.js";
 import { Feed } from "./feed.js";
 import { harness } from "./harness.js";
 import { readPrices, usageProblem } from "./stats-model.js";
+import { runPython, slash } from "./platform.js";
 
-const folder = () => `${appHome()}/data/meoworc/usage`;
+const folder = () => slash(`${appHome()}/data/meoworc/usage`);
 
 async function load() {
   const [shipped, own] = await Promise.all([readTextFile(`${appHome()}/mods/meoworc/prices.json`), readTextFile(`${appHome()}/meoworc-prices.json`)]);
@@ -13,7 +14,7 @@ async function load() {
   let data;
   try {
     const at = harness()?.folder;
-    data = JSON.parse((await exec("python3", [`${appHome()}/mods/meoworc/usage.py`, "load", folder(), ...(at ? [at] : [])], { timeout: 50_000 })).stdout);
+    data = JSON.parse((await runPython([slash(`${appHome()}/mods/meoworc/usage.py`), "load", folder(), ...(at ? [at] : [])], { timeout: 50_000 })).stdout);
   } catch (e) {
     data = e instanceof Error ? e : new Error(String(e));
   }

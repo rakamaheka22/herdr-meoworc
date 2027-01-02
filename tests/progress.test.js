@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { BASE_PATH, sh as runSh } from "./helpers.mjs";
 import { progressWords, readProgress } from "../mods/meoworc/progress-model.js";
 
 const mod = (f) => fileURLToPath(new URL(`../mods/meoworc/${f}`, import.meta.url));
@@ -14,7 +14,7 @@ function folder() {
   mkdirSync(join(dir, "Inbox/Reports"), { recursive: true });
   return dir;
 }
-const sh = (dir, id, file, ...args) => spawnSync("sh", [join(dir, file), ...args], { encoding: "utf8", input: "web: done", env: { PATH: "/usr/bin:/bin", ...(id && { HC_TERMINAL_ID: id }) } });
+const sh = (dir, id, file, ...args) => runSh([join(dir, file), ...args], { input: "web: done", env: { PATH: BASE_PATH, ...(id && { HC_TERMINAL_ID: id }) } });
 const read = (dir) => readProgress(readFileSync(join(dir, ".progress"), "utf8"), Date.now());
 
 test("a worker says how far it is, and the last word counts", () => {

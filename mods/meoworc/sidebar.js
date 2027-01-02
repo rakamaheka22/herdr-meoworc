@@ -1,12 +1,12 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { openOverlay, run, window } from "herdr";
-import { C } from "./palette.js";
-import { counts, withoutLead } from "./model.js";
-import { inboxItems } from "./cards-model.js";
+import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
+import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
+import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
+import { inboxWaiting } from "./board-todo-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
 import { Cards } from "./harness.js";
-import { Feed } from "./feed.js";
 import { github } from "./github.js";
 import { readWaiting, WAITING } from "./github-model.js";
 import { newTickets, ticketNews } from "./jira.js";
@@ -16,10 +16,13 @@ import { mentions, messages } from "./slack.js";
 import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
-import { face } from "./avatar.js";
+import { coordinatorPicture, face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
+import { SharedView, sharedFeed } from "./shared-feed.js";
 
 const FACE = 48;
+const FOLDED = "meoworc.folded"; // space ids folded in the sidebar, kept across restarts
 
 /** The person can hide it, so nothing else may depend on it: see watch.js. */
 export class Sidebar {
@@ -27,27 +30,109 @@ export class Sidebar {
     this.commits = new Commits(cx);
     this.progress = new Progress(cx);
     this.cards = new Cards(cx);
-    this.reviews = new Feed(cx, github(() => WAITING, readWaiting));
-    this.tickets = new Feed(cx, ticketNews, () => true, () => jiraOn());
-    this.slack = new Feed(cx, messages, () => true, () => slackOn());
+    // The lists are shared with the pages and the Board's cards, so each is loaded once.
+    this.reviews = new SharedView(cx, sharedFeed("waiting", github(() => WAITING, readWaiting)));
+    this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
+    this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
+    this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
+    this.photos = new Redraws(); // redraw briefly when the pictures shown change (start, new worker, unfolded space)
   }
 
-  row(r) {
+  /** The folded space ids now: the ones still there, in order. An id missing from the list for a moment
+   *  (while spaces reload) keeps its fold; only after a few seconds is it dropped and the list saved.
+   *  Herdr's first render, while starting, may have no spaces yet: then nothing is cleaned. */
+  foldedNow() {
+    const all = spaces(), saved = shared(FOLDED);
+    if (!Array.isArray(saved) || all.length === 0) return foldedIds(saved, all);
+    const now = Date.now(), there = new Set(all.map((s) => s.id));
+    const missing = {};
+    let dropped = false;
+    for (const id of saved) {
+      if (there.has(id)) continue;
+      const since = this.missingSince[id] ?? now;
+      if (now - since > 4000) { dropped = true; continue; }
+      missing[id] = since;
+    }
+    this.missingSince = missing;
+    const list = foldedIds(saved, all); // unique, in order, only those there
+    if (!dropped) {
+      // Keep the ids that are missing for a moment too (in their saved order).
+      const out = [];
+      for (const id of saved) if (!out.includes(id) && (there.has(id) || id in missing)) out.push(id);
+      return out;
+    }
+    const young = saved.filter((id) => !there.has(id) && id in missing);
+    const out = [...list];
+    for (const id of young) if (!out.includes(id)) out.push(id);
+    if (out.length !== saved.length) setShared(FOLDED, out);
+    return out;
+  }
+
+  /** Folds an open space's workers under its heading, or opens them again. A space that is missing for a
+   *  moment keeps its fold, as in foldedNow(). */
+  toggleSpace(id, cx) {
+    cx.stop_propagation();
+    const now = this.foldedNow();
+    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+    setShared(FOLDED, next);
+    cx.notify();
+  }
+
+  /** Opens the Colours dialog (part "colours" of this mod). */
+  openColours() {
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+  }
+
+  /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */
+  toggleDark(cx) {
+    cx.spawn(async (cx) => {
+      try { await setDarkPages(!darkPages()); this.lookError = ""; }
+      catch { this.lookError = LOOK_ERROR; }
+      cx.notify();
+    });
+  }
+
+  /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
+  async newSpace() {
+    let folder = null;
+    try { folder = await pickFolder({ prompt: "Use this folder" }); } catch { folder = null; }
+    if (!folder) return;
+    run("space.new", { folder, machine: "" });
+  }
+
+  row(r, summary, folded) {
     if (r.kind === "machine") {
-      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.muted).truncate().child(r.name);
+      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.chromeMuted).truncate().child(r.name);
     }
     const menu = (tab, target) => (_e, cx) => {
       cx.stop_propagation();
       openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab, target } });
     };
     if (r.kind === "space") {
-      return div().id(`space-${r.id}`).px(12).pt(10).pb(4).text_size(12).font_semibold().text_color(C.muted).truncate()
-        .on_mouse_down("right", menu("space", { id: r.id })).child(r.name);
+      const shut = (folded ?? []).includes(r.id);
+      const sum = summary?.get(r.id) ?? { workers: 0, needs: false, open: false };
+      const count = `${sum.workers} ${sum.workers === 1 ? "worker" : "workers"}`;
+      const label = shut
+        ? `Space ${r.name}, folded, ${count}${sum.needs ? ", needs you" : ""}${sum.open ? ", open inside" : ""}. Open it.`
+        : `Space ${r.name}. Fold it.`;
+      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(12).pt(10).pb(4).cursor_pointer()
+        .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
+        .on_mouse_down("right", menu("space", { id: r.id }))
+        .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+          .on_click((_e, cx) => this.toggleSpace(r.id, cx))
+          .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-")))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
+        .when(shut, (el) => el
+          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
+            .text_size(10.5).font_semibold().text_color(C.chromeIdle).child(String(sum.workers)))
+          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(seriesOn(C.main, C.chrome)).accessibility_label("Needs you")))
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
-    const ink = shown ? C.charcoal : C.card;
-    const quiet = shown ? C.label : C.muted;
+    const ink = shown ? C.chrome : C.onChrome;
+    const quiet = shown ? C.chromeLabel : (originalLook() ? C.chromeMuted : C.chromeIdle); // keeps 4.5:1 on the row's hover too
     const commit = this.commits.of(r);
     const far = this.progress.of(r);
     const meta = facts(r, far ? null : commit); // no room for both; the commit is in the tooltip too
@@ -56,14 +141,14 @@ export class Sidebar {
     const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
     const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
-      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown)] : [])));
+      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown, shown ? C.chrome : null)] : [])));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
-      .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
+      .when(shown, (el) => el.bg(C.onChrome)).when(!shown, (el) => el.hover((s) => s.bg(C.chromeRaised)))
       .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
-      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE))
+      .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE, { name: r.name }))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
@@ -73,8 +158,10 @@ export class Sidebar {
   }
 
   /** A line ends each worker but the last. The names of spaces and machines have none. */
-  list(rows) {
-    return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1 ? this.row(r) : lined([this.row(r), div()], C.charcoalRaised)[0]));
+  list(rows, summary, folded) {
+    return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1
+      ? this.row(r, summary, folded)
+      : lined([this.row(r, summary, folded), div()], C.chromeRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -82,12 +169,12 @@ export class Sidebar {
     const agent = coordinator();
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
-    const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
-      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
+    const fg = on ? C.chrome : C.onChrome;
+    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.onChrome : C.chrome).text_color(fg)
+      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.onChrome : C.chromeRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
-      .child(image("mods/meoworc/icons/avatars/cat.jpg").size(FACE).flex_none().rounded_full())
+      .child(coordinatorPicture(FACE))
       .child(div().flex_1().min_w(0).truncate().child(LEAD))
       .child(statusBadge(agent?.status, { dark: !on }));
   }
@@ -95,7 +182,7 @@ export class Sidebar {
   menu(name, label, waiting) {
     const on = page() === name;
     return pill(`page-${name}`, label, {
-      bg: on ? C.card : C.charcoal, fg: on ? C.charcoal : C.card, hover: on ? C.card : C.charcoalRaised,
+      bg: on ? C.onChrome : C.chrome, fg: on ? C.chrome : C.onChrome, hover: on ? C.onChrome : C.chromeRaised,
       icon: name, badge: waiting, height: 36, onClick: () => showPage(name),
     });
   }
@@ -104,39 +191,68 @@ export class Sidebar {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
-    return v_flex().flex_none().mx(4).mb(4).p(8).gap(12).rounded(22).bg(C.lime).text_color(C.charcoal)
+    // Hover keeps the icon readable for any own Main: a dark circle only when the ink is light, else the idle grey.
+    const hoverBg = originalLook() ? "#1E1E1E1f" : (contrast(C.mainInk, C.chromeRaised) >= 4.5 ? C.chromeRaised : C.chromeIdle);
+    const iconButton = (id, label, glyph, onClick) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+      .hover((s) => s.bg(hoverBg)).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.mainInk));
+    // Both buttons take equal width; the plus and the text sit centred as one group with the same left and
+    // right padding. The row lines up with the heading's left edge and the right icon's edge.
+    const action = (id, label, onClick) => h_flex().flex_1().min_w(0)
+      .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.chrome).text_color(C.onChrome)
+        .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.chromeRaised)).accessibility_label(label)
+        .on_mouse_down("left", stop).on_click(onClick)
+        .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.onChrome)))
+        .child(div().min_w(0).truncate().child(label)));
+    // The detail line is quieter; 1.1.1's 75% fade where that reads, else a mixed ink that still reaches 4.5:1.
+    const quietDetail = originalLook() ? div().min_w(0).truncate().text_size(12).opacity(0.75) : div().min_w(0).truncate().text_size(12).text_color(quietInkOn(C.main));
+    return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
-      .child(h_flex().pl(8).pt(6).items_start()
+      .child(h_flex().pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().child(text))
-          .child(div().text_size(12).opacity(0.75).child(detail)))
-        .child(h_flex().id("settings").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-          .hover((s) => s.bg("#1E1E1E1f")).tooltip("Settings").accessibility_label("Settings")
-          .on_click(() => run("app.settings")).child(icon("gear", 16, C.charcoal))))
-      .child(pill("setup", "Setup", { bg: C.card, fg: C.charcoal, hover: C.soft, onClick: openSetup }))
-      .child(pill("new-worker", "New worker", { bg: C.charcoal, fg: C.card, hover: C.charcoalRaised, icon: "plus", onClick: newWorker }));
+          .child(div().min_w(0).truncate().text_size(14.5).font_semibold().child(text))
+          .child(quietDetail.child(detail)))
+        .child(iconButton("settings", "Settings", "gear", () => run("app.settings")))
+        .child(iconButton("setup", "Setup", "setup", openSetup)))
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(action("new-worker", "New worker", newWorker))
+        .child(action("new-space", "New space", (_e, cx) => cx.spawn(async () => this.newSpace()))));
   }
 
   render(cx) {
+    applyLook(); // the palette reads dark_pages and the own colours now
+    const dark = darkPages();
     const rows = crewRows();
+    const shown = withoutLead(rows, coordinator()?.address);
+    const summary = spaceCounts(shown);
+    const folded = this.foldedNow();
+    const visible = visibleRows(shown, folded);
+    this.photos.changed(photoSignature(["cat", "logo", ...visible.filter((r) => r.kind !== "space" && r.kind !== "machine").map((r) => photoOf(r.address ?? r.terminal))]), cx, !checking());
     const count = counts(everyone());
     this.commits.watch(rows, cx);
     this.cards.watch(cx);
     const w = window();
     const waiting = {
       board: count.needs, pr: this.reviews.state.lists?.waiting ?? 0,
-      inbox: inboxItems(this.cards.list, everyone()).length + newTickets(this.tickets).length + mentions(this.slack).length,
+      inbox: inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).length,
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)
-      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
+      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
-        .child(div().text_size(18).font_semibold().text_color(C.card).child("meoworc.")))
+        .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))
+        .child(h_flex().id("look-colours").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Colours").tooltip("Colours")
+          .on_mouse_down("left", stop).on_click(() => this.openColours()).child(icon("palette", 16, C.onChrome)))
+        .child(h_flex().id("look-dark").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
+          .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)
+          .on_click((_e, cx) => this.toggleDark(cx)).child(icon(dark ? "sun" : "moon", 16, C.onChrome))))
+      .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(inkOnChrome(C.main)).child(this.lookError)))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(this.list(withoutLead(rows, coordinator()?.address))))
+        .on_mouse_down("left", stop).children(this.list(visible, summary, folded)))
       .child(this.footer(count));
   }
 }

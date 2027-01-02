@@ -1,11 +1,12 @@
 // The one ticket or thread the person picked, saved where the agents can read it.
-import { appHome, exec, readTextFile, writeTextFile } from "herdr";
+import { appHome, readTextFile, writeTextFile } from "herdr";
+import { runShell, slash } from "./platform.js";
 
-export const pickedFolder = () => `${appHome()}/data/meoworc/picked`;
+export const pickedFolder = () => slash(`${appHome()}/data/meoworc/picked`);
 
 /** Makes the folder and removes entries older than 7 days. */
 export async function tidyPicked() {
-  const r = await exec("sh", [`${appHome()}/mods/meoworc/harness.sh`, "tidy", pickedFolder()], { timeout: 10_000 });
+  const r = await runShell([slash(`${appHome()}/mods/meoworc/harness.sh`), "tidy", pickedFolder()], { timeout: 10_000 });
   if (r.code !== 0) throw new Error(r.stderr.trim() || "The entry could not be saved.");
 }
 

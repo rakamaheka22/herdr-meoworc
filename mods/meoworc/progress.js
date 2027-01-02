@@ -1,9 +1,10 @@
 // Reads how far the workers say they are, while the window is on screen.
-import { checking, exec, window } from "herdr";
+import { checking, window } from "herdr";
 import { harness } from "./harness.js";
+import { tailOf } from "./platform.js";
 import { readProgress } from "./progress-model.js";
 
-const EVERY = 4000, LINES = "400"; // the newest lines are enough
+const EVERY = 4000, LINES = 400; // the newest lines are enough
 
 export class Progress {
   constructor(cx) {
@@ -19,8 +20,7 @@ export class Progress {
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("tail", ["-n", LINES, `${folder}/.progress`], { timeout: 5000 });
-        const text = r.code === 0 ? r.stdout : ""; // no file: nobody said anything yet
+        const text = await tailOf(`${folder}/.progress`, LINES); // no file: nobody said anything yet
         if (text === this.text) return;
         this.text = text;
         this.known = readProgress(text, Date.now());
