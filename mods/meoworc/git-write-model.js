@@ -101,10 +101,12 @@ export function stashPushCommand({ message = "", untracked = true } = {}) {
   return out;
 }
 
-/** `git stash pop <commit>`: by the stash's own commit id, not its number. */
-export function stashPopCommand(hash) {
-  const h = isHash(hash);
-  return h ? ["stash", "pop", h] : null;
+/** `git stash pop stash@{<n>}`: the number is looked up again right before from the stash's own commit id (git
+ *  refuses a plain commit id for pop, which also drops the entry) — the hash is checked and the fresh number used. */
+export function stashPopCommand({ hash, number } = {}) {
+  if (!isHash(hash)) return null;
+  if (!Number.isInteger(number) || number < 0 || number > 100000) return null;
+  return ["stash", "pop", `stash@{${number}}`];
 }
 
 /** The push question, shown before anything is pushed: names the remote, both branches and how many commits. */
@@ -248,8 +250,9 @@ export function writeArgumentSamples() {
   add("stash push tracked only", stashPushCommand({ message: "", untracked: false }));
   add("stash push message", stashPushCommand({ message: "before switch", untracked: true }));
   add("stash push option-like message", stashPushCommand({ message: "--force --mirror\nsecond line", untracked: true }));
-  add("stash pop", stashPopCommand("0123456789abcdef0123456789abcdef01234567"));
-  add("stash pop sha256", stashPopCommand("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
-  add("stash pop option-like", stashPopCommand("--force"));
+  add("stash pop", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: 0 }));
+  add("stash pop older", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", number: 7 }));
+  add("stash pop option-like", stashPopCommand({ hash: "--force", number: 0 }));
+  add("stash pop bad number", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: -1 }));
   return samples;
 }

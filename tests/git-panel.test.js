@@ -1477,3 +1477,152 @@ test("Branches: remote switch asks first, a branch in another worktree says wher
   assert.equal(panel.tab, "stashes", "Stash changes opens the Stashes tab");
   assert.ok(byId(panel.render(ctx.cx), "git-stashes"));
 });
+
+// ------------------------------------------------------------------------------------------------ writing: stashes
+test("Stashes tab: Stash changes with message and untracked, the list, a stash's files and changes, and Pop", async () => {
+  light();
+  const repo = newRepo("stash ui");
+  commit(repo, [["a.txt", "one\n"]], "base");
+  write(repo, "a.txt", "one\nchange\n");
+  write(repo, "untracked.txt", "new file\n");
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-stashes").handlers.click({}, ctx.cx);
+  assert.equal(panel.tab, "stashes");
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => Boolean(panel.stashes)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-stashes-none")), "No stashes.");
+  assert.ok(byId(tree, "git-stash-message"));
+  assert.equal(byId(tree, "git-stash-untracked").attrs.accessibility_label, "Include untracked files: on", "untracked included at first");
+  assert.equal(texts(byId(tree, "git-stash-push")), "Stash changes");
+  // Stash with a message, untracked included.
+  panel.stashMessage.set_value("before switch");
+  byId(tree, "git-stash-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Stashed your changes, untracked files included." && !panel.busy));
+  assert.equal(existsSync(join(repo, "untracked.txt")), false, "untracked file went into the stash");
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => panel.stashes?.length === 1));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-stash-0-message")), "before switch");
+  assert.match(texts(byId(tree, "git-stash-0-meta")), /^On main · .* · 2 files$/);
+  assert.ok(byId(tree, "git-stash-pop-0"));
+  assert.equal(panel.stashMessage.value(), "", "the message box is cleared after stashing");
+  // Choose the stash: its files as for a commit, the untracked one marked.
+  byId(tree, "git-stash-0").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.stashSelected && panel.stashFiles && !panel.stashFilesLoading));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-stash-title")), "before switch");
+  assert.match(texts(byId(tree, "git-stash-sub")), /^On main · /);
+  assert.equal(texts(byId(tree, "git-stash-total")), "2 files +2 −0");
+  assert.match(texts(byId(tree, "git-stash-file-0")), /a\.txt/);
+  assert.match(texts(byId(tree, "git-stash-file-1")), /untracked\.txt/);
+  // A file's changes: the untracked file as an added file.
+  byId(tree, "git-stash-file-1").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.stashFile && panel.stashFileState && !panel.stashFileState.loading));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-file-title")), "untracked.txt");
+  assert.equal(texts(byId(tree, "git-file-kind")), "Added");
+  assert.equal(texts(byId(tree, "git-file-untracked")), "Untracked");
+  assert.equal(texts(byId(tree, "git-file-count")), "2 / 2");
+  assert.equal(texts(byId(tree, "git-diff-headline")), "A new file");
+  assert.match(texts(byList(tree)), /new file/);
+  assert.equal(byId(tree, "git-back").attrs.tooltip, "Back to the stash's files");
+  // Back to the stash's files, then to the list.
+  byId(tree, "git-back").handlers.click({}, ctx.cx);
+  assert.equal(panel.stashFile, null);
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-stash-title"), "back to the stash's files");
+  byId(tree, "git-stash-back-to-list").handlers.click({}, ctx.cx);
+  assert.equal(panel.stashSelected, null);
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-stash-0"));
+  // Pop from the list: the changes come back and the list empties.
+  byId(tree, "git-stash-pop-0").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Popped the stash." && !panel.busy));
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "one\nchange\n");
+  assert.equal(readFileSync(join(repo, "untracked.txt"), "utf8"), "new file\n");
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => panel.stashes?.length === 0));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-stashes-none")), "No stashes.");
+});
+
+test("Stashes: untracked off, a worker named and asked before stashing and popping, a conflict lists its files and keeps the stash", async () => {
+  light();
+  const repo = newRepo("stash ask");
+  commit(repo, [["a.txt", "base\n"]], "base");
+  write(repo, "a.txt", "changed\n");
+  write(repo, "left.txt", "left\n");
+  const wt = join(root, `${++n} stash wt`);
+  git(repo, ["worktree", "add", "-q", "-b", "wt-stash", wt]);
+  const { state, ctx } = world({ repo });
+  state.spaces[0].tabs.push({ id: "t2", active: false, named: true, name: "Delivery", status: null });
+  state.panes.push({ pane: "p2", tab: "t2", terminal: "term2", cwd: wt, focused: false });
+  state.agents = [{ pane: "p2", address: "term2", tab: "t2", tab_name: "Delivery", space: "s1", space_name: "work" }];
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-stashes").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => Boolean(panel.stashes)));
+  tree = panel.render(ctx.cx);
+  // The untracked box is a visible checkbox, on at first, and can be switched off.
+  assert.equal(byId(tree, "git-stash-untracked").attrs.accessibility_label, "Include untracked files: on");
+  byId(tree, "git-stash-untracked").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-stash-untracked").attrs.accessibility_label, "Include untracked files: off");
+  // Stash changes asks first because Delivery is working in a worktree of this repository.
+  byId(tree, "git-stash-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Stash changes anyway?");
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Stash anyway");
+  byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
+  assert.equal(panel.confirm, null);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "changed\n", "cancel stashed nothing");
+  byId(panel.render(ctx.cx), "git-stash-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Stashed your changes." && !panel.busy));
+  assert.equal(existsSync(join(repo, "left.txt")), true, "the untracked file was not stashed when the box was off");
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => panel.stashes?.length === 1));
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-stash-0-meta")), / · 1 file$/);
+  // Pop asks too, naming Delivery; yes pops it.
+  byId(tree, "git-stash-pop-0").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Pop the stash anyway?");
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Pop anyway");
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Popped the stash." && !panel.busy));
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "changed\n");
+  // Conflict: the stash is kept and the conflicted file is named in the sentence.
+  const repo2 = newRepo("stash conflict ui");
+  commit(repo2, [["a.txt", "base\n"]], "base");
+  write(repo2, "a.txt", "stashed\n");
+  git(repo2, ["stash", "push", "-q", "-m", "conflict"]);
+  commit(repo2, [["a.txt", "current\n"]], "current");
+  const w2 = world({ repo: repo2 });
+  const p2 = new GitPanel(w2.ctx.cx);
+  await p2.scan(w2.ctx.cx);
+  let t2 = p2.render(w2.ctx.cx);
+  byId(t2, "git-tab-stashes").handlers.click({}, w2.ctx.cx);
+  t2 = p2.render(w2.ctx.cx);
+  assert.ok(await until(() => p2.stashes?.length === 1));
+  t2 = p2.render(w2.ctx.cx);
+  byId(t2, "git-stash-pop-0").handlers.click({}, w2.ctx.cx);
+  assert.ok(await until(() => Boolean(p2.writeError) && !p2.busy));
+  assert.equal(p2.writeError.kind, "conflict");
+  assert.match(p2.writeError.sentence, /stash was kept/i);
+  assert.match(p2.writeError.sentence, /a\.txt/);
+  t2 = p2.render(w2.ctx.cx);
+  assert.match(texts(byId(t2, "git-write-error-text")), /Conflicts in a\.txt/);
+  assert.equal(p2.stashes?.[0]?.hash?.length > 0, true, "the stash is still listed");
+  assert.equal(git(repo2, ["stash", "list"]).trim().split("\n").length, 1, "the stash was kept in git");
+});

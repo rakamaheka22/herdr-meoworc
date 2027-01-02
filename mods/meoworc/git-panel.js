@@ -13,7 +13,7 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { branches, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, switchBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
+import { branches, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
 import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
@@ -54,7 +54,7 @@ const LEFT = ["left", "arrowleft", "arrow-left"], RIGHT = ["right", "arrowright"
 
 // Each worker keeps a place (tab, chosen commit, file, scrolling) while the app runs; scans are shared per folder
 // and machine, so two workers in one folder share the scan and not the place.
-const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken", "writeError", "writeDone", "writeShowDetails", "tab", "branches", "branchesLoading", "branchesError", "branchesKey"];
+const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken", "writeError", "writeDone", "writeShowDetails", "tab", "branches", "branchesLoading", "branchesError", "branchesKey", "stashes", "stashesLoading", "stashesError", "stashesKey", "stashSelected", "stashFiles", "stashFilesLoading", "stashFilesError", "stashFile", "stashFileIndex", "stashFileCursor", "stashFileState", "stashFileToken", "stashUntracked"];
 const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "uncommittedCapped", "scannedAt"];
 const newPlace = () => ({
   chosenFolder: null, selected: null, entries: [], stagedCount: 0, stagedFiles: [], unstagedFiles: [], untrackedTotal: 0,
@@ -64,6 +64,9 @@ const newPlace = () => ({
   detailToken: null, fileToken: null,
   writeError: null, writeDone: null, writeShowDetails: false,
   tab: "graph", branches: null, branchesLoading: false, branchesError: null, branchesKey: null,
+  stashes: null, stashesLoading: false, stashesError: null, stashesKey: null,
+  stashSelected: null, stashFiles: null, stashFilesLoading: false, stashFilesError: null,
+  stashFile: null, stashFileIndex: -1, stashFileCursor: null, stashFileState: null, stashFileToken: null, stashUntracked: true,
 });
 // One source for the uncommitted number: the same probe counts the changed files and the untracked files that
 // the changed-files view lists, so the row, its label, the detail's counts and the list always agree.
@@ -93,6 +96,8 @@ export class GitPanel {
     this.confirm = null; // a question waiting for the person: push, or a worker at work in this folder
     this.branchSearch = InputState.new({ value: "", placeholder: "Search branches" });
     this.branchSearch.on("change", (_e, cx) => { this.notify(cx); });
+    this.stashMessage = InputState.new({ value: "", placeholder: "Message (optional)" });
+    this.stashMessage.on("change", (_e, cx) => { this.notify(cx); });
     this.detailToken = null; this.fileToken = null;
     this.watch = null; this.watchFor = null;
     if (checking()) return;
@@ -315,7 +320,7 @@ export class GitPanel {
     const changedWorker = this.workerKey !== ctx.key;
     const moved = !changedWorker && this.context && (this.context.folder !== ctx.folder || this.context.machine !== ctx.machine);
     if (changedWorker) this.savePlace();
-    if (changedWorker || moved) { this.confirm = null; if (changedWorker && typeof this.branchSearch?.set_value === "function") this.branchSearch.set_value(""); }
+    if (changedWorker || moved) { this.confirm = null; if (changedWorker && typeof this.branchSearch?.set_value === "function") this.branchSearch.set_value(""); if (changedWorker && typeof this.stashMessage?.set_value === "function") this.stashMessage.set_value(""); }
     this.epoch++;
     if (changedWorker) {
       this.workerKey = ctx.key;
@@ -663,6 +668,15 @@ export class GitPanel {
   keyDown(e, cx) {
     const k = String(e.key ?? "").toLowerCase();
     const enter = k === "enter" || k === "space" || k === " ";
+    if (this.tab === "stashes" && this.repo) {
+      if (this.stashFile) {
+        if (LEFT.includes(k) && this.stashFileIndex > 0) { anyway(cx, (c) => this.openStashFile(this.stashFileIndex - 1, c)); cx.stop_propagation(); }
+        else if (RIGHT.includes(k) && this.stashFileIndex >= 0 && this.stashFileIndex < (this.stashFiles?.length ?? 0) - 1) { anyway(cx, (c) => this.openStashFile(this.stashFileIndex + 1, c)); cx.stop_propagation(); }
+        else if (k === "escape") { this.backToStashDetail(cx); cx.stop_propagation(); }
+        return;
+      }
+      if (this.stashSelected && k === "escape") { this.backToStashes(cx); cx.stop_propagation(); return; }
+    }
     if (k === "escape") {
       if (this.file) { this.backToFiles(cx); cx.stop_propagation(); return; }
       if (this.selected) { this.selected = null; this.detailToken = null; this.entries = []; this.fileCursor = null; this.notify(cx); cx.stop_propagation(); return; }
@@ -855,7 +869,7 @@ export class GitPanel {
     return h_flex().id("git-tabs").flex_none().gap(6).items_center()
       .child(tab("git-tab-graph", "Graph", this.commitCount, this.tab === "graph", true, `Graph, ${countWord(this.commitCount, "commit")}`, (_e, cx) => this.selectTab("graph", cx)))
       .child(tab("git-tab-branches", "Branches", this.counts.branches, this.tab === "branches", true, `Branches, ${this.counts.branches}`, (_e, cx) => this.selectTab("branches", cx)))
-      .child(tab("git-tab-stashes", "Stashes", this.counts.stashes, this.tab === "stashes", false, `Stashes, ${this.counts.stashes}`));
+      .child(tab("git-tab-stashes", "Stashes", this.counts.stashes, this.tab === "stashes", true, `Stashes, ${this.counts.stashes}`, (_e, cx) => this.selectTab("stashes", cx)));
   }
 
   selectTab(tab, cx) {
@@ -984,10 +998,254 @@ export class GitPanel {
     this.finishWrite(r, { worker, epoch, folder, cx });
   }
 
-  /** Placeholder until the Stashes tab arrives (the next commit); a dirty switch offers Stash changes. */
-  stashesPlaceholder() {
-    return v_flex().id("git-stashes").flex_1().min_h(0).rounded(18).bg(C.surface).p(14)
-      .child(div().id("git-stashes-soon").text_size(12.5).text_color(C.label).child("Stashes come in the next step."));
+  /** The Stashes tab: the list and the Stash changes form, one stash's files, or one file's changes. */
+  stashesView(cx) {
+    if (this.stashFile) {
+      return this.changesView({
+        file: this.stashFile, state: this.stashFileState, entries: this.stashFiles ?? [], index: this.stashFileIndex,
+        back: (c) => this.backToStashDetail(c), open: (i, c) => this.openStashFile(i, c),
+        backLabel: "Back to the stash's files",
+      });
+    }
+    if (this.stashSelected) return this.stashDetailView(cx);
+    this.maybeLoadStashes(cx);
+    if (this.stashesLoading && !this.stashes) {
+      return v_flex().id("git-stashes").flex_1().min_h(0).rounded(18).bg(C.surface).p(14)
+        .child(div().id("git-stashes-loading").text_size(12.5).text_color(C.label).child("Reading the stashes…"));
+    }
+    if (this.stashesError) {
+      return v_flex().id("git-stashes").flex_1().min_h(0).gap(8).rounded(18).bg(C.surface).p(14)
+        .child(div().id("git-stashes-error").text_size(12.5).text_color(C.ink).whitespace_normal().child(this.stashesError.sentence))
+        .when(Boolean(this.stashesError.detail), (el) => el.child(div().text_size(11).text_color(C.label).whitespace_normal().child(this.stashesError.detail)))
+        .child(pill("git-stashes-retry", "Try again", { bg: C.soft, fg: C.ink, height: 28, onClick: (_e, c) => { this.stashesKey = null; this.stashesError = null; this.notify(c); } }));
+    }
+    const now = Date.now();
+    const list = this.stashes ?? [];
+    return v_flex().id("git-stashes").flex_1().min_h(0).gap(8).rounded(18).bg(C.surface).p(10)
+      .child(this.stashForm())
+      .child(v_flex().id("git-stashes-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().mode("hover")
+        .when(list.length === 0, (el) => el.child(div().id("git-stashes-none").p(6).text_size(12.5).text_color(C.label).child("No stashes.")))
+        .children(list.map((st, i) => this.stashRow(st, i, now))));
+  }
+
+  stashForm() {
+    const locked = this.locked();
+    return v_flex().id("git-stash-form").flex_none().gap(6)
+      .child(Input.new(this.stashMessage).id("git-stash-message").h(32).w_full().px(10).items_center().rounded(10).bg(C.soft).text_size(12.5).text_color(C.ink))
+      .child(h_flex().id("git-stash-options").flex_none().gap(8).items_center().flex_wrap()
+        .child(h_flex().id("git-stash-untracked").flex_none().gap(6).items_center().cursor_pointer().on_mouse_down("left", stop)
+          .on_click((_e, cx) => { this.stashUntracked = !this.stashUntracked; this.savePlace(); this.notify(cx); })
+          .accessibility_label(`Include untracked files: ${this.stashUntracked ? "on" : "off"}`)
+          .tooltip("Include untracked files (ignored files are never taken)")
+          .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5)
+            .when(this.stashUntracked, (el) => el.bg(C.charcoal))
+            .when(!this.stashUntracked, (el) => el.bg(C.soft).border(1).border_color(C.line))
+            .when(this.stashUntracked, (el) => el.child(icon("check", 12, C.card))))
+          .child(div().id("git-stash-untracked-label").text_size(12).text_color(C.ink).child("Include untracked files")))
+        .child(h_flex().flex_1())
+        .child(this.actionButton("git-stash-push", this.busyOn("stashPush") ? "Stashing…" : "Stash changes", "Stash your uncommitted changes",
+          locked ? undefined : (_e, cx) => anyway(cx, (c) => this.askStash(c)), { disabled: locked })));
+  }
+
+  stashRow(st, i, now) {
+    const locked = this.locked();
+    const filesText = st.files == null ? "" : ` · ${countWord(st.files, "file")}`;
+    const meta = `${st.branch ? `On ${st.branch}` : "Stash"} · ${ageWords(st.at, now)}${filesText}`;
+    return h_flex().id(`git-stash-${i}`).flex_none().gap(8).items_center().px(6).py(6).rounded(10).min_w(0)
+      .cursor_pointer().hover((s) => s.bg(C.soft)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { this.focus.focus(); anyway(cx, (c) => this.openStash(st, c)); })
+      .accessibility_label(`stash@{${st.number}}, ${st.message || st.subject}, ${meta}`)
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().id(`git-stash-${i}-message`).min_w(0).truncate().text_size(12.5).font_medium().text_color(C.ink).child(st.message || st.subject || "(no message)"))
+        .child(div().id(`git-stash-${i}-meta`).flex_none().min_w(0).truncate().text_size(11.5).text_color(C.label).child(meta)))
+      .child(this.actionButton(`git-stash-pop-${i}`, this.busyOn("stashPop") ? "Popping…" : "Pop", "Pop this stash (git keeps it if there is a conflict)",
+        locked ? undefined : (_e, cx) => anyway(cx, (c) => this.askPop(st, c)), { disabled: locked }));
+  }
+
+  maybeLoadStashes(cx) {
+    if (this.tab !== "stashes" || this.stashSelected || this.stashFile || !this.repo || this.stashesLoading) return;
+    const key = `${this.repo.folder}|${this.scannedAt ?? 0}`;
+    if (this.stashesKey === key) return;
+    this.stashesLoading = true;
+    const worker = this.workerKey, epoch = this.epoch, folder = this.repo.folder, on = this.machine;
+    anyway(cx, async (c) => {
+      let res;
+      try { res = await stashes(folder, { on }); } catch (e) { res = { ok: false, sentence: "The stashes could not be read.", detail: String(e?.message ?? e) }; }
+      if (this.closed) return;
+      const patch = res.ok
+        ? { stashesLoading: false, stashes: res.stashes, stashesError: null, stashesKey: key }
+        : { stashesLoading: false, stashesError: { sentence: res.sentence, detail: res.detail ?? "" }, stashesKey: key };
+      if (this.workerKey === worker && this.epoch === epoch) { Object.assign(this, patch); this.savePlace(); this.notify(c); }
+      else { const place = this.places.get(worker); if (place && place.placeFolder === folder) Object.assign(place, patch); }
+    });
+  }
+
+  openStash(st, cx) {
+    if (!this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch, hash = st.hash;
+    this.stashSelected = st; this.stashFiles = null; this.stashFilesError = null; this.stashFilesLoading = true;
+    this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null; this.stashFileToken = null;
+    this.savePlace(); this.notify(cx);
+    anyway(cx, async (c) => {
+      let res;
+      try { res = await stashFiles(folder, hash, { on }); } catch (e) { res = { ok: false, sentence: "The stash's files could not be read.", detail: String(e?.message ?? e) }; }
+      if (this.closed) return;
+      const patch = res.ok
+        ? { stashFilesLoading: false, stashFiles: res.files.map((f) => ({ file: f, staged: false, untracked: Boolean(f.untracked), stashUntracked: Boolean(f.untracked), key: f.path })), stashFilesError: null }
+        : { stashFilesLoading: false, stashFilesError: { sentence: res.sentence, detail: res.detail ?? "" } };
+      if (this.workerKey === worker && this.epoch === epoch && this.stashSelected?.hash === hash) { Object.assign(this, patch); this.savePlace(); this.notify(c); }
+      else { const place = this.places.get(worker); if (place && place.placeFolder === folder && place.stashSelected?.hash === hash) Object.assign(place, patch); }
+    });
+  }
+
+  backToStashes(cx) {
+    this.stashSelected = null; this.stashFiles = null; this.stashFilesError = null; this.stashFilesLoading = false;
+    this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null; this.stashFileToken = null;
+    this.savePlace(); this.notify(cx);
+  }
+
+  backToStashDetail(cx) {
+    this.stashFileCursor = this.stashFileIndex >= 0 ? this.stashFileIndex : null;
+    this.stashFile = null; this.stashFileState = null; this.stashFileToken = null;
+    this.savePlace(); this.notify(cx);
+  }
+
+  stashFileRow(entry, i) {
+    const f = entry.file;
+    const cursor = this.stashFileCursor === i;
+    const counts = f.binary ? "binary" : `${f.added ?? 0} added, ${f.removed ?? 0} removed`;
+    const label = `${f.path}, ${f.word}, ${counts}${entry.stashUntracked ? ", untracked" : ""}`;
+    return h_flex().id(`git-stash-file-${i}`).flex_none().gap(8).items_center().px(6).py(3).rounded(8).min_w(0)
+      .when(cursor, (el) => el.bg(C.soft).border(1).border_color(C.line))
+      .cursor_pointer().hover((s) => s.bg(C.soft)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { this.focus.focus(); this.stashFileCursor = i; anyway(cx, (c) => this.openStashFile(i, c)); })
+      .accessibility_label(label)
+      .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(C.soft).text_size(10.5).font_semibold().text_color(C.ink)
+        .tooltip(f.word).child(f.letter))
+      .child(v_flex().flex_1().min_w(0).gap(0)
+        .child(h_flex().flex_1().min_w(0).gap(4).items_center()
+          .child(div().min_w(0).truncate().text_size(12.5).font_medium().text_color(C.ink).child(f.name))
+          .when(Boolean(f.folder), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(C.label).child(f.folder))))
+        .when(Boolean(f.origPath), (el) => el.child(div().text_size(11).text_color(C.label).truncate().child(`from ${f.origPath}`))))
+      .when(f.binary, (el) => el.child(div().text_size(11).text_color(C.label).child("binary")))
+      .when(!f.binary && f.added > 0, (el) => el.child(div().text_size(11.5).font_medium().text_color(diffColours().addInk).child(`+${f.added}`)))
+      .when(!f.binary && f.removed > 0, (el) => el.child(div().text_size(11.5).font_medium().text_color(diffColours().delInk).child(`−${f.removed}`)));
+  }
+
+  stashDetailView(cx) {
+    const s = this.stashSelected, now = Date.now();
+    const head = h_flex().id("git-stash-detail-head").flex_none().gap(6).items_center()
+      .child(this.roundButton("git-stash-back-to-list", "Back to the stashes", "back", (_e, cx) => this.backToStashes(cx)))
+      .child(v_flex().flex_1().min_w(0).gap(0)
+        .child(div().id("git-stash-title").truncate().text_size(13).font_semibold().text_color(C.ink).child(s.message || s.subject || "Stash"))
+        .child(div().id("git-stash-sub").truncate().text_size(11).text_color(C.label).child(`${s.branch ? `On ${s.branch}` : "Stash"} · ${ageWords(s.at, now)}`)))
+      .child(this.actionButton("git-stash-pop", this.busyOn("stashPop") ? "Popping…" : "Pop", "Pop this stash (git keeps it if there is a conflict)",
+        this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.askPop(s, c)), { disabled: this.locked() }));
+    const out = [];
+    if (this.stashFilesLoading) out.push(div().id("git-stash-files-loading").flex_none().text_size(12).text_color(C.label).child("Reading the stash's files…"));
+    else if (this.stashFilesError) {
+      out.push(v_flex().id("git-stash-files-error").flex_none().gap(4)
+        .child(div().text_size(12.5).text_color(C.ink).whitespace_normal().child(this.stashFilesError.sentence))
+        .when(Boolean(this.stashFilesError.detail), (el) => el.child(div().text_size(11).text_color(C.label).whitespace_normal().child(this.stashFilesError.detail))));
+    } else {
+      const entries = this.stashFiles ?? [];
+      if (!entries.length) out.push(div().id("git-stash-files-none").flex_none().text_size(12).text_color(C.label).child("This stash has no file changes."));
+      else {
+        const totals = fileTotals(entries.map((e) => e.file));
+        out.push(h_flex().id("git-stash-total").flex_none().gap(8).items_center()
+          .child(div().text_size(11.5).font_semibold().text_color(C.label).child(countWord(entries.length, "file")))
+          .child(div().text_size(11.5).font_medium().text_color(diffColours().addInk).child(`+${totals.added}`))
+          .child(div().text_size(11.5).font_medium().text_color(diffColours().delInk).child(`−${totals.removed}`)));
+        out.push(...entries.map((e, i) => this.stashFileRow(e, i)));
+      }
+    }
+    return v_flex().id("git-stashes").flex_1().min_h(0).gap(8).rounded(18).bg(C.surface).p(10).child(head).children(out);
+  }
+
+  openStashFile(i, cx) {
+    const entries = this.stashFiles ?? [];
+    const entry = entries[i], st = this.stashSelected;
+    if (!entry || !st || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch, hash = st.hash, token = {};
+    this.stashFileIndex = i; this.stashFileCursor = i; this.stashFile = entry.file; this.linesLimit = LINES;
+    this.stashFileState = { loading: true }; this.stashFileToken = token;
+    this.savePlace(); this.notify(cx);
+    anyway(cx, async (c) => {
+      let res;
+      try { res = await stashFileDiff(folder, hash, entry.file, { on }); } catch (e) { res = { ok: false, sentence: "The changes could not be read.", detail: String(e?.message ?? e) }; }
+      let state;
+      if (!res.ok) state = { loading: false, error: { sentence: res.sentence, detail: res.detail ?? "" } };
+      else {
+        const cut = Boolean(res.cut), parsed = res.diff;
+        const rows = cut ? [] : diffRows(parsed).rows;
+        const longest = cut ? 0 : parsed.hunks.reduce((m, h) => h.lines.reduce((n, l) => Math.max(n, (l.text ?? "").length), m), 0);
+        state = { loading: false, diff: parsed, rows, longest, cut, filter: null, note: cut ? null : diffNote(parsed, entry.file), headline: cut ? null : diffHeadline(parsed, entry.file) };
+      }
+      if (this.closed) return;
+      if (this.workerKey === worker && this.epoch === epoch && this.stashFileToken === token && this.stashFile === entry.file) {
+        this.stashFileState = state; this.savePlace(); this.notify(c);
+      } else {
+        const place = this.places.get(worker);
+        if (place && place.placeFolder === folder && place.stashFileToken === token) place.stashFileState = state;
+      }
+    });
+  }
+
+  async askStash(cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    const expected = { branch: this.repo.branch, head: this.repo.head };
+    this.confirm = null; this.writeError = null; this.writeDone = null; this.notify(cx);
+    const workers = await this.workingAgents(folder);
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    const go = (cc) => this.doStash(folder, on, expected, worker, epoch, cc);
+    if (workers.length) { this.confirm = this.agentConfirm(workers, "stashPush", "Stash changes", "Stash anyway", go); this.notify(cx); return; }
+    await this.doStash(folder, on, expected, worker, epoch, cx);
+  }
+
+  async doStash(folder, on, expected, worker, epoch, cx) {
+    if (this.closed || this.locked()) return;
+    this.busy = { what: "stashPush", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    const message = String(this.stashMessage?.value?.() ?? "");
+    const untracked = Boolean(this.stashUntracked);
+    let r;
+    try { r = await stashPush(folder, { on, message, untracked, expected }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    if (r.ok && this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
+      if (typeof this.stashMessage?.set_value === "function") this.stashMessage.set_value("");
+      this.stashUntracked = true;
+      this.stashes = null; this.stashesKey = null; this.stashSelected = null; this.stashFiles = null;
+      this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null;
+    }
+    this.finishWrite(r, { worker, epoch, folder, cx });
+  }
+
+  async askPop(st, cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    const expected = { branch: this.repo.branch, head: this.repo.head };
+    this.confirm = null; this.writeError = null; this.writeDone = null; this.notify(cx);
+    const workers = await this.workingAgents(folder);
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    const go = (cc) => this.doPop(folder, on, st, expected, worker, epoch, cc);
+    if (workers.length) { this.confirm = this.agentConfirm(workers, "stashPop", "Pop the stash", "Pop anyway", go); this.notify(cx); return; }
+    await this.doPop(folder, on, st, expected, worker, epoch, cx);
+  }
+
+  async doPop(folder, on, st, expected, worker, epoch, cx) {
+    if (this.closed || this.locked()) return;
+    this.busy = { what: "stashPop", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    let r;
+    try { r = await stashPop(folder, st.hash, { on, expected }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    if (r.ok && this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
+      this.stashSelected = null; this.stashFiles = null; this.stashFilesError = null; this.stashFilesLoading = false;
+      this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null;
+      this.stashes = null; this.stashesKey = null;
+    }
+    this.finishWrite(r, { worker, epoch, folder, cx });
   }
 
   avatar(c, size = 20) {
@@ -1268,30 +1526,36 @@ export class GitPanel {
       .when(!f.binary && f.removed > 0, (el) => el.child(div().text_size(11.5).font_medium().text_color(diffColours().delInk).child(`−${f.removed}`)));
   }
 
-  changesView() {
-    const f = this.file, st = this.fileState ?? {}, d = st.diff;
+  changesView(view = null) {
+    const f = view?.file ?? this.file;
+    const st = (view?.state ?? this.fileState) ?? {}, d = st.diff;
+    const entries = view?.entries ?? this.entries;
+    const index = view?.index ?? this.fileIndex;
+    const onBack = view?.back ?? ((cx) => this.backToFiles(cx));
+    const onOpen = view?.open ?? ((i, cx) => this.openFileAt(i, cx));
+    const backLabel = view?.backLabel ?? "Back to the changed files";
     const cols = diffColours();
     // A cut diff's numbers are only of the piece that came: say nothing about totals we do not know.
     const totals = st.cut ? { added: 0, removed: 0 } : d ? { added: d.added, removed: d.removed } : { added: f.added ?? 0, removed: f.removed ?? 0 };
     const rows = st.rows ?? [];
     const shown = rows.slice(0, this.linesLimit);
     const more = Math.max(0, rows.length - shown.length);
-    const entry = this.entries[this.fileIndex];
-    const total = this.entries.length, pos = this.fileIndex >= 0 ? this.fileIndex + 1 : 0;
+    const entry = entries[index];
+    const total = entries.length, pos = index >= 0 ? index + 1 : 0;
     const head = h_flex().id("git-file-head").flex_none().gap(6).items_center()
-      .child(this.roundButton("git-back", "Back to the changed files", "back", (_e, cx) => this.backToFiles(cx)))
+      .child(this.roundButton("git-back", backLabel, "back", (_e, cx) => onBack(cx)))
       .child(v_flex().flex_1().min_w(0).gap(0)
         .child(div().id("git-file-title").truncate().text_size(13).font_semibold().text_color(C.ink).child(f.name))
         .when(Boolean(f.folder), (el) => el.child(div().id("git-file-folder").truncate().text_size(11).text_color(C.label).child(f.folder))))
-      .child(this.roundButton("git-prev-file", "Previous file", "chevron-left", this.fileIndex > 0 ? (_e, cx) => anyway(cx, (c) => this.openFileAt(this.fileIndex - 1, c)) : undefined, { disabled: this.fileIndex <= 0 }))
+      .child(this.roundButton("git-prev-file", "Previous file", "chevron-left", index > 0 ? (_e, cx) => anyway(cx, (c) => onOpen(index - 1, c)) : undefined, { disabled: index <= 0 }))
       .child(div().id("git-file-count").flex_none().text_size(11.5).text_color(C.label).child(`${pos} / ${total}`))
-      .child(this.roundButton("git-next-file", "Next file", "chevron-right", this.fileIndex >= 0 && this.fileIndex < total - 1 ? (_e, cx) => anyway(cx, (c) => this.openFileAt(this.fileIndex + 1, c)) : undefined, { disabled: this.fileIndex >= total - 1 }));
+      .child(this.roundButton("git-next-file", "Next file", "chevron-right", index >= 0 && index < total - 1 ? (_e, cx) => anyway(cx, (c) => onOpen(index + 1, c)) : undefined, { disabled: index >= total - 1 }));
     const tools = h_flex().id("git-file-tools").flex_none().gap(6).items_center()
       .child(this.chip("git-file-kind", f.word, { bg: C.soft, fg: C.ink }))
       .when(!f.binary && totals.added > 0, (el) => el.child(div().id("git-diff-add").text_size(12).font_medium().text_color(cols.addInk).child(`+${totals.added}`)))
       .when(!f.binary && totals.removed > 0, (el) => el.child(div().id("git-diff-remove").text_size(12).font_medium().text_color(cols.delInk).child(`−${totals.removed}`)))
       .when(f.binary, (el) => el.child(div().id("git-diff-binary").text_size(12).text_color(C.label).child("binary")))
-      .when(Boolean(entry?.untracked), (el) => el.child(this.chip("git-file-untracked", "Untracked", { bg: C.soft, fg: C.ink })))
+      .when(Boolean(entry?.untracked || entry?.stashUntracked), (el) => el.child(this.chip("git-file-untracked", "Untracked", { bg: C.soft, fg: C.ink })))
       .when(Boolean(entry?.staged), (el) => el.child(this.chip("git-file-staged", "Staged", { bg: C.soft, fg: C.ink })))
       .child(h_flex().flex_1())
       .child(this.roundButton("git-wide-panel", this.wide ? "Make the panel narrow again" : "Widen the panel for the diff", this.wide ? "narrow" : "wide", (_e, cx) => this.toggleWide(cx)))
@@ -1429,7 +1693,7 @@ export class GitPanel {
       if (msg) body.push(msg);
       body.push(this.tabs());
       if (this.tab === "branches") body.push(this.branchesView(cx));
-      else if (this.tab === "stashes") body.push(this.stashesPlaceholder());
+      else if (this.tab === "stashes") body.push(this.stashesView(cx));
       else body.push(v_flex().id("git-browse").flex_1().min_h(0).gap(10)
         .child(this.graphArea())
         .when(Boolean(this.selected), (el) => el.child(this.detailCard())));

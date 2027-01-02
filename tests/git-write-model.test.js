@@ -70,9 +70,10 @@ test("the commands: exactly fetch, pull --ff-only, push with a full refspec, swi
   assert.deepEqual(stashPushCommand({ message: "before switch", untracked: true }), ["stash", "push", "--include-untracked", "--message=before switch"]);
   assert.deepEqual(stashPushCommand({ message: "--force --mirror\nline", untracked: true }), ["stash", "push", "--include-untracked", "--message=--force --mirror line"], "a message is one argument after --message=, never an option");
   const hash = "a".repeat(40);
-  assert.deepEqual(stashPopCommand(hash), ["stash", "pop", hash]);
-  assert.equal(stashPopCommand("--force"), null);
-  assert.equal(stashPopCommand("stash@{0}"), null, "pop is by commit id, not the number");
+  assert.deepEqual(stashPopCommand({ hash, number: 2 }), ["stash", "pop", "stash@{2}"], "the fresh number, found from the commit id");
+  assert.equal(stashPopCommand({ hash: "--force", number: 0 }), null);
+  assert.equal(stashPopCommand({ hash, number: -1 }), null);
+  assert.equal(stashPopCommand({ hash, number: "0" }), null);
 });
 
 test("allow-list: every write argument list the panel can build is one of the six commands, with no force, drop, reset, clean, checkout, merge, rebase, amend or delete", () => {
@@ -89,7 +90,7 @@ test("allow-list: every write argument list the panel can build is one of the si
       const prefix = writePrefix({ sshCommand, mirrorRemote });
       for (const sample of writeArgumentSamples()) lists.push({ label: `${sample.label} (ssh=${sshCommand}, mirror=${mirrorRemote})`, prefix, args: sample.args });
       // A plain pair for each command too, as the panel builds them at run time.
-      for (const args of [fetchCommand("origin"), pullCommand(), pushCommand({ remote: "origin", local: "main" }), switchLocalCommand("main"), stashPushCommand({ message: "x" }), stashPopCommand("b".repeat(40))]) {
+      for (const args of [fetchCommand("origin"), pullCommand(), pushCommand({ remote: "origin", local: "main" }), switchLocalCommand("main"), stashPushCommand({ message: "x" }), stashPopCommand({ hash: "b".repeat(40), number: 0 })]) {
         lists.push({ label: "plain", prefix, args });
       }
     }
@@ -132,7 +133,7 @@ test("allow-list: every write argument list the panel can build is one of the si
       if (args[1] === "push") {
         for (const a of args.slice(2)) assert.ok(a === "--include-untracked" || a.startsWith("--message="), `${label}: stash push options only --include-untracked and --message= (never --all/ignored): ${a}`);
       } else {
-        assert.match(args[2], /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, `${label}: pop by commit id`);
+        assert.match(args[2], /^stash@\{\d+\}$/, `${label}: pop by the fresh reflog number of the commit id`);
       }
     }
   }

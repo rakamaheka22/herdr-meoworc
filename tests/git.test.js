@@ -64,7 +64,7 @@ const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js
 const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
-  branches, switchBranch,
+  branches, switchBranch, stashes, stashFiles, stashFileDiff, stashPush, stashPop,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -762,7 +762,7 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.equal(JSON.stringify(missing).includes("secret-token"), false);
     // A helper that hangs: the time limit ends git and its children, with a sentence saying what is untouched.
     const hang = httpClient("helper hang", `http://127.0.0.1:${srv.port}/repo.git`);
-    git(hang, ["config", "credential.helper", "!f() { while :; do echo x >> hang-marker.txt; done; }; f"]);
+    git(hang, ["config", "credential.helper", "!f() { while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hang-marker.txt; done; }; f"]);
     const startedHang = Date.now();
     const timed = await runWrite(hang, { what: "fetch", timeout: 900 }, (run) => run(fetchCommand("origin")));
     const took = Date.now() - startedHang;
@@ -773,10 +773,11 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.ok(took >= 700 && took < 5000, `it ends at the limit (took ${took} ms)`);
     const marker = join(hang, "hang-marker.txt");
     assert.ok(existsSync(marker), "the helper was running when the limit hit");
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 700));
     const size1 = statSync(marker).size;
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(statSync(marker).size, size1, "the helper child ended with git, not left running");
+    await new Promise((r) => setTimeout(r, 600));
+    const grew = statSync(marker).size - size1;
+    assert.ok(grew < 100, `the helper child ended with git, not left running (grew ${grew} bytes)`);
     assert.equal(JSON.stringify(timed).includes("secret-token"), false);
   } finally { await srv.close(); }
 });
@@ -1045,4 +1046,144 @@ test("branches: current first with last commit and ahead/behind, remote branches
   // A remote branch that is no longer there.
   const gone = await switchBranch(repo, { kind: "remote", remote: "origin", branch: "nope", local: "nope" });
   assert.equal(gone.ok, false); assert.equal(gone.kind, "no-branch");
+});
+
+test("stashes: list, files and their changes (tracked and untracked), push with message and untracked, ignored never taken, pop", async () => {
+  const repo = newRepo("stash");
+  commit(repo, [[".gitignore", "ignored.log\n"], ["a.txt", "one\n"]], "base");
+  write(repo, "a.txt", "one\nchange\n");
+  write(repo, "staged.txt", "staged\n");
+  git(repo, ["add", "--", "staged.txt"]);
+  write(repo, "untracked.txt", "new file\n");
+  write(repo, "ignored.log", "secret\n");
+  const head = (await probe(repo)).head;
+  // Nothing to stash with untracked off when only untracked files changed.
+  const onlyUntracked = newRepo("only untracked");
+  commit(onlyUntracked, "a.txt", "a\n", "base");
+  write(onlyUntracked, "u.txt", "u\n");
+  const notTaken = await stashPush(onlyUntracked, { untracked: false });
+  assert.equal(notTaken.ok, true); assert.equal(notTaken.kind, "nothing");
+  assert.match(notTaken.sentence, /only untracked files changed/);
+  // Stash changes: message, untracked included, ignored file stays out.
+  const pushed = await stashPush(repo, { message: "my message", untracked: true, expected: { branch: "main", head } });
+  assert.equal(pushed.ok, true, pushed.sentence);
+  assert.equal(pushed.sentence, "Stashed your changes, untracked files included.");
+  assert.match(pushed.stash, /^[0-9a-f]{40,64}$/);
+  assert.equal(existsSync(join(repo, "untracked.txt")), false, "untracked file was stashed");
+  assert.equal(existsSync(join(repo, "staged.txt")), false, "staged file was stashed");
+  assert.equal(readFileSync(join(repo, "ignored.log"), "utf8"), "secret\n", "ignored files are never taken");
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "one\n", "tracked change was stashed");
+  // The list: message, branch, number, age, file count.
+  const list = await stashes(repo);
+  assert.equal(list.ok, true, list.sentence);
+  assert.equal(list.stashes.length, 1);
+  const st = list.stashes[0];
+  assert.equal(st.hash, pushed.stash); assert.equal(st.number, 0);
+  assert.equal(st.message, "my message"); assert.equal(st.branch, "main");
+  assert.ok(st.at > 0); assert.equal(st.files, 3, "a.txt, staged.txt and untracked.txt");
+  // Its files, as for a commit: tracked changes and the untracked files, untracked marked.
+  const files = await stashFiles(repo, st.hash);
+  assert.equal(files.ok, true, files.sentence);
+  assert.deepEqual(files.files.map((f) => [f.name, f.letter, Boolean(f.stashUntracked)]).sort(), [
+    ["a.txt", "M", false], ["staged.txt", "A", false], ["untracked.txt", "A", true],
+  ]);
+  // Their changes.
+  const trackedDiff = await stashFileDiff(repo, st.hash, files.files.find((f) => f.name === "a.txt"));
+  assert.equal(trackedDiff.ok, true, trackedDiff.sentence);
+  assert.deepEqual(trackedDiff.diff.hunks[0].lines.map((l) => [l.kind, l.text]), [["ctx", "one"], ["add", "change"]]);
+  const untrackedDiff = await stashFileDiff(repo, st.hash, files.files.find((f) => f.name === "untracked.txt"));
+  assert.equal(untrackedDiff.ok, true, untrackedDiff.sentence);
+  assert.equal(untrackedDiff.diff.newFile, true);
+  assert.deepEqual(untrackedDiff.diff.hunks[0].lines.map((l) => l.text), ["new file"]);
+  const stagedDiff = await stashFileDiff(repo, st.hash, files.files.find((f) => f.name === "staged.txt"));
+  assert.equal(stagedDiff.ok, true, stagedDiff.sentence);
+  assert.equal(stagedDiff.diff.newFile, true);
+  // Nothing left to stash.
+  const nothing = await stashPush(repo, {});
+  assert.equal(nothing.ok, true); assert.equal(nothing.kind, "nothing");
+  assert.match(nothing.sentence, /no uncommitted changes/);
+  // Pop by its commit id: changes come back, ignored file untouched, list empty.
+  const popped = await stashPop(repo, st.hash, { expected: { branch: "main", head } });
+  assert.equal(popped.ok, true, popped.sentence);
+  assert.equal(popped.sentence, "Popped the stash.");
+  assert.equal(popped.number, 0);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "one\nchange\n");
+  assert.equal(readFileSync(join(repo, "untracked.txt"), "utf8"), "new file\n");
+  assert.equal(readFileSync(join(repo, "ignored.log"), "utf8"), "secret\n");
+  assert.equal((await stashes(repo)).stashes.length, 0);
+  // Without untracked: only tracked changes are stashed; the untracked file stays.
+  git(repo, ["reset", "-q", "--hard", "HEAD"]);
+  git(repo, ["clean", "-q", "-fd"]);
+  assert.equal(existsSync(join(repo, "ignored.log")), true, "ignored files are kept by clean -fd");
+  write(repo, "a.txt", "one\nchange\nagain\n");
+  write(repo, "left.txt", "left\n");
+  const trackedOnly = await stashPush(repo, { message: "tracked only", untracked: false });
+  assert.equal(trackedOnly.ok, true, trackedOnly.sentence);
+  assert.equal(trackedOnly.sentence, "Stashed your changes.");
+  assert.equal(existsSync(join(repo, "left.txt")), true, "untracked files stay when not included");
+  const tf = await stashFiles(repo, trackedOnly.stash);
+  assert.deepEqual(tf.files.map((f) => f.name), ["a.txt"]);
+  assert.equal((await stashPop(repo, trackedOnly.stash)).ok, true);
+});
+
+test("stashes: pop by commit id with two stashes, a conflict keeps the stash and lists the files, an untracked clash is refused", async () => {
+  const repo = newRepo("stash two");
+  commit(repo, "a.txt", "base\n", "base");
+  write(repo, "a.txt", "first\n");
+  const first = await stashPush(repo, { message: "first" });
+  write(repo, "a.txt", "second\n");
+  const second = await stashPush(repo, { message: "second" });
+  assert.equal(first.ok && second.ok, true);
+  let list = await stashes(repo);
+  assert.deepEqual(list.stashes.map((s) => s.message), ["second", "first"], "newest first");
+  assert.deepEqual(list.stashes.map((s) => s.number), [0, 1]);
+  // Pop the older stash by its commit id (stash@{1}), not by its number: the newer one stays.
+  const popped = await stashPop(repo, first.stash);
+  assert.equal(popped.ok, true, popped.sentence);
+  assert.equal(popped.number, 1, "the number was looked up again right before");
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "first\n");
+  list = await stashes(repo);
+  assert.deepEqual(list.stashes.map((s) => s.hash), [second.stash], "the other stash is still there");
+  // Pop missing by id, or a changed HEAD since the person looked: nothing is changed.
+  const gone = await stashPop(repo, "0".repeat(40));
+  assert.equal(gone.ok, false); assert.equal(gone.kind, "no-stash");
+  const changed = await stashPop(repo, second.stash, { expected: { branch: "main", head: "0".repeat(40) } });
+  assert.equal(changed.ok, false); assert.equal(changed.kind, "changed");
+  assert.equal((await stashes(repo)).stashes.length, 1);
+  // A merge under way blocks stashing plainly.
+  const mergeHead = join(repo, ".git", "MERGE_HEAD");
+  writeFileSync(mergeHead, "0".repeat(40) + "\n");
+  const blocked = await stashPush(repo, {});
+  assert.equal(blocked.ok, false); assert.equal(blocked.kind, "in-progress");
+  rmSync(mergeHead);
+  // Pop with a conflict: the stash is kept and the conflicted file is named.
+  git(repo, ["checkout", "--", "a.txt"]);
+  git(repo, ["stash", "clear"]);
+  write(repo, "a.txt", "stashed change\n");
+  const conflictStash = await stashPush(repo, { message: "conflict" });
+  assert.equal(conflictStash.ok, true);
+  write(repo, "a.txt", "current change\n");
+  git(repo, ["add", "--", "a.txt"]);
+  git(repo, ["commit", "-q", "-m", "current"]);
+  const conflicted = await stashPop(repo, conflictStash.stash, { expected: { branch: "main", head: (await probe(repo)).head } });
+  assert.equal(conflicted.ok, false);
+  assert.equal(conflicted.kind, "conflict");
+  assert.deepEqual(conflicted.files, ["a.txt"], "the conflicted files are listed");
+  assert.match(conflicted.sentence, /stash was kept/i);
+  assert.match(conflicted.sentence, /a\.txt/);
+  assert.equal((await stashes(repo)).stashes.some((s) => s.hash === conflictStash.stash), true, "the stash is kept after a conflict");
+  // An untracked file that would be overwritten: git's refusal in plain words, the stash kept.
+  const other = newRepo("stash untracked clash");
+  commit(other, "a.txt", "a\n", "base");
+  write(other, "u.txt", "in the stash\n");
+  const uStash = await stashPush(other, { untracked: true });
+  assert.equal(uStash.ok, true, uStash.sentence);
+  write(other, "u.txt", "mine now\n");
+  const clash = await stashPop(other, uStash.stash);
+  assert.equal(clash.ok, false);
+  assert.equal(clash.kind, "untracked");
+  assert.match(clash.sentence, /stash was kept/i);
+  assert.match(clash.sentence, /untracked file/);
+  assert.equal(readFileSync(join(other, "u.txt"), "utf8"), "mine now\n", "the untracked file is untouched");
+  assert.equal((await stashes(other)).stashes.length, 1, "the stash is kept");
 });

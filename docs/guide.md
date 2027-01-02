@@ -197,8 +197,10 @@ What it shows:
   branch), so two worktrees of one repository can be told apart.
 - **Top bar:** Git has the branch-graph icon (a line with two nodes and a side branch); Changes has a file with a
   plus and a minus.
-- **Tabs with counts:** Graph is on. Branches and Stashes show their counts; their views and the buttons that write
-  (Fetch, Pull, Push, Switch, Stash changes, Pop) come in the next step. Nothing in the panel writes today.
+- **Write buttons:** below the head's folder line sit **Fetch**, **Pull** (with the number behind when there is one)
+  and **Push** (with the number ahead when there is one). They rest, saying so, while any git action runs.
+- **Tabs with counts:** Graph, Branches and Stashes are all live; the counts are the commits shown, the local and
+  remote branches, and the stashes.
 - **Graph:** commits newest first, 40 at a time with **Show more commits**. Rows are compact and equal in height: at
   368 px one line holds the lanes, the label badges and the title, with the author's initials (their name in the
   tooltip) and the age at the right; a wide panel adds a quiet second line with the author and age. Labels stand
@@ -240,6 +242,28 @@ What it shows:
   to the last `@` before the query, the whole query and fragment dropped). Meoworc never adds a safe-folder
   exception. Git in another language: exit code 129 still says git is too old, and anything else gives the general
   sentence with git's own localised words under Details.
+- **Fetch, Pull and Push:** Fetch reads the chosen remote and refreshes the counts. Pull runs `pull --ff-only` on the
+  current branch only (never a merge commit and never a rebase, whatever `pull.rebase` or `pull.ff` say), and says
+  plainly when there is no upstream, a detached HEAD, a merge or rebase under way, or the branch or HEAD changed
+  since you looked. Push asks first in a card naming the remote, both branches and the number of commits, and
+  whether it will create the upstream or recreate a gone remote branch; Cancel does nothing. After you press Push
+  it reads HEAD, the branch and the recorded remote target again; if any changed, nothing is pushed and it says so.
+  It pushes only the branch shown, with the full refspec `refs/heads/a:refs/heads/b`: never force, never tags,
+  never a mirror, `remote.*.push` or `push.default`, and a remote moved meanwhile is git's own non-fast-forward
+  refusal. A missing sign-in fails at once with a sentence, never a prompt.
+- **Branches:** local branches (the current one first, then newest commit first, each with its last commit, age and
+  ahead/behind) and remote branches, with a search box. **Switch** switches to a local branch, or to a remote
+  branch as a new local tracking branch after a question saying so; never to a commit or a detached HEAD. A branch
+  open in another worktree says which folder and cannot be switched to from here. With uncommitted changes git
+  decides: its refusal comes back in plain words with a **Stash changes** button that opens the Stashes tab.
+- **Stashes:** each stash with its message, branch, age and file count, a **Stash changes** form (optional message;
+  **Include untracked files**, a visible checkbox, on at first — ignored files are never taken) and **Pop** per
+  stash. Choosing a stash shows its files as for a commit (tracked changes and untracked files), and a file's
+  changes with the same view. Pop uses the stash's commit id, its number looked up again right before; on a conflict
+  the stash is kept and the files in conflict are named; an untracked file that would be overwritten is git's
+  refusal in plain words and the stash is kept.
+- **Before switch, pull, stash and pop:** if a worker (C.A.T or an agent) is working in this repository or any of
+  its worktrees, the question names them and asks first.
 - **Calm:** nothing is read while the panel is hidden, the window is inactive, or during `herdr-app check`. The shown
   folder is followed with `watchFolder` and a slow poll (8 seconds; 30 seconds after a failure), one scan at a time.
   The home folder and another machine's folder are not watched here; they poll.
@@ -253,13 +277,36 @@ repository (fsmonitor, external diff, textconv, attribute diff command, gpg, hoo
 stays unrun and the index untouched). Paths always come after `--` as literal pathspecs, so a name is never read as
 an option, and records are NUL-separated. Ref labels come from `for-each-ref` with the exact names, so a comma in a
 branch or tag and a local branch named `origin/x` stay right. Reading never changes the repository and asks for no
-sign-in. When the writing buttons arrive in the next step, switch, pull, push and stash will run your own git hooks
-as in the terminal; nothing does today. For those writes `exec` sets no environment, so the plan is to keep your own
-credential helpers (macOS keychain, `gh`, Git Credential Manager) and only forbid asking: `credential.interactive=false`
-with an empty `core.askPass` and no terminal prompt, and a time limit that ends git and its children. For SSH, your
-own `core.sshCommand` / `GIT_SSH_COMMAND` stays and `BatchMode=yes` is added only where that can be done without
-replacing it. The writing tests will use a made-up helper that gives a sign-in (succeeds), one that hangs (ends at
-the limit with a clear sentence) and none (fails at once); what a helper returns is never read, shown or logged.
+sign-in.
+
+What writing does, and never does: one write runs at a time (the buttons rest while it runs), after the state is
+read again right before; a branch, HEAD, target branch, stash or recorded remote target that changed meanwhile
+means nothing runs and one sentence says so. Only these commands: **fetch**, **pull --ff-only**, **push** (with the
+full refspec of the branch shown), **switch** (a local branch, or a remote branch as a new local tracking branch)
+and **stash push** / **stash pop**. Nothing else: no `--force`, `--force-with-lease`, drop, clear, reset, clean,
+checkout of paths, merge, rebase, amend, delete, tags or mirror (a mirror remote is turned off for that push).
+Names from git are checked and never read as options; every call goes through `exec` with an argument list.
+For writes **your own configuration counts**: your git hooks run as in the terminal (pre-push, post-checkout,
+post-merge and so on), your filters run (Git LFS works), and your signing settings apply — unlike reading, which
+runs none of them. Your own credential helpers (macOS keychain, `gh`, Git Credential Manager) are kept and only
+asking is forbidden: `credential.interactive=false`, an empty `core.askPass` and no terminal prompt. For SSH your
+own `core.sshCommand` / `GIT_SSH_COMMAND` stays; `BatchMode=yes` is only appended when your command is `ssh` itself
+and does not already set it (an environment command still wins), or used for the default ssh when you set none —
+a wrapper or other program is left exactly as it is. A made-up helper that signs in succeeds and its secret is
+never read, shown or logged; a helper that hangs ends at the time limit; no helper fails at once.
+
+Time limits: 60 s for fetch and push, 120 s for pull, 45 s for switch, 30 s for stash push and pop; a hook, filter
+or signer that asks for input ends at the limit. What a stopped write leaves: **fetch** leaves the working tree and
+index untouched; **push** leaves the local repository unchanged and the remote may or may not have taken the branch
+(fetch before pushing again); **pull** stopped during its local fast-forward may leave `.git/index.lock` and files
+part updated (run `git status` in the terminal); **switch**, **stash push** and **stash pop** stopped while updating
+files may leave `.git/index.lock` (run `git status`); a stopped **stash pop** keeps the stash until a pop finishes.
+A lock left behind is named in the message with what to do. A failure gives one plain sentence — lock file, merge
+or rebase under way, uncommitted changes or an untracked file that would be overwritten, a stash pop conflict with
+the conflicted files named and the stash kept, a missing stash or branch, no upstream, a rejected non-fast-forward
+push, a branch open in another worktree, a hook that stopped it, a signing failure, no sign-in or a refused one, an
+unreachable remote, old git, not a repository, dubious ownership, a missing folder, an unreachable machine — with
+git's own words under **Details**, sign-ins in addresses removed.
 
 Sizes, measured on a made-up repository with 20,001 commits and 201 branches and a 20,000-line diff: a whole panel
 scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15–0.2 seconds; a

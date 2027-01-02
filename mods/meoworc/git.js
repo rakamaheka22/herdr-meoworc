@@ -11,8 +11,8 @@ import {
   parseWorktrees, reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
 import {
-  WRITE_TIMEOUTS, fetchCommand, pathInside, pullCommand, pushCommand, safeName, switchLocalCommand, switchRemoteCommand,
-  writeFailure, writePrefix, writeTimeout,
+  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pathInside, pullCommand, pushCommand, safeName, stashPopCommand,
+  stashPushCommand, switchLocalCommand, switchRemoteCommand, writeFailure, writePrefix, writeTimeout,
 } from "./git-write-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
@@ -422,12 +422,14 @@ async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, 
     return { ok: false, kind: "no-git", sentence: NO_GIT, detail };
   }
   if (r.code === 0) return { ok: true, out: String(r.stdout ?? ""), err: String(r.stderr ?? "") };
-  const stderr = String(r.stderr ?? "");
-  const detail = safeDetail(stderr) || undefined;
+  const stderr = String(r.stderr ?? ""), stdout = String(r.stdout ?? "");
+  // Some failures (a stash pop conflict, for one) put their words on stdout, not stderr: read both.
+  const words = `${stderr}${stderr && stdout ? "\n" : ""}${stdout}`.trim();
+  const detail = safeDetail(words) || undefined;
   const c = classifyGitError(stderr, { on, code: r.code });
   if (c.kind !== "git") return { ok: false, kind: c.kind, sentence: c.sentence, detail };
   if (/is not a git command/i.test(stderr)) return { ok: false, kind: "old", sentence: TOO_OLD, detail };
-  const w = writeFailure(stderr, { what, code: r.code });
+  const w = writeFailure(words, { what, code: r.code });
   return { ok: false, kind: w.kind, sentence: w.sentence, ...(detail ? { detail } : {}) };
 }
 
@@ -669,5 +671,149 @@ export async function switchBranch(folder, target, { on = null, timeout = null, 
         ? `Switched to a new branch ${label}, tracking ${target.remote}/${target.branch}.`
         : `Switched to ${label}.`,
     };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ writes: stashes
+
+/** The Stashes tab's list: each stash's commit id, number, message, branch, age time and file count. Read only. */
+export async function stashes(folder, { on = null } = {}) {
+  const g = await folderGit(folder, on);
+  const r = await g(["stash", "list", "--format=%H%x00%gd%x00%ct%x00%s%x00%P"]);
+  if (!r.ok) return r;
+  const raw = [];
+  for (const line of r.out.split("\n")) {
+    if (!line.trim()) continue;
+    const [hash, ref, at, subject, parentsRaw] = line.split("\0");
+    if (!hash) continue;
+    const parents = String(parentsRaw ?? "").trim().split(/\s+/).filter(Boolean);
+    const m = /^(?:WIP on|On) ([^:]+): (.*)$/.exec(String(subject ?? ""));
+    const num = /^stash@\{(\d+)\}$/.exec(String(ref ?? ""));
+    raw.push({
+      hash, number: num ? Number(num[1]) : raw.length, ref: ref || `stash@{${raw.length}}`,
+      at: at ? Number(at) * 1000 : null, subject: String(subject ?? ""),
+      branch: m ? m[1] : null, message: m ? m[2] : String(subject ?? ""), parents,
+    });
+  }
+  const withFiles = await Promise.all(raw.map(async (s) => {
+    const num = await g(["stash", "show", "--include-untracked", "--numstat", "-z", s.hash]);
+    return { ...s, files: num.ok ? parseNumstatZ(num.out).length : null };
+  }));
+  return { ok: true, stashes: withFiles };
+}
+
+/** One stash's changed files, as for a commit: the tracked changes against its first parent, plus the untracked
+ *  files from its third parent when it has one. Read only. */
+export async function stashFiles(folder, hash, { on = null } = {}) {
+  const h = isHash(hash);
+  if (!h) return { ok: false, kind: "git", sentence: "That stash is no longer there." };
+  const g = await folderGit(folder, on);
+  const par = await g(["show", "-s", "--format=%P", h]);
+  if (!par.ok) return par;
+  const parents = par.out.trim().split(/\s+/).filter(Boolean);
+  if (!parents.length) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there." };
+  const [names, nums] = await Promise.all([
+    g(["diff-tree", "-r", "-M", "-z", "--name-status", parents[0], h, "--"]),
+    g(["diff-tree", "-r", "-M", "-z", "--numstat", parents[0], h, "--"]),
+  ]);
+  if (!names.ok) return names;
+  const files = fileRows(parseNameStatusZ(names.out), nums.ok ? parseNumstatZ(nums.out) : []);
+  if (parents.length > 2) {
+    const [un, um] = await Promise.all([
+      g(["diff-tree", "-r", "--root", "--no-commit-id", "-M", "-z", "--name-status", parents[2], "--"]),
+      g(["diff-tree", "-r", "--root", "--no-commit-id", "-M", "-z", "--numstat", parents[2], "--"]),
+    ]);
+    if (un.ok) {
+      const rows = fileRows(parseNameStatusZ(un.out), um.ok ? parseNumstatZ(um.out) : []);
+      for (const f of rows) files.push({ ...f, untracked: true, stashUntracked: true });
+    }
+  }
+  return { ok: true, hash: h, files };
+}
+
+/** One file's changes in a stash, parsed as for a commit file: tracked differences against the stash's first
+ *  parent, or an untracked file from its third parent. Read only. */
+export async function stashFileDiff(folder, hash, file, { on = null } = {}) {
+  const h = isHash(hash);
+  if (!h || !file?.path) return { ok: false, kind: "git", sentence: "That stash file is not known." };
+  const g = await folderGit(folder, on);
+  const par = await g(["show", "-s", "--format=%P", h]);
+  if (!par.ok) return par;
+  const parents = par.out.trim().split(/\s+/).filter(Boolean);
+  if (!parents.length) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there." };
+  const names = [...new Set([file.origPath, file.path].filter(Boolean))].map(literal);
+  let r;
+  if (file.stashUntracked || file.untracked) {
+    if (parents.length < 3) return { ok: false, kind: "git", sentence: "That stash has no untracked files." };
+    r = await g(["show", "--format=", "--no-ext-diff", "--no-textconv", "--unified=3", parents[2], "--", ...names], { timeout: 20_000 });
+  } else {
+    r = await g(["diff", parents[0], h, "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names], { timeout: 20_000 });
+  }
+  if (!r.ok) return r;
+  const parsed = parseDiff(r.out);
+  const cut = Boolean(parsed.cut) || (r.out?.length ?? 0) >= DIFF_CAP - 4096;
+  return { ok: true, text: r.out, diff: parsed, cut };
+}
+
+/** Stashes the uncommitted changes: tracked ones, and untracked ones when asked (ignored files are never taken:
+ *  no --all). The branch and HEAD are read again first; a changed state, a merge/rebase under way, or nothing
+ *  to save each say so and run nothing. */
+export async function stashPush(folder, { on = null, timeout = null, message = "", untracked = true, expected = null } = {}) {
+  return runWrite(folder, {
+    on, what: "stashPush", timeout,
+    expect: (state) => {
+      if (state.state?.merge || state.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
+      if (expected && (state.branch !== expected.branch || (expected.head && state.head !== expected.head))) {
+        return { ok: false, kind: "changed", sentence: "The branch or HEAD changed since you looked. Nothing was stashed." };
+      }
+      return null;
+    },
+  }, async (run, state) => {
+    const tracked = (state.staged ?? 0) + (state.unstaged ?? 0);
+    const all = tracked + (state.untracked ?? 0);
+    if (all === 0) return { ok: true, kind: "nothing", sentence: "Nothing to stash: there are no uncommitted changes." };
+    if (!untracked && tracked === 0) return { ok: true, kind: "nothing", sentence: "Nothing to stash: only untracked files changed, and they are not included." };
+    const cmd = stashPushCommand({ message, untracked });
+    const r = await run(cmd);
+    if (!r.ok) return r;
+    if (/No local changes to save/i.test(`${r.out}\n${r.err}`)) return { ok: true, kind: "nothing", sentence: "Nothing to stash: there were no changes to save." };
+    const ref = await readRef(folder, "refs/stash", on);
+    return { ok: true, kind: "ok", stash: ref.ok ? ref.sha : null, sentence: untracked ? "Stashed your changes, untracked files included." : "Stashed your changes." };
+  });
+}
+
+/** Pops a stash by its commit id (the list is looked up again right before: present by that id, never only by its
+ *  number). A conflict keeps the stash and lists the files in conflict in the sentence; an untracked file that
+ *  would be overwritten is git's refusal in plain words, stash kept. */
+export async function stashPop(folder, hash, { on = null, timeout = null, expected = null } = {}) {
+  const h = isHash(hash);
+  if (!h) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
+  return runWrite(folder, {
+    on, what: "stashPop", timeout,
+    expect: (state) => {
+      if (state.state?.merge || state.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
+      if (expected && (state.branch !== expected.branch || (expected.head && state.head !== expected.head))) {
+        return { ok: false, kind: "changed", sentence: "The branch or HEAD changed since you looked. Nothing was popped." };
+      }
+      return null;
+    },
+  }, async (run) => {
+    const g = await folderGit(folder, on);
+    const list = await g(["stash", "list", "--format=%H%x00%gd"]);
+    if (!list.ok) return list;
+    const rows = list.out.split("\n").filter(Boolean).map((l) => l.split("\0"));
+    const at = rows.findIndex(([sha]) => sha === h);
+    if (at < 0) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
+    // Git's pop needs the reflog number: looked up again right before from the commit id, never taken from the UI.
+    const cmd = stashPopCommand({ hash: h, number: at });
+    if (!cmd) return { ok: false, kind: "no-stash", sentence: "That stash is no longer there. Nothing was changed." };
+    const r = await run(cmd);
+    if (r.ok) return { ok: true, kind: "ok", number: at, sentence: "Popped the stash." };
+    if (r.kind === "conflict") {
+      const u = await g(["diff", "--name-only", "--diff-filter=U", "-z", "--"]);
+      const files = u.ok ? u.out.split("\0").filter(Boolean) : [];
+      return { ok: false, kind: "conflict", files, sentence: conflictSentence(files), detail: r.detail ?? "" };
+    }
+    return r;
   });
 }
