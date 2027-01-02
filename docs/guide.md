@@ -84,8 +84,9 @@ also needs `uvx` (`uv`).
 `jira.json` holds `{ "url", "username", "token" }`, and `slack.json` is `slack-watch`'s config with `"token"` added.
 The folder can be read only by you (0700) and so can the files (0600). **They are plain text**, like the other
 settings on this computer: programs running as you can read them. A key is never put in a command line, printed in an
-output, error or notice, or written to Herdr's `shared.json` or your notes. While you type, it goes to a draft file
-beside the saved one; Cancel, closing the dialog, or the next opening after a crash removes it.
+output, error or notice, or written to Herdr's `shared.json` or your notes. On Test or Finish, it is written to a draft
+file beside the saved one; No, Cancel, closing the dialog, quitting or reloading removes it, and at the next start
+leftover drafts older than five minutes are removed too (never a saved key).
 
 **Existing settings still work.** Without a key of its own, Meoworc reads what you already have, as before, and never
 changes or copies it. Setup shows such a source as "Connected through your OpenCode settings" or "Connected through
