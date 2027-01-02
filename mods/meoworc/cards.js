@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, focused, panes, run, shared } from "herdr";
+import { agents, checking, focused, panes, run, shared } from "herdr";
 import { C } from "./palette.js";
 import { byUrgency, counts, dots, paneName, today } from "./model.js";
 import { dotMatrix, KIND, pillBar } from "./charts.js";
@@ -8,8 +8,8 @@ import { todayLine } from "./stats-model.js";
 import { usageFeed } from "./usage.js";
 import { HISTORY } from "./watch.js";
 import { Commits, crewRows, everyone, facts, openWorker } from "./crew.js";
-import { face } from "./avatar.js";
-import { Redraws } from "./photos.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { cardHeader, lined, newWorker, page, pill, programIcon, showPage, Sized, STATUS, statusBadge, icon } from "./ui.js";
 
 export const card = () => v_flex().size_full().min_h(0).p(14).text_color(C.charcoal).overflow_hidden();
@@ -50,7 +50,7 @@ export class AgentsCard {
   render(cx) {
     const count = counts(everyone());
     const rows = byUrgency(crewRows());
-    this.photos.changed(rows.filter((r) => r.address || r.terminal).map((r) => `${r.address ?? r.terminal}:${r.name}`).join("|"), cx);
+    this.photos.changed(photoSignature(rows.map((r) => photoOf(r.address ?? r.terminal))), cx, !checking());
     this.commits.watch(rows, cx);
     const list = v_flex().id("board-workers").min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(rows.map((r) => this.row(r))));
     const usage = this.feed.state.lists?.usage, spent = usage ? todayLine(usage.data, usage.models, Date.now()) : null;
@@ -104,7 +104,7 @@ export class TerminalHead {
 
   render(cx) {
     const agent = agents().find((a) => a.address === focused()?.agent);
-    this.photos.changed(agent?.address ?? "none", cx);
+    this.photos.changed(photoSignature([photoOf(agent?.address)]), cx, !checking());
     const row = h_flex().size_full().px(4).gap(10).items_center().text_color(C.onChrome);
     if (!agent) {
       const left = panes().find((p) => p.terminal === focused()?.agent); // the shell of an agent that ended
@@ -119,7 +119,7 @@ export class TerminalHead {
       run("agent.focus", { terminal: agent.address });
     };
     return row
-      .child(face(agent.address, agent.program, 40, { name: agent.pane_name ?? agent.program?.name, agent: agent.program?.name }))
+      .child(face(agent.address, agent.program, 40, { name, agent: agent.program?.name }))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(known?.task ?? agent.space_name))
       .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))

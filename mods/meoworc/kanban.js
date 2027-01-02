@@ -1,4 +1,5 @@
 import { div } from "gpui-kit";
+import { checking } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { C } from "./palette.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
@@ -8,8 +9,8 @@ import { ago } from "./model.js";
 import { Progress } from "./progress.js";
 import { badge, openInbox, page, progressMark, statusBadge, tag, waiting } from "./ui.js";
 import { Hold } from "./watch.js";
-import { face } from "./avatar.js";
-import { Redraws } from "./photos.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { coordinator } from "./coordinator.js";
 import { LEAD, shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
@@ -61,7 +62,7 @@ export class KanbanPage {
     this.panel.box.typing.begin();
     this.cards.watch(cx);
     const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
-    this.photos.changed([...rows.filter((r) => r.address || r.terminal).map((r) => `${r.address ?? r.terminal}:${r.name}`), this.panel.row?.address ?? ""].join("|"), cx);
+    this.photos.changed(photoSignature([...rows.map((r) => photoOf(r.address ?? r.terminal)), photoOf(this.panel.row?.address)]), cx, !checking());
     const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).cursor_pointer()

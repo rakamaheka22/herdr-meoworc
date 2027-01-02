@@ -26,6 +26,16 @@ test("no usable letter falls back to the agent's name, else ?, and never cuts a 
   assert.equal(initialsFor(" - 👩‍💻", "claude"), "C");
 });
 
+test("initials stay at most two letters after upper-casing, by grapheme, without reading whole long words", () => {
+  assert.equal(initialsFor("ßeta x", "x"), "SX", "ß upper-cases to SS but counts as one letter");
+  assert.equal(initialsFor("ﬃx yy", "x"), "FY", "a ligature stays one letter");
+  assert.equal(initialsFor("e\u0301clair soleil", "x"), "E\u0301S", "a combining mark stays with its letter");
+  const long = "a".repeat(200_000) + " b";
+  const started = Date.now();
+  assert.equal(initialsFor(long, "x"), "AB");
+  assert.ok(Date.now() - started < 200, "a very long word takes no spreading");
+});
+
 test("a worker's background is stable for its id, calm, not Main or Second, and has 4.5:1 white text in light and dark", () => {
   const a = faceColour("t1"), b = faceColour("t1"), c = faceColour("t2");
   assert.deepEqual(a, b);
