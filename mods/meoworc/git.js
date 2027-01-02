@@ -17,6 +17,30 @@ import {
 } from "./git-write-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
+
+/** Time limits in ms. GRACE is how long past Herdr's limit we wait ourselves: Herdr answers at its limit when it
+ *  has to stop the child itself, but when the child ended by itself and a program it started still holds its
+ *  output open, Herdr's call joins the readers with no limit. At the limit plus GRACE we stop waiting with the
+ *  same honest time-out; tests lower these so a held output is proven in milliseconds, never in seconds. */
+export const GIT_LIMITS = { read: 15_000, quick: 5_000, status: 20_000, grace: 10_000 };
+
+/** Runs Herdr's exec with our own upper limit. A late answer of an exec we gave up on is dropped: it can never
+ *  overwrite anything newer, open a lock, or go unhandled. */
+export function boundedExec(command, args, options = {}) {
+  const timeout = Number(options?.timeout);
+  const limit = Number.isFinite(timeout) && timeout > 0 ? timeout : 30_000;
+  const upper = limit + GIT_LIMITS.grace;
+  const answer = exec(command, args, options);
+  answer.catch(() => { /* a late failure after our limit is dropped */ });
+  let timer;
+  const own = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const seconds = Math.round(upper / 100) / 10;
+      reject(new Error(`${command} timed out waiting for its output after ${seconds} s: it may have finished and a program it started still holds its output`));
+    }, upper);
+  });
+  return Promise.race([answer, own]).finally(() => clearTimeout(timer));
+}
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
 export const NO_REPO = "No repository here. Open a terminal in a project folder, or make one with git init.";
 export const UNTRUSTED = "Git does not trust this folder's owner (dubious ownership). Ask your administrator about the folder's owner; Meoworc adds no exception.";
@@ -69,7 +93,7 @@ export function classifyGitError(stderr, { on = null, code = null } = {}) {
 async function filterArgs(folder, on) {
   let r;
   try {
-    r = await exec("git", [...GIT, "config", "--name-only", "-z", "--get-regexp", "^filter\\."], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    r = await boundedExec("git", [...GIT, "config", "--name-only", "-z", "--get-regexp", "^filter\\."], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
   } catch { return []; }
   if (r.code !== 0 || !r.stdout) return [];
   const drivers = new Set();
@@ -87,10 +111,10 @@ async function filterArgs(folder, on) {
   return out;
 }
 
-async function git(folder, args, { on = null, filters = [], timeout = 15_000, allowDiff = false } = {}) {
+async function git(folder, args, { on = null, filters = [], timeout = GIT_LIMITS.read, allowDiff = false } = {}) {
   let r;
   try {
-    r = await exec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
+    r = await boundedExec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
   } catch (e) {
     const msg = e?.message ?? String(e);
     // A missing folder's message carries the folder path: check it before the word "timeout" in a folder name.
@@ -176,7 +200,7 @@ export async function probe(folder, { on = null } = {}) {
     // 1,000 with a short limit, so a new folder counts its files and a folder with very many never holds the
     // panel: over the limit (or out of time) the count is "1,000+". status lists no untracked paths of its own.
     const [st, u] = await Promise.all([
-      g(["status", "--porcelain=v2", "--branch", "--untracked-files=no", "-z"], { timeout: 20_000 }),
+      g(["status", "--porcelain=v2", "--branch", "--untracked-files=no", "-z"], { timeout: GIT_LIMITS.status }),
       untrackedList(g),
     ]);
     if (!st.ok) return { ok: false, kind: st.kind, sentence: st.sentence, detail: st.detail };
@@ -234,7 +258,7 @@ export async function probe(folder, { on = null } = {}) {
 /** The branch, upstream and changed paths of a work tree, from git status --porcelain=v2 --branch -z. */
 export async function status(folder, { on = null } = {}) {
   const g = await folderGit(folder, on);
-  const r = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: 20_000 });
+  const r = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: GIT_LIMITS.status });
   if (!r.ok) return r;
   return { ok: true, status: parseStatusZ(r.out) };
 }
@@ -244,7 +268,7 @@ export async function log(folder, { skip = 0, count = 40, on = null } = {}) {
   const g = await folderGit(folder, on);
   const [r, refs, head] = await Promise.all([
     g(["log", "-z", "-n", String(count + 1), "--skip", String(skip), "--date-order",
-      "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%B", "HEAD", "--"], { timeout: 20_000 }),
+      "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%B", "HEAD", "--"], { timeout: GIT_LIMITS.status }),
     g(["for-each-ref", "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(*objectname)%00%(symref)", "refs/heads", "refs/remotes", "refs/tags"]),
     g(["symbolic-ref", "-q", "--short", "HEAD"]),
   ]);
@@ -270,7 +294,7 @@ export async function commitCount(folder, { on = null } = {}) {
 /** The common git folder of the repository a folder is in (same for every worktree), or null. Read only. */
 export async function commonDirOf(folder, { on = null } = {}) {
   try {
-    const r = await exec("git", [...GIT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    const r = await boundedExec("git", [...GIT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
     return r.code === 0 ? trimEnd(String(r.stdout ?? "").trim()) || null : null;
   } catch { return null; }
 }
@@ -380,7 +404,7 @@ export async function fileDiff(folder, target, { on = null } = {}) {
   let r;
   if (target.untracked) {
     for (const nil of DEV_NULL) {
-      r = await g(["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--unified=3", "--", nil, target.path], { timeout: 20_000, allowDiff: true });
+      r = await g(["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--unified=3", "--", nil, target.path], { timeout: GIT_LIMITS.status, allowDiff: true });
       if (r.ok) break;
     }
     if (!r?.ok) return r ?? { ok: false, kind: "git", sentence: "Git could not do that." };
@@ -392,7 +416,7 @@ export async function fileDiff(folder, target, { on = null } = {}) {
     } else {
       args = ["diff", ...(target.staged ? ["--cached"] : []), "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names.map(literal)];
     }
-    r = await g(args, { timeout: 20_000 });
+    r = await g(args, { timeout: GIT_LIMITS.status });
     if (!r.ok) return r;
   }
   const parsed = parseDiff(r.out);
@@ -462,7 +486,7 @@ const blockOf = (p) => writeBlocker({ ...(p?.state ?? {}), conflicted: p?.confli
  *  wins over core.sshCommand, so their environment command is kept too. */
 async function readSshCommand(folder, on) {
   try {
-    const r = await exec("git", ["--no-pager", "config", "--get", "core.sshCommand"], { cwd: folder, timeout: 5000, on: on ?? undefined });
+    const r = await boundedExec("git", ["--no-pager", "config", "--get", "core.sshCommand"], { cwd: folder, timeout: GIT_LIMITS.quick, on: on ?? undefined });
     const value = r.code === 0 ? String(r.stdout ?? "").trim() : "";
     return value || null;
   } catch { return null; }
@@ -475,7 +499,7 @@ async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, 
   const started = Date.now();
   let r;
   try {
-    r = await exec("git", full, { cwd: folder, timeout, on: on ?? undefined });
+    r = await boundedExec("git", full, { cwd: folder, timeout, on: on ?? undefined });
   } catch (e) {
     const msg = e?.message ?? String(e);
     const detail = safeDetail(msg) || undefined;
@@ -607,7 +631,7 @@ async function remotePushLine(folder, context, on) {
   // It talks to a remote, so it runs with the same write prefix as fetch/push/pull: no asking, ssh BatchMode.
   const ssh = await readSshCommand(folder, on);
   try {
-    const r = await exec("git", [...writePrefix({ sshCommand: ssh }), ...cmd], { cwd: folder, on: on ?? undefined, timeout: 20_000 });
+    const r = await boundedExec("git", [...writePrefix({ sshCommand: ssh }), ...cmd], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.status });
     if (r.code !== 0) return { ok: false, sha: null, arrived: false, text: `The remote ${p.remote} could not be checked; fetch to see whether ${p.branch} arrived.` };
     const line = String(r.stdout ?? "").trim().split("\n")[0] || "";
     const sha = line.split(/\s+/)[0] || null;
@@ -826,7 +850,7 @@ async function readBranchConfig(g, branch) {
  *  exit 1 with no words), a failure result when the read itself failed. */
 async function readRef(folder, ref, on) {
   try {
-    const r = await exec("git", [...GIT, "rev-parse", "--verify", "-q", ref], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    const r = await boundedExec("git", [...GIT, "rev-parse", "--verify", "-q", ref], { cwd: folder, on: on ?? undefined, timeout: GIT_LIMITS.quick });
     if (r.code === 0) return { ok: true, sha: String(r.stdout ?? "").trim() || null };
     if (r.code === 1 && !String(r.stderr ?? "").trim()) return { ok: true, sha: null };
     return { ok: false, kind: "git", sentence: "Git could not read the branch.", detail: safeDetail(r.stderr) };
@@ -1065,9 +1089,9 @@ export async function stashFileDiff(folder, hash, file, { on = null } = {}) {
   let r;
   if (file.stashUntracked || file.untracked) {
     if (parents.length < 3) return { ok: false, kind: "git", sentence: "That stash has no untracked files." };
-    r = await g(["show", "--format=", "--no-ext-diff", "--no-textconv", "--unified=3", parents[2], "--", ...names], { timeout: 20_000 });
+    r = await g(["show", "--format=", "--no-ext-diff", "--no-textconv", "--unified=3", parents[2], "--", ...names], { timeout: GIT_LIMITS.status });
   } else {
-    r = await g(["diff", parents[0], h, "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names], { timeout: 20_000 });
+    r = await g(["diff", parents[0], h, "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names], { timeout: GIT_LIMITS.status });
   }
   if (!r.ok) return r;
   const parsed = parseDiff(r.out);

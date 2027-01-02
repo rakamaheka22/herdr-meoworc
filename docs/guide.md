@@ -317,8 +317,10 @@ Time limits are a last resort, not the normal answer to slowness: about 5 minute
 minutes (Herdr's maximum) for the commands that change the folder (pull, switch, stash push and pop), because
 Herdr ends git hard and a limit hit during a folder change can leave a half-changed folder and a lock. After about
 10 s the panel says **Still running: …** with the time and stays readable; there is no Stop button for the
-commands that change the folder. When the limit is reached Meoworc only knows it stopped waiting: Herdr kills git
-itself, not its children, so a hook, filter, helper, ssh or signer may still be finishing. The panel then reads
+commands that change the folder. A hook that leaves a program running in the background keeps the action waiting
+until the limit (if git finished and that program still holds its output, Meoworc stops waiting about 10 s after
+the limit with the same honest card and lock). When the limit is reached Meoworc only knows it stopped waiting:
+Herdr kills git itself, not its children, so a hook, filter, helper, ssh or signer may still be finishing. The panel then reads
 the state and says what it finds — lock files named through git (`rev-parse --git-path` for the known lock names,
 the current branch and upstream, and every ref with its log), each read through Herdr the same way on this
 machine (inside or outside home) and on another machine; the changed files now; whether the stash is still

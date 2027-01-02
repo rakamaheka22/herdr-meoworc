@@ -1289,7 +1289,7 @@ test("Push without upstream says it will create one; a changed HEAD after the qu
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy));
+  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy, 15000), "the hook push ended");
   assert.match(panel.writeError.sentence, /hook or the remote stopped this action/);
   tree = panel.render(ctx.cx);
   assert.equal(panel.writeShowDetails, false, "details stay folded at first");

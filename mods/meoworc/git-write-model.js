@@ -173,10 +173,11 @@ export function pathInside(child, root) {
 }
 
 /** What a write says when the time limit ran out. Honest: Herdr stops git hard (SIGKILL to git itself, not its
- *  children), so Meoworc only knows it stopped waiting; a hook, filter, helper, ssh or even git itself may still
- *  be finishing. Per command: what may be left behind (index.lock and the working tree) and what to do. */
+ *  children), and when git ended by itself a program a hook or filter started may still hold its output open, so
+ *  Meoworc only knows it stopped waiting: git may still be finishing, or git may have finished and that program
+ *  still holds on. Per command: what may be left behind (index.lock and the working tree) and what to do. */
 export function writeTimeout(what = "") {
-  const base = "Git took too long; Meoworc stopped waiting. Git, a hook, a filter or SSH may still be finishing — check git status (and the remote after a push) before trying again.";
+  const base = "Git took too long; Meoworc stopped waiting. Git may still be finishing, or it may have finished and a program a hook, filter or SSH started still holds on — check git status (and the remote after a push) before trying again.";
   switch (what) {
     case "fetch":
       return `${base} A fetch does not write the working tree or index; it may finish later or leave a .lock file under .git.`;

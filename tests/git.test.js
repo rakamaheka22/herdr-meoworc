@@ -23,12 +23,17 @@ const pkg = (name, src) => {
 };
 pkg("herdr", `
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null, readRefuse: null };
+export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null, readRefuse: null, held: [], heldWhen: null, waitForFile: null };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
   __state.calls.push([command, args, { ...options }]);
   if (__state.execBefore) __state.execBefore(command, args, options);
+  // "held": git ended by itself, but a program it started still holds its output open, so exec never answers.
+  if (__state.execTimeoutMode === "held" && (!__state.heldWhen || __state.heldWhen(command, args, options))) {
+    (__state.held ??= []).push({ resolve, reject, args });
+    return;
+  }
   if (__state.execReject) { const m = __state.execReject; __state.execReject = null; reject(new Error(m)); return; }
   if (__state.missing) { reject(new Error("spawn " + command + " ENOENT")); return; }
   if (options.on && __state.offline.has(options.on)) { reject(new Error("machine " + options.on + " is unreachable")); return; }
@@ -40,7 +45,17 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
   child.stdout.on("data", (d) => { stdout += d; });
   child.stderr.on("data", (d) => { stderr += d; });
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
+    // Under heavy load a hook or helper may still be starting when the limit hits. Wait (bounded) for the file it
+    // writes first, so the kill tests what it means to; then kill.
+    if (__state.waitForFile) {
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 15000) {
+        try { if (readFileSync(__state.waitForFile, "utf8").length > 0) break; } catch { /* not yet */ }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      if (done) return;
+    }
     // Like Herdr's exec (0.1.21 src/mods.rs run_blocking): child.kill() kills git itself (SIGKILL to its pid),
     // never its children. Tests can pick another host behaviour with execTimeoutMode: "group" | "none" | "resolve".
     const mode = __state.execTimeoutMode || "git";
@@ -85,7 +100,7 @@ const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
   branches, switchBranch, stashes, stashFiles, stashFileDiff, stashPush, stashPop,
-  checkTimedOut, timedOutWrite, unlockTimedOut,
+  checkTimedOut, timedOutWrite, unlockTimedOut, GIT_LIMITS,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -114,14 +129,62 @@ const newRepo = (label = "repo", { branch = "main" } = {}) => {
   return dir;
 };
 const write = (dir, name, body) => { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), body); };
-const killPidFile = (file) => {
-  try {
-    const pid = Number(readFileSync(file, "utf8").trim());
-    if (!(pid > 0)) return;
-    // On Windows `$$` is Git Bash's own pid: only Git Bash's kill knows it; process.kill cannot end it.
-    if (WIN) { spawnSync(SH, ["-c", `kill -9 ${pid}`], { encoding: "utf8" }); return; }
-    process.kill(pid, "SIGKILL");
-  } catch { /* already gone */ }
+const pidFromFile = (file) => { try { const p = Number(readFileSync(file, "utf8").trim()); return p > 0 ? p : 0; } catch { return 0; } };
+/** Whether a pid from a hook's `$$` is alive: on Windows only Git Bash's kill knows those pids. */
+const alivePid = (pid) => {
+  if (!(pid > 0)) return false;
+  if (!WIN) { try { process.kill(pid, 0); return true; } catch { return false; } }
+  return spawnSync(SH, ["-c", `kill -0 ${pid}`], { encoding: "utf8" }).status === 0;
+};
+const killPid = (pid) => {
+  if (!(pid > 0)) return;
+  // On Windows `$$` is Git Bash's own pid: only Git Bash's kill knows it; process.kill cannot end it.
+  if (WIN) { spawnSync(SH, ["-c", `kill -9 ${pid}`], { encoding: "utf8" }); return; }
+  try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+};
+const killPidFile = (file) => killPid(pidFromFile(file));
+/** Bounded wait for something the test waits on (a hook's pid and output), never a fixed sleep. */
+const until = async (fn, ms = 10000) => {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    let ok = false;
+    try { ok = Boolean(await fn()); } catch { ok = false; }
+    if (ok) return true;
+    await wait(25);
+  }
+  return false;
+};
+/** Waits (bounded) until the pid file is written, then ends that pid: also runs when an assertion failed before. */
+const killWhenWritten = async (file, ms = 15000) => {
+  const found = await until(() => pidFromFile(file) > 0, ms);
+  if (found) killPidFile(file);
+  return found;
+};
+/** Processes whose command line mentions this test's own label (its temporary repositories and remotes). */
+const processesFor = (label) => {
+  if (WIN) {
+    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.Name -notin @('powershell.exe','pwsh.exe') -and $_.CommandLine -like '*${label.replace(/'/g, "''")}*' } | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }`;
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" });
+    return (r.stdout ?? "").split(/\r?\n/).filter((l) => /^\d+\s/.test(l.trim()));
+  }
+  const r = spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+  return (r.stdout ?? "").split("\n").filter((l) => l.includes(label));
+};
+/** Ends anything this test started that is still alive (hook, its sleep child's parent, a local receive-pack),
+ *  by matched pid only, and says whether none is left. */
+const endLeftovers = async (label, ms = 8000) => {
+  for (let round = 0; round < 3; round++) {
+    const left = processesFor(label);
+    if (!left.length) return true;
+    for (const line of left) {
+      const pid = Number(String(line).trim().split(/\s+/)[0]);
+      if (!(pid > 0) || pid === process.pid) continue;
+      if (WIN) spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+      else { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    }
+    await wait(120);
+  }
+  return until(() => processesFor(label).length === 0, ms);
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const commit = (dir, file, text, message, { extraEnv = {} } = {}) => {
@@ -804,9 +867,13 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     // A helper that hangs: the limit ends git itself (not its children, like Herdr). The panel says so honestly,
     // reads what is found, keeps the repository locked until a Check again finds it clear.
     const hang = (hangDir = httpClient("helper hang", `http://127.0.0.1:${srv.port}/repo.git`));
-    git(hang, ["config", "credential.helper", "!f() { echo $$ > helper.pid; while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hang-marker.txt; done; }; f"]);
+    git(hang, ["config", "credential.helper", "!f() { echo $$ > helper.pid; echo started >> hang-marker.txt; i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done; }; f"]);
     const startedHang = Date.now();
-    const timed = await runWrite(hang, { what: "fetch", timeout: 900 }, (run) => run(fetchCommand("origin")));
+    herdr.__state.waitForFile = join(hang, "hang-marker.txt"); // the kill waits, bounded, for the helper to be up
+    let timed;
+    try {
+      timed = await runWrite(hang, { what: "fetch", timeout: 900 }, (run) => run(fetchCommand("origin")));
+    } finally { herdr.__state.waitForFile = null; }
     const took = Date.now() - startedHang;
     assert.equal(timed.ok, false);
     assert.equal(timed.kind, "timeout");
@@ -815,25 +882,24 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.match(timed.sentence, /No lock file is left/);
     assert.match(timed.sentence, /Check again/);
     assert.match(timed.sentence, /Meoworc never removes a lock itself/);
-    assert.ok(took >= 700 && took < 5000, `it ends at the limit (took ${took} ms)`);
+    assert.ok(took >= 700 && took < 20000, `it ends at the limit (took ${took} ms)`);
     const marker = join(hang, "hang-marker.txt");
-    assert.ok(existsSync(marker), "the helper was running when the limit hit");
-    await wait(300);
-    const size1 = statSync(marker).size;
-    await wait(300);
-    assert.ok(statSync(marker).size > size1, "only git itself ended; the helper child is still finishing (real Herdr)");
+    const helperPid = pidFromFile(join(hang, "helper.pid"));
+    assert.ok(helperPid > 0 && existsSync(marker), "the helper was running when the limit hit");
+    assert.ok(await until(() => alivePid(helperPid), 5000), "only git itself ended; the helper child is still finishing (real Herdr)");
     // Writes in this repository stay locked while it is unclear.
     const blocked = await runWrite(hang, { what: "fetch", timeout: 500 }, (run) => run(fetchCommand("origin")));
     assert.equal(blocked.ok, false); assert.equal(blocked.kind, "blocked");
     assert.ok(timedOutWrite(hang), "the repository carries a timeout report");
-    killPidFile(join(hang, "helper.pid"));
-    await wait(300);
+    assert.ok(await killWhenWritten(join(hang, "helper.pid"), 2000), "the helper pid was written");
+    assert.ok(await until(() => !alivePid(helperPid), 5000), "the helper child is ended");
     const cleared = await checkTimedOut(hang);
     assert.equal(cleared.blocked, false, "a check finds no lock and the repository readable, so writes unlock");
     assert.equal(timedOutWrite(hang), null);
     assert.equal(JSON.stringify(timed).includes("secret-token"), false);
   } finally {
-    if (hangDir) killPidFile(join(hangDir, "helper.pid"));
+    herdr.__state.waitForFile = null;
+    if (hangDir) { await killWhenWritten(join(hangDir, "helper.pid"), 2000); killPidFile(join(hangDir, "helper.pid")); }
     await srv.close();
   }
 });
@@ -1299,8 +1365,10 @@ test("a hook that asks for input ends at the time limit: only git is killed, the
   commit(repo, "a.txt", "one\n", "one");
   git(repo, ["remote", "add", "origin", bare]);
   const hook = join(repo, ".git", "hooks", "pre-push");
-  writeFileSync(hook, "#!/bin/sh\necho $$ > hook.pid\nwhile :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hook-out.txt; done\n");
+  writeFileSync(hook, "#!/bin/sh\necho $$ > hook.pid\necho started >> hook-out.txt\ni=0\nwhile [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done\n");
   chmodSync(hook, 0o755);
+  herdr.__state.waitForFile = join(repo, "hook-out.txt"); // the kill waits, bounded, for the hook to be up
+  let hookPid = 0;
   try {
     const plan = await planPush(repo);
     assert.equal(plan.ok, true, plan.sentence);
@@ -1314,18 +1382,18 @@ test("a hook that asks for input ends at the time limit: only git is killed, the
     assert.match(r.sentence, /remote check says what arrived/i);
     assert.match(r.sentence, /branch main is not on origin now/i, "the remote is read after the timeout and says it is not there");
     assert.match(r.sentence, /stay locked until the remote has the branch|Unlock anyway/);
-    assert.ok(took >= 700 && took < 5000, `ended at the limit (took ${took} ms)`);
+    assert.ok(took >= 700 && took < 20000, `ended at the limit (took ${took} ms)`);
     // Herdr kills only git itself: the hook child keeps running until the test ends it.
     const out = join(repo, "hook-out.txt");
-    await wait(300);
-    const s1 = statSync(out).size;
-    await wait(300);
-    assert.ok(statSync(out).size > s1, "the hook child outlives git (only git itself was killed)");
+    hookPid = () => pidFromFile(join(repo, "hook.pid"));
+    assert.ok(await until(() => existsSync(out) && hookPid() > 0 && alivePid(hookPid()), 8000), "the hook child outlives git (only git itself was killed)");
     assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "nothing was pushed");
   } finally {
-    killPidFile(join(repo, "hook.pid"));
+    herdr.__state.waitForFile = null;
+    await killWhenWritten(join(repo, "hook.pid"), 2000);
   }
-  await wait(300);
+  assert.ok(await until(() => !alivePid(pidFromFile(join(repo, "hook.pid"))), 5000), "the hook is ended");
+  assert.ok(await endLeftovers("hook hang"), "nothing this test started is left alive");
   const held = await checkTimedOut(repo);
   assert.equal(held.blocked, true, "a push stays locked until the remote has the branch");
   assert.match(held.report.sentence, /not on origin now|remote has not shown the branch yet/);
@@ -1488,7 +1556,7 @@ test("time limit under four host behaviours, a lock left named on Check again an
     commit(repo, "a.txt", "one\n", "one");
     git(repo, ["remote", "add", "origin", bare]);
     const hook = join(repo, ".git", "hooks", "pre-push");
-    writeFileSync(hook, "#!/bin/sh\necho $$ > hook.pid\nwhile :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hook-did.txt; done\n");
+    writeFileSync(hook, "#!/bin/sh\necho $$ > hook.pid\necho started >> hook-did.txt\ni=0\nwhile [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done\n");
     chmodSync(hook, 0o755);
     return { bare, repo, hook };
   };
@@ -1497,23 +1565,24 @@ test("time limit under four host behaviours, a lock left named on Check again an
     herdr.__state.execTimeoutMode = "group";
     {
       const { bare, repo } = setup("timeout group");
+      herdr.__state.waitForFile = join(repo, "hook-did.txt"); // the kill waits, bounded, for the hook to be up
       try {
         const plan = await planPush(repo);
         assert.equal(plan.ok, true, plan.sentence);
         const r = await pushBranch(plan, { timeout: 700 });
         assert.equal(r.kind, "timeout");
         assert.match(r.sentence, /Meoworc stopped waiting/);
-        await wait(200);
         const marker = join(repo, "hook-did.txt");
-        const s1 = statSync(marker).size; await wait(300);
-        assert.equal(statSync(marker).size, s1, "group kill ended the hook too");
+        const hookPid = () => pidFromFile(join(repo, "hook.pid"));
+        assert.ok(await until(() => existsSync(marker) && hookPid() > 0, 8000), "the hook started before the kill");
+        assert.ok(await until(() => !alivePid(hookPid()), 5000), "group kill ended the hook too");
         assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "remote untouched");
         const folder = plan.folder;
         const lock = join(folder, ".git", "index.lock");
         writeFileSync(lock, "");
         const held = await checkTimedOut(folder);
         assert.equal(held.blocked, true, "a lock keeps the repository locked");
-        assert.match(held.report.sentence, new RegExp(lock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names the lock path");
+        assert.ok(hasPath(held.report.sentence, lock), "names the lock path");
         assert.equal(existsSync(lock), true, "Meoworc never removes a lock itself");
         rmSync(lock);
         const heldRemote = await checkTimedOut(folder);
@@ -1523,33 +1592,37 @@ test("time limit under four host behaviours, a lock left named on Check again an
         assert.equal(timedOutWrite(folder), null);
         assert.equal((await checkTimedOut(folder)).blocked, false, "never a lock for ever");
       } finally {
-        killPidFile(join(repo, "hook.pid"));
+        herdr.__state.waitForFile = null;
+        await killWhenWritten(join(repo, "hook.pid"), 2000);
       }
     }
+    assert.ok(await endLeftovers("timeout group"), "nothing left from the group mode");
     // (b) Only git itself ended (real Herdr): the hook child keeps running; writes stay locked until a check.
     herdr.__state.execTimeoutMode = "git";
     {
       const { repo } = setup("timeout git only");
+      herdr.__state.waitForFile = join(repo, "hook-did.txt");
       try {
         const plan = await planPush(repo);
         assert.equal(plan.ok, true, plan.sentence);
         const r = await pushBranch(plan, { timeout: 700 });
         assert.equal(r.kind, "timeout");
-        await wait(250);
         const marker = join(repo, "hook-did.txt");
-        const s1 = statSync(marker).size; await wait(300);
-        assert.ok(statSync(marker).size > s1, "the hook child outlives git");
+        const hookPid = () => pidFromFile(join(repo, "hook.pid"));
+        assert.ok(await until(() => existsSync(marker) && hookPid() > 0 && alivePid(hookPid()), 8000), "the hook child outlives git");
         assert.ok(timedOutWrite(plan.folder));
-        killPidFile(join(plan.folder, "hook.pid"));
-        await wait(250);
+        assert.ok(await killWhenWritten(join(repo, "hook.pid"), 2000), "the hook was running");
+        assert.ok(await until(() => !alivePid(hookPid()), 5000), "the hook is ended");
         const held2 = await checkTimedOut(plan.folder);
         assert.equal(held2.blocked, true, "push still waits for the remote (not arrived)");
         assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
         assert.equal(timedOutWrite(plan.folder), null);
       } finally {
-        killPidFile(join(repo, "hook.pid"));
+        herdr.__state.waitForFile = null;
+        await killWhenWritten(join(repo, "hook.pid"), 2000);
       }
     }
+    assert.ok(await endLeftovers("timeout git only"), "nothing left from the git-only mode");
     // (c) Nothing ended: git keeps running after the limit and the push completes; the lock holds until the
     //     remote read shows it arrived.
     herdr.__state.execTimeoutMode = "none";
@@ -1603,6 +1676,86 @@ test("time limit under four host behaviours, a lock left named on Check again an
     }
   } finally {
     herdr.__state.execTimeoutMode = "git";
+    herdr.__state.waitForFile = null;
+  }
+  assert.ok(await endLeftovers("timeout none") && await endLeftovers("timeout resolve") && await endLeftovers("timeout group") && await endLeftovers("timeout git only"), "nothing this test started is left alive");
+});
+
+test("a held output: when git ended and a program it started still holds its output, a write ends at our own limit and a late answer changes nothing", async () => {
+  const bare = bareRemote("held pipes bare");
+  const repo = newRepo("held pipes");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  commit(repo, "b.txt", "two\n", "two");
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  const saved = { ...GIT_LIMITS };
+  try {
+    GIT_LIMITS.grace = 80; // Herdr's limit 80 ms, our own limit 80 ms past it
+    herdr.__state.execTimeoutMode = "held";
+    herdr.__state.heldWhen = (_c, args) => args.includes("push");
+    herdr.__state.held = [];
+    const started = Date.now();
+    const outcome = await Promise.race([pushBranch(plan, { timeout: 80 }), wait(10000).then(() => ({ hung: true }))]);
+    const took = Date.now() - started;
+    assert.equal(outcome.hung, undefined, "the write ends at our own limit, not never");
+    assert.equal(outcome.ok, false); assert.equal(outcome.kind, "timeout");
+    assert.match(outcome.sentence, /Meoworc stopped waiting/i);
+    assert.match(outcome.sentence, /may have finished and a program/i, "the words fit git ended and a holder left");
+    assert.match(outcome.sentence, /branch main is not on origin now/i);
+    assert.ok(took >= 150 && took < 8000, `Herdr's limit plus our grace (took ${took} ms)`);
+    const first = timedOutWrite(plan.folder);
+    assert.ok(first, "a lock is kept after the time-out");
+    assert.equal(herdr.__state.held.length, 1, "the held exec was never answered by the stand-in");
+    // A late success of the abandoned exec neither clears the lock nor replaces the report.
+    herdr.__state.held[0].resolve({ code: 0, stdout: "", stderr: "" });
+    await wait(40);
+    assert.equal(timedOutWrite(plan.folder), first, "a late answer overwrites nothing and opens no lock");
+    // The person unlocks; a newer action succeeds and a late failure opens no lock either.
+    assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
+    assert.equal(timedOutWrite(plan.folder), null);
+    assert.equal((await fetchRemote(plan.folder, { timeout: 5000 })).ok, true);
+    herdr.__state.held = [];
+    const again = await planPush(plan.folder);
+    assert.equal(again.ok, true, again.sentence);
+    const second = await pushBranch(again, { timeout: 80 });
+    assert.equal(second.kind, "timeout");
+    assert.ok(timedOutWrite(plan.folder));
+    assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
+    herdr.__state.held[0].reject(new Error("late failure"));
+    await wait(40);
+    assert.equal(timedOutWrite(plan.folder), null, "a late failure opens no lock");
+    assert.equal((await fetchRemote(plan.folder, { timeout: 5000 })).ok, true, "a newer action still works");
+  } finally {
+    Object.assign(GIT_LIMITS, saved);
+    herdr.__state.execTimeoutMode = "git";
+    herdr.__state.heldWhen = null;
+    herdr.__state.held = [];
+  }
+});
+
+test("a held output on a read: probe ends at our own limit instead of hanging", async () => {
+  const repo = newRepo("held read");
+  commit(repo, "a.txt", "one\n", "one");
+  const saved = { ...GIT_LIMITS };
+  try {
+    Object.assign(GIT_LIMITS, { read: 60, grace: 80 });
+    herdr.__state.execTimeoutMode = "held";
+    herdr.__state.heldWhen = (_c, args) => args.includes("--absolute-git-dir");
+    herdr.__state.held = [];
+    const started = Date.now();
+    const p = await Promise.race([probe(repo), wait(10000).then(() => ({ hung: true }))]);
+    const took = Date.now() - started;
+    assert.equal(p.hung, undefined, "the read ends at our own limit, not never");
+    assert.equal(p.ok, false); assert.equal(p.kind, "timeout");
+    assert.match(p.sentence, /took too long/i);
+    assert.match(p.detail ?? "", /may have finished and a program/i);
+    assert.ok(took >= 130 && took < 8000, `the read limit plus our grace (took ${took} ms)`);
+  } finally {
+    Object.assign(GIT_LIMITS, saved);
+    herdr.__state.execTimeoutMode = "git";
+    herdr.__state.heldWhen = null;
+    herdr.__state.held = [];
   }
 });
 

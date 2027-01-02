@@ -211,6 +211,7 @@ test("time limits: generous last resorts, and honest timeout words saying git ma
     const s = writeTimeout(what);
     assert.match(s, /Meoworc stopped waiting/i, what);
     assert.match(s, /may still be finishing/i, what);
+    assert.match(s, /may have finished and a program a hook, filter or SSH started still holds on/i, what);
     assert.match(s, /check git status/i, what);
     assert.equal(/was stopped/i.test(s), false, `${what}: never claims git itself stopped`);
   }
