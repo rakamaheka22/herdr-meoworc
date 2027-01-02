@@ -17,6 +17,7 @@ import { Sidebar } from "./sidebar.js";
 import { StatsPage } from "./stats.js";
 import { TopBar } from "./topbar.js";
 import { Appearance } from "./appearance.js";
+import { GitPanel } from "./git-panel.js";
 import { applyLook } from "./look.js";
 
 // Each block of the layout shows one part of this mod.
@@ -24,7 +25,7 @@ const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
   agents: AgentsCard, sprint: SprintCard, todo: TodoCard, pulls: MyPullsCard, activity: ActivityCard,
   inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, stats: StatsPage, setup: Setup, preview: Preview,
-  appearance: Appearance,
+  appearance: Appearance, git: GitPanel,
 };
 
 export default class Meoworc extends View {

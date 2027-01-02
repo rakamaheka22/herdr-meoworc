@@ -33,7 +33,7 @@ test("every part the layout asks for is one the mod has", () => {
   const parts = [...read("mods/meoworc/main.js").match(/const PARTS = \{([^}]*)\}/)[1].matchAll(/(\w+)\s*[:,]/g)].map((m) => m[1]);
   const contents = nodes(layout()).flatMap((n) => [n.content, n.content?.pane?.header?.content]);
   const used = contents.filter((c) => c?.mod === "meoworc").map((c) => c.props.part);
-  assert.equal(used.length, 15);
+  assert.equal(used.length, 16);
   for (const part of used) assert.ok(parts.includes(part), part);
 });
 

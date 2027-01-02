@@ -367,6 +367,16 @@
                                   "bare": true
                                 }
                               }
+                            },
+                            {
+                              "id": "git",
+                              "type": "block",
+                              "content": {
+                                "mod": "meoworc",
+                                "props": {
+                                  "part": "git"
+                                }
+                              }
                             }
                           ]
                         }

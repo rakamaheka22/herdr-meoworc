@@ -652,7 +652,7 @@ test("TopBar, PaneHeader and Preview contrast in light and dark, original and ow
       const tree = top.render(w.ctx.cx);
       problems.push(...audit(tree, canvasFor(dark), `topbar ${page} ${name}`, optsFor(name)), ...marks(tree, canvasFor(dark), `topbar ${page} ${name}`, optsFor(name)));
       assert.ok(findById(tree, "topbar") && findById(tree, "search") && findById(tree, "preview-button"), `topbar ${page} ${name}: top bar drawn`);
-      if (page === "work") assert.ok(findById(tree, "panel-files") && findById(tree, "panel-changes"), "work top bar has Files and Changes");
+      if (page === "work") assert.ok(findById(tree, "panel-files") && findById(tree, "panel-changes") && findById(tree, "panel-git"), "work top bar has Files, Changes and Git");
     }
     // TopBar on Windows draws the three window buttons itself, in the look's colours.
     {
