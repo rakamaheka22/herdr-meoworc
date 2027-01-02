@@ -74,7 +74,7 @@ const commit = (dir, file, text, message, { extraEnv = {} } = {}) => {
 };
 
 test("the words for git's failures: no repository, untrusted folder, too old, no folder, machine, missing git", async () => {
-  assert.deepEqual(classifyGitError("fatal: not a git repository (or any of the parent directories): .git"), { kind: "none", sentence: NO_REPO });
+  assert.deepEqual(classifyGitError("fatal: not a git repository (or any of the parent directories): .git"), { kind: "none", sentence: NO_REPO, detail: "fatal: not a git repository (or any of the parent directories): .git" });
   assert.equal(classifyGitError("fatal: detected dubious ownership in repository at '/x'").sentence, UNTRUSTED);
   assert.equal(classifyGitError("error: unknown option `no-optional-locks'").sentence, TOO_OLD);
   assert.equal(classifyGitError("error: unknown option `path-format'").sentence, TOO_OLD);

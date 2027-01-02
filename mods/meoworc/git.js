@@ -26,15 +26,15 @@ export function safeDetail(text) {
 
 /** One sentence for git's failure, and its kind. Pure, so Node can test the words. */
 export function classifyGitError(stderr, { on = null } = {}) {
-  const s = String(stderr ?? "");
-  if (/not a git repository/i.test(s)) return { kind: "none", sentence: NO_REPO };
-  if (/dubious ownership|safe\.directory/i.test(s)) return { kind: "untrusted", sentence: UNTRUSTED };
+  const s = String(stderr ?? ""), detail = safeDetail(s);
+  if (/not a git repository/i.test(s)) return { kind: "none", sentence: NO_REPO, detail };
+  if (/dubious ownership|safe\.directory/i.test(s)) return { kind: "untrusted", sentence: UNTRUSTED, detail };
   if (/unknown option|unknown switch|usage: git|is not a git command/i.test(s)) {
-    if (/no-optional-locks|no-pager|path-format|no-show-signature|no-ext-diff|no-textconv|no-index/i.test(s)) return { kind: "old", sentence: TOO_OLD };
+    if (/no-optional-locks|no-pager|path-format|no-show-signature|no-ext-diff|no-textconv|no-index/i.test(s)) return { kind: "old", sentence: TOO_OLD, detail };
   }
-  if (/no such file or directory|no such folder|not a directory|cannot change to|chdir/i.test(s) && /folder|cwd|directory/i.test(s)) return { kind: "nofolder", sentence: NO_FOLDER };
-  if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(s)) return { kind: "machine", sentence: `The machine ${on} cannot be reached now.` };
-  return { kind: "git", sentence: "Git could not do that.", detail: safeDetail(s) };
+  if (/no such file or directory|no such folder|not a directory|cannot change to|chdir/i.test(s) && /folder|cwd|directory/i.test(s)) return { kind: "nofolder", sentence: NO_FOLDER, detail };
+  if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(s)) return { kind: "machine", sentence: `The machine ${on} cannot be reached now.`, detail };
+  return { kind: "git", sentence: "Git could not do that.", detail };
 }
 
 async function git(folder, args, { on = null, timeout = 15_000, allowDiff = false } = {}) {

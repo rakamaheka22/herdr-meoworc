@@ -33,6 +33,8 @@ export function diffColours() {
 export const laneColour = (i) => seriesOn(LANE_COLOURS[((i % LANE_COLOURS.length) + LANE_COLOURS.length) % LANE_COLOURS.length], C.surface);
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Event handlers and timers start async work through cx.spawn, so a notify after an await redraws the panel.
+const anyway = (cx, work) => { if (typeof cx?.spawn === "function") cx.spawn((c) => work(c)); else work(cx); };
 const wait = (cx, ms) => new Promise((resolve) => cx.timer.after(ms, () => resolve()));
 const mono = () => String(layout()?.font ?? settings()?.font_family ?? settings()?.font ?? "JetBrains Mono");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -96,9 +98,9 @@ export class GitPanel {
     if (!this.shown()) { this.stopWatch(); return; }
     const cands = this.candidates();
     const key = JSON.stringify(cands);
-    if (key !== this.candsKey || (!this.repo && !this.problem)) { this.scan(cx); return; }
+    if (key !== this.candsKey || (!this.repo && !this.problem)) { anyway(cx, (c) => this.scan(c)); return; }
     const every = this.problem ? POLL_MS * 4 : POLL_MS;
-    if (!this.scanning && Date.now() - this.scannedAt >= every) this.scan(cx);
+    if (!this.scanning && Date.now() - this.scannedAt >= every) anyway(cx, (c) => this.scan(c));
   }
 
   stopWatch() {
@@ -349,14 +351,14 @@ export class GitPanel {
       return;
     }
     if (this.file) {
-      if (LEFT.includes(k) && this.fileIndex > 0) { this.openFileAt(this.fileIndex - 1, cx); cx.stop_propagation(); }
-      else if (RIGHT.includes(k) && this.fileIndex >= 0 && this.fileIndex < this.entries.length - 1) { this.openFileAt(this.fileIndex + 1, cx); cx.stop_propagation(); }
+      if (LEFT.includes(k) && this.fileIndex > 0) { anyway(cx, (c) => this.openFileAt(this.fileIndex - 1, c)); cx.stop_propagation(); }
+      else if (RIGHT.includes(k) && this.fileIndex >= 0 && this.fileIndex < this.entries.length - 1) { anyway(cx, (c) => this.openFileAt(this.fileIndex + 1, c)); cx.stop_propagation(); }
       return;
     }
     if (this.selected) {
       if (UP.includes(k) && this.entries.length) { this.fileCursor = clamp(this.fileCursor - 1, 0, this.entries.length - 1); cx.notify(); cx.stop_propagation(); }
       else if (DOWN.includes(k) && this.entries.length) { this.fileCursor = clamp(this.fileCursor + 1, 0, this.entries.length - 1); cx.notify(); cx.stop_propagation(); }
-      else if (enter && this.entries[this.fileCursor]) { this.openFileAt(this.fileCursor, cx); cx.stop_propagation(); }
+      else if (enter && this.entries[this.fileCursor]) { anyway(cx, (c) => this.openFileAt(this.fileCursor, c)); cx.stop_propagation(); }
       return;
     }
     const max = this.graph.length;
@@ -371,8 +373,8 @@ export class GitPanel {
       this.cursor = next; cx.notify(); cx.stop_propagation();
     } else if (enter) {
       const cur = this.cursor ?? first;
-      if (cur === 0) { this.openUncommitted(cx); cx.stop_propagation(); }
-      else if (this.graph[cur - 1]) { this.openCommit(this.graph[cur - 1], cx); cx.stop_propagation(); }
+      if (cur === 0) { anyway(cx, (c) => this.openUncommitted(c)); cx.stop_propagation(); }
+      else if (this.graph[cur - 1]) { anyway(cx, (c) => this.openCommit(this.graph[cur - 1], c)); cx.stop_propagation(); }
     }
   }
 
@@ -430,7 +432,7 @@ export class GitPanel {
         .children(this.repos.map((repo, i) => pill(`git-repo-choice-${i}`, repo.probe.repoName || repo.folder, {
           bg: repo.folder === this.chosenFolder ? C.charcoal : C.card,
           fg: repo.folder === this.chosenFolder ? C.card : C.ink,
-          height: 28, onClick: (_e, cx) => { this.pickRepo(repo.folder, cx); },
+          height: 28, onClick: (_e, cx) => { anyway(cx, (c) => this.pickRepo(repo.folder, c)); },
         })))));
   }
 
@@ -528,7 +530,7 @@ export class GitPanel {
     const label = n > 0 ? `Uncommitted changes · ${n}` : "No uncommitted changes";
     return h_flex().id("git-uncommitted").h(H).flex_none().gap(6).items_center().rounded(10).px(4)
       .when(selected, (el) => el.bg(C.soft)).when(cursor, (el) => el.border(1).border_color(C.ink))
-      .when(n > 0, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { this.focus.focus(); this.cursor = 0; this.openUncommitted(cx); }))
+      .when(n > 0, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { this.focus.focus(); this.cursor = 0; anyway(cx, (c) => this.openUncommitted(c)); }))
       .accessibility_label(n > 0 ? `Uncommitted changes, ${countWord(n, "file")}` : "No uncommitted changes")
       .child(lanes)
       .child(div().flex_1().min_w(0).truncate().text_size(13).when(n > 0, (el) => el.font_medium()).text_color(n > 0 ? C.ink : C.label).child(label))
@@ -553,7 +555,7 @@ export class GitPanel {
     return h_flex().id(`git-row-${i}`).h(GRAPH_ROW).flex_none().gap(6).items_center().rounded(10).px(4)
       .when(selected, (el) => el.bg(C.soft)).when(cursor, (el) => el.border(1).border_color(C.ink))
       .cursor_pointer().on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.focus.focus(); this.cursor = i + 1; this.openCommit(row, cx); })
+      .on_click((_e, cx) => { this.focus.focus(); this.cursor = i + 1; anyway(cx, (c) => this.openCommit(row, c)); })
       .accessibility_label(labelText)
       .child(this.laneGraph(row, isHead))
       .child(this.avatar(c))
@@ -581,7 +583,7 @@ export class GitPanel {
       .children(this.graph.map((row, i) => this.commitRow(row, i)))
       .when(this.hasMore || this.moreLoading || Boolean(this.moreError), (el) => el.child(h_flex().id("git-more-row").flex_none().py(6).px(4).justify_center().items_center()
         .child(pill("git-graph-more", this.moreLoading ? "Loading…" : "Show more commits", {
-          bg: C.soft, fg: C.ink, height: 30, onClick: this.moreLoading ? undefined : (_e, cx) => { this.loadMore(cx); },
+          bg: C.soft, fg: C.ink, height: 30, onClick: this.moreLoading ? undefined : (_e, cx) => { anyway(cx, (c) => this.loadMore(c)); },
         }))))
       .when(Boolean(this.moreError), (el) => el.child(div().text_size(11.5).text_color(C.label).px(6).py(4).child(this.moreError)));
   }
@@ -633,11 +635,11 @@ export class GitPanel {
     const r = this.repo ?? {};
     const notStaged = (r.unstaged ?? 0) + (r.untracked ?? 0);
     const out = [];
-    out.push(h_flex().id("git-uncommitted-head").flex_none().gap(8).items_center()
-      .child(div().flex_1().min_w(0).text_size(13.5).font_semibold().text_color(C.ink).child("Uncommitted changes"))
+    out.push(div().id("git-uncommitted-head").flex_none().text_size(13.5).font_semibold().text_color(C.ink).child("Uncommitted changes"));
+    out.push(h_flex().id("git-uncommitted-bar").flex_none().flex_wrap().gap(8).items_center()
+      .child(div().id("git-uncommitted-counts").flex_1().min_w(0).text_size(11.5).text_color(C.label)
+        .child(`Staged: ${countWord(r.staged ?? 0, "file")} · Not staged: ${countWord(notStaged, "file")}${r.conflicted ? ` · Conflicts: ${r.conflicted}` : ""}`))
       .child(pill("git-open-changes", "Open the Changes panel", { bg: C.soft, fg: C.ink, height: 28, onClick: (_e, cx) => this.openChangesPanel() })));
-    out.push(div().id("git-uncommitted-counts").flex_none().text_size(11.5).text_color(C.label)
-      .child(`Staged: ${countWord(r.staged ?? 0, "file")} · Not staged: ${countWord(notStaged, "file")}${r.conflicted ? ` · Conflicts: ${r.conflicted}` : ""}`));
     if (this.filesLoading) { out.push(div().id("git-files-loading").flex_none().text_size(12).text_color(C.label).child("Reading the changed files…")); return out; }
     if (this.filesError) { out.push(v_flex().id("git-files-error").flex_none().gap(4)
       .child(div().text_size(12.5).text_color(C.ink).child(this.filesError.sentence))
@@ -684,7 +686,7 @@ export class GitPanel {
     return h_flex().id(`git-file-${i}`).flex_none().gap(8).items_center().px(6).py(5).rounded(8).min_w(0)
       .when(cursor, (el) => el.bg(C.soft))
       .cursor_pointer().hover((s) => s.bg(C.soft)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.focus.focus(); this.fileCursor = i; this.openFileAt(i, cx); })
+      .on_click((_e, cx) => { this.focus.focus(); this.fileCursor = i; anyway(cx, (c) => this.openFileAt(i, c)); })
       .accessibility_label(label)
       .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5).bg(C.soft).text_size(10.5).font_semibold().text_color(C.ink)
         .tooltip(f.word).child(f.letter))
@@ -711,8 +713,8 @@ export class GitPanel {
       .child(v_flex().flex_1().min_w(0).gap(0)
         .child(div().id("git-file-title").truncate().text_size(13.5).font_semibold().text_color(C.ink).child(f.name))
         .when(Boolean(f.folder), (el) => el.child(div().id("git-file-folder").truncate().text_size(11).text_color(C.label).child(f.folder))))
-      .child(this.roundButton("git-prev-file", "Previous file", "back", this.fileIndex > 0 ? (_e, cx) => this.openFileAt(this.fileIndex - 1, cx) : undefined, { disabled: this.fileIndex <= 0 }))
-      .child(this.roundButton("git-next-file", "Next file", "forward", this.fileIndex >= 0 && this.fileIndex < this.entries.length - 1 ? (_e, cx) => this.openFileAt(this.fileIndex + 1, cx) : undefined, { disabled: this.fileIndex >= this.entries.length - 1 }));
+      .child(this.roundButton("git-prev-file", "Previous file", "back", this.fileIndex > 0 ? (_e, cx) => anyway(cx, (c) => this.openFileAt(this.fileIndex - 1, c)) : undefined, { disabled: this.fileIndex <= 0 }))
+      .child(this.roundButton("git-next-file", "Next file", "forward", this.fileIndex >= 0 && this.fileIndex < this.entries.length - 1 ? (_e, cx) => anyway(cx, (c) => this.openFileAt(this.fileIndex + 1, c)) : undefined, { disabled: this.fileIndex >= this.entries.length - 1 }));
     const tools = h_flex().id("git-file-tools").flex_none().flex_wrap().gap(6).items_center()
       .child(this.chip("git-file-kind", f.word, { bg: C.soft, fg: C.ink }))
       .when(!f.binary && totals.added > 0, (el) => el.child(div().id("git-diff-add").text_size(12).font_medium().text_color(cols.addInk).child(`+${totals.added}`)))
