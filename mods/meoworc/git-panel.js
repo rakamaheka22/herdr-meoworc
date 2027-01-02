@@ -12,9 +12,9 @@ import { coordinator } from "./coordinator.js";
 import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
-import { ageWords, aheadBehind, countWord, diffHeadline, diffNote, diffRows, fileTotals, filterNote, lanes, shortParent } from "./git-model.js";
+import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
 import { commitCount, commitFiles, counts, fileDiff, log, probe, uncommittedFiles } from "./git.js";
-import { findNode, icon, pill, stop } from "./ui.js";
+import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
 export const PAGE = 40; // commits a page
 export const LINES = 300; // diff rows shown at first; Show more adds this many
@@ -53,17 +53,23 @@ const LEFT = ["left", "arrowleft", "arrow-left"], RIGHT = ["right", "arrowright"
 
 // Each worker keeps a place (tab, chosen commit, file, scrolling) while the app runs; scans are shared per folder
 // and machine, so two workers in one folder share the scan and not the place.
-const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey"];
-const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "scannedAt"];
+const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken"];
+const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "uncommittedCapped", "scannedAt"];
 const newPlace = () => ({
   chosenFolder: null, selected: null, entries: [], stagedCount: 0, stagedFiles: [], unstagedFiles: [], untrackedTotal: 0,
+  untrackedCapped: false, untrackedTimeout: false,
   file: null, fileIndex: -1, fileCursor: null, fileState: null, linesLimit: LINES, detailHeight: 330, cursor: null,
   copied: null, filesLoading: false, filesError: null, showDetails: false, repos: [], candsKey: null,
+  detailToken: null, fileToken: null,
 });
+// One source for the uncommitted number: the same probe counts the changed files and the untracked files that
+// the changed-files view lists, so the row, its label, the detail's counts and the list always agree.
+const uncommittedOf = (p) => ({ uncommittedCount: (p?.staged ?? 0) + (p?.unstaged ?? 0) + (p?.untracked ?? 0), uncommittedCapped: Boolean(p?.untrackedCapped) });
+const folderBase = (f) => String(f ?? "").replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() ?? "";
 const newScan = (key, folder, machine) => ({
   key, folder, machine, loading: false, problem: null, repo: null, commits: [], graph: [], laneWidth: 0,
   commitCount: 0, counts: { branches: 0, stashes: 0 }, hasMore: false, moreLoading: false, moreError: "",
-  uncommittedCount: 0, scannedAt: 0,
+  uncommittedCount: 0, uncommittedCapped: false, scannedAt: 0,
 });
 const folderLabel = (name) => `${name || "This worker"}'s folder`;
 
@@ -88,6 +94,9 @@ export class GitPanel {
   }
 
   close() { this.closed = true; this.stopWatch(); }
+
+  /** Redraws the panel, never after it was closed (a late answer then rests in the worker's place only). */
+  notify(cx) { if (!this.closed) cx?.notify?.(); }
 
   /** Graph rows show the author on a second line only when the panel is wide; at 368 px they are one line. */
   wideRows() { return (this.width ?? 0) >= WIDE_AT; }
@@ -135,7 +144,6 @@ export class GitPanel {
   loadPlace(place) {
     const d = newPlace();
     for (const k of PLACE_FIELDS) this[k] = place && place[k] !== undefined ? place[k] : d[k];
-    this.detailToken = null; this.fileToken = null;
   }
 
   savePlace() {
@@ -179,7 +187,6 @@ export class GitPanel {
       this.places.set(ctx.key, newPlace());
     }
     this.context = ctx; this.ctxSig = sig;
-    this.detailToken = null; this.fileToken = null;
     this.drag = null;
     const folder = this.chosenFolder ?? ctx.folder;
     if (!folder) {
@@ -282,7 +289,7 @@ export class GitPanel {
       if (!p.ok) {
         Object.assign(scan, {
           repo: null, loading: false, commits: [], graph: [], laneWidth: 0, hasMore: false, moreError: "", commitCount: 0,
-          counts: { branches: 0, stashes: 0 }, uncommittedCount: 0, scannedAt: Date.now(),
+          counts: { branches: 0, stashes: 0 }, ...uncommittedOf(p), scannedAt: Date.now(),
           problem: { sentence: p.sentence, detail: p.detail ?? "", kind: p.kind ?? "git", folder: scan.folder },
         });
         this.applyScan(scan);
@@ -315,7 +322,7 @@ export class GitPanel {
       if (!page.ok) {
         Object.assign(scan, {
           repo: p, loading: false, commits: [], graph: [], laneWidth: 0, hasMore: false, moreError: "", commitCount: 0,
-          counts: { branches: 0, stashes: 0 }, uncommittedCount: p.entries?.length ?? 0, scannedAt: Date.now(),
+          counts: { branches: 0, stashes: 0 }, ...uncommittedOf(p), scannedAt: Date.now(),
           problem: { sentence: page.sentence, detail: page.detail ?? "", kind: page.kind, folder: p.folder },
         });
         this.applyScan(scan);
@@ -325,7 +332,7 @@ export class GitPanel {
       Object.assign(scan, {
         repo: p, problem: null, loading: false, commits: page.commits, graph: g.rows, laneWidth: g.width,
         hasMore: page.more, moreError: "", commitCount: total, counts: tabs,
-        uncommittedCount: p.entries?.length ?? 0, scannedAt: Date.now(),
+        ...uncommittedOf(p), scannedAt: Date.now(),
       });
       this.applyScan(scan);
     } catch (e) {
@@ -339,7 +346,7 @@ export class GitPanel {
         this.scanning = this.activeScans.has(key);
         this.applyScan(scan);
       }
-      if (!this.closed) cx?.notify?.();
+      if (!this.closed) this.notify(cx);
       if (this.againKeys.delete(key) && key === this.scanKey && !this.closed) anyway(cx, (c) => this.scan(c));
     }
   }
@@ -356,7 +363,7 @@ export class GitPanel {
     this.applyScan(scan);
     const wanted = !this.machine && scan.repo?.folder && scan.repo.folder !== home() ? scan.repo.folder : null;
     if (this.watchFor && this.watchFor !== wanted) this.stopWatch();
-    cx?.notify?.();
+    this.notify(cx);
     await this.scan(cx, { force: true });
   }
 
@@ -366,7 +373,7 @@ export class GitPanel {
     if (!scan || this.moreLoading || !this.hasMore || !this.repo) return;
     const epoch = this.epoch, repo = this.repo, on = this.machine, skip = this.commits.length;
     scan.moreLoading = true; this.moreLoading = true; this.moreError = ""; scan.moreError = "";
-    cx.notify();
+    this.notify(cx);
     const page = await log(repo.folder, { skip, count: PAGE, on });
     scan.moreLoading = false;
     if (page.ok) {
@@ -375,7 +382,7 @@ export class GitPanel {
       Object.assign(scan, { commits, hasMore: page.more, graph: g.rows, laneWidth: g.width });
     } else scan.moreError = page.sentence;
     if (epoch === this.epoch && key === this.scanKey) this.applyScan(scan);
-    cx.notify();
+    this.notify(cx);
   }
 
   async openUncommitted(cx) {
@@ -386,22 +393,33 @@ export class GitPanel {
     this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = null;
     this.entries = []; this.stagedFiles = []; this.unstagedFiles = []; this.stagedCount = 0;
     this.filesLoading = true; this.filesError = null; this.copied = null;
-    cx.notify();
+    this.notify(cx);
     const res = await uncommittedFiles(this.repo.folder, null, { on: this.machine });
+    const entries = res.ok ? [
+      ...res.staged.map((f) => ({ file: f, staged: true, untracked: false, key: `s:${f.path}` })),
+      ...res.unstaged.map((f) => ({ file: f, staged: false, untracked: Boolean(f.untracked), key: `u:${f.path}` })),
+    ] : null;
+    const rest = (target) => {
+      target.filesLoading = false;
+      if (res.ok) {
+        target.stagedFiles = res.staged; target.unstagedFiles = res.unstaged; target.untrackedTotal = res.untrackedTotal;
+        target.untrackedCapped = Boolean(res.untrackedCapped); target.untrackedTimeout = Boolean(res.untrackedTimeout);
+        target.stagedCount = res.staged.length; target.entries = entries;
+      } else target.filesError = { sentence: res.sentence, detail: res.detail ?? "" };
+    };
     if (epoch !== this.epoch || this.detailToken !== token) {
       const place = this.places.get(worker);
-      if (place) { place.filesLoading = false; if (res.ok) { place.stagedFiles = res.staged; place.unstagedFiles = res.unstaged; place.untrackedTotal = res.untrackedTotal; place.stagedCount = res.staged.length; } else place.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; }
+      if (place && place.detailToken === token && place.selected?.kind === "uncommitted" && !place.file) rest(place);
       return;
     }
     this.filesLoading = false;
-    if (!res.ok) { this.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; cx.notify(); return; }
+    if (!res.ok) { this.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; this.notify(cx); return; }
     this.stagedFiles = res.staged; this.unstagedFiles = res.unstaged; this.untrackedTotal = res.untrackedTotal;
+    this.untrackedCapped = Boolean(res.untrackedCapped);
+    this.untrackedTimeout = Boolean(res.untrackedTimeout);
     this.stagedCount = res.staged.length;
-    const entries = [];
-    for (const f of res.staged) entries.push({ file: f, staged: true, untracked: false, key: `s:${f.path}` });
-    for (const f of res.unstaged) entries.push({ file: f, staged: false, untracked: Boolean(f.untracked), key: `u:${f.path}` });
     this.entries = entries;
-    cx.notify();
+    this.notify(cx);
   }
 
   async openCommit(row, cx) {
@@ -414,19 +432,22 @@ export class GitPanel {
     if (at >= 0) this.cursor = at + 1;
     this.file = null; this.fileState = null; this.fileIndex = -1; this.fileCursor = null;
     this.entries = []; this.filesLoading = true; this.filesError = null; this.copied = null;
-    cx.notify();
+    this.notify(cx);
     const res = await commitFiles(this.repo.folder, c.hash, { parents: c.parents, on: this.machine });
     const base = c.parents.length > 1 ? c.parents[0] : null;
     const entries = res.ok ? res.files.map((f) => ({ file: f, staged: false, untracked: false, key: f.path, commit: c.hash, base })) : null;
     if (epoch !== this.epoch || this.detailToken !== token) {
       const place = this.places.get(worker);
-      if (place) { place.filesLoading = false; if (entries) place.entries = entries; else place.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; }
+      if (place && place.detailToken === token && place.selected?.kind === "commit" && place.selected.hash === c.hash && !place.file) {
+        place.filesLoading = false;
+        if (entries) place.entries = entries; else place.filesError = { sentence: res.sentence, detail: res.detail ?? "" };
+      }
       return;
     }
     this.filesLoading = false;
-    if (!res.ok) { this.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; cx.notify(); return; }
+    if (!res.ok) { this.filesError = { sentence: res.sentence, detail: res.detail ?? "" }; this.notify(cx); return; }
     this.entries = entries;
-    cx.notify();
+    this.notify(cx);
   }
 
   async openFileAt(i, cx) {
@@ -436,7 +457,7 @@ export class GitPanel {
     this.fileIndex = i; this.fileCursor = i; this.file = entry.file; this.linesLimit = LINES;
     this.fileState = { loading: true };
     this.fileToken = token;
-    cx.notify();
+    this.notify(cx);
     const target = sel.kind === "commit"
       ? { commit: sel.hash, base: entry.base, path: entry.file.path, origPath: entry.file.origPath }
       : { staged: Boolean(entry.staged), untracked: Boolean(entry.untracked), path: entry.file.path, origPath: entry.file.origPath };
@@ -456,23 +477,23 @@ export class GitPanel {
     }
     if (epoch !== this.epoch || this.fileToken !== token) {
       const place = this.places.get(worker);
-      if (place) place.fileState = state;
+      if (place && place.fileToken === token && place.file === entry.file && place.fileIndex === i) place.fileState = state;
       return;
     }
     this.fileState = state;
-    cx.notify();
+    this.notify(cx);
   }
 
   backToFiles(cx) {
     this.fileCursor = this.fileIndex >= 0 ? this.fileIndex : null;
     this.file = null; this.fileState = null; this.fileToken = null;
-    cx.notify();
+    this.notify(cx);
   }
 
   toggleWide(cx) {
     this.wide = !this.wide;
     run("layout.resize", { id: "panel", px: this.wide ? 760 : 368 });
-    cx.notify();
+    this.notify(cx);
   }
 
   detailMax() {
@@ -483,14 +504,14 @@ export class GitPanel {
   dragStart(e, cx) {
     cx.stop_propagation();
     this.focus.focus();
-    this.drag = { y: e.position?.y ?? 0, h: this.detailHeight };
+    this.drag = { y: scriptPx(e.position?.y ?? 0), h: this.detailHeight };
   }
 
   dragMove(e, cx) {
     if (!this.drag) return;
-    const y = e.position?.y ?? this.drag.y;
+    const y = scriptPx(e.position?.y ?? this.drag.y);
     this.detailHeight = clamp(this.drag.h + (this.drag.y - y), DETAIL_MIN, this.detailMax());
-    cx.notify();
+    this.notify(cx);
   }
 
   dragEnd() { this.drag = null; }
@@ -500,7 +521,7 @@ export class GitPanel {
     const enter = k === "enter" || k === "space" || k === " ";
     if (k === "escape") {
       if (this.file) { this.backToFiles(cx); cx.stop_propagation(); return; }
-      if (this.selected) { this.selected = null; this.detailToken = null; this.entries = []; this.fileCursor = 0; cx.notify(); cx.stop_propagation(); return; }
+      if (this.selected) { this.selected = null; this.detailToken = null; this.entries = []; this.fileCursor = null; this.notify(cx); cx.stop_propagation(); return; }
       return;
     }
     if (this.file) {
@@ -512,10 +533,10 @@ export class GitPanel {
       const total = this.entries.length;
       if (total && UP.includes(k)) {
         this.fileCursor = this.fileCursor == null ? total - 1 : clamp(this.fileCursor - 1, 0, total - 1);
-        cx.notify(); cx.stop_propagation();
+        this.notify(cx); cx.stop_propagation();
       } else if (total && DOWN.includes(k)) {
         this.fileCursor = this.fileCursor == null ? 0 : clamp(this.fileCursor + 1, 0, total - 1);
-        cx.notify(); cx.stop_propagation();
+        this.notify(cx); cx.stop_propagation();
       } else if (total && enter) {
         const at = this.fileCursor ?? 0;
         this.fileCursor = at;
@@ -532,7 +553,7 @@ export class GitPanel {
         next = clamp(this.cursor + (DOWN.includes(k) ? 1 : -1), 0, max);
         if (next === 0 && this.uncommittedCount === 0 && max > 0) next = 1;
       }
-      this.cursor = next; cx.notify(); cx.stop_propagation();
+      this.cursor = next; this.notify(cx); cx.stop_propagation();
     } else if (enter) {
       const cur = this.cursor ?? first;
       if (cur === 0) { anyway(cx, (c) => this.openUncommitted(c)); cx.stop_propagation(); }
@@ -581,11 +602,13 @@ export class GitPanel {
     if (r.shallow) flags.push(["git-shallow", "Shallow clone"]);
     if (r.empty) flags.push(["git-empty-chip", "No commits yet"]);
     return v_flex().id("git-head").flex_none().gap(4).rounded(16).bg(C.surface).p(10)
-      .child(h_flex().flex_none().w_full().gap(6).items_center().overflow_hidden()
-        .child(div().id("git-repo-name").flex_none().max_w(220).min_w(0).truncate().text_size(15.5).font_semibold().text_color(C.ink).child(r.repoName || "Repository"))
-        .child(this.branchBadge(r))
+      .child(h_flex().flex_none().w_full().gap(6).items_center()
+        .child(div().id("git-repo-name").flex_1().max_w(220).min_w(0).truncate().text_size(15.5).font_semibold().text_color(C.ink).child(r.repoName || "Repository"))
+        .child(this.branchBadge(r)))
+      // States and flags wrap on their own line, so a long name or branch never cuts them off at 368 px.
+      .when(states.length + flags.length > 0, (el) => el.child(h_flex().id("git-head-flags").flex_none().w_full().flex_wrap().gap(5).items_center()
         .children(states.map((s, i) => this.chip(`git-state-${i}`, s, { bg: C.main, fg: C.mainInk })))
-        .children(flags.map(([id, text]) => this.chip(id, text))))
+        .children(flags.map(([id, text]) => this.chip(id, text)))))
       .child(h_flex().id("git-head-line2").flex_none().gap(5).items_center()
         .child(div().id("git-worker").flex_none().max_w(150).truncate().text_size(11.5).font_medium().text_color(C.label).tooltip(this.workerLabel()).child(this.workerLabel()))
         .child(div().id("git-repo-folder").flex_1().min_w(0).truncate().text_size(11.5).text_color(C.label)
@@ -595,13 +618,22 @@ export class GitPanel {
           .child(icon("refresh", 11, C.label))
           .child(div().id("git-fetch-at").flex_none().text_size(11.5).text_color(C.label)
             .when(Boolean(r.fetchAt), (el) => el.tooltip(stamp(r.fetchAt, now))).child(fetch))))
-      .when(this.repos.length > 1, (el) => el.child(h_flex().id("git-repo-chooser").flex_none().gap(6).items_center()
+      .when(this.repos.length > 1, (el) => el.child(h_flex().id("git-repo-chooser").flex_none().w_full().flex_wrap().gap(6).items_center()
         .child(div().text_size(11.5).text_color(C.label).child("Repositories"))
-        .children(this.repos.map((repo, i) => pill(`git-repo-choice-${i}`, repo.probe.repoName || repo.folder, {
+        .children(this.repos.map((repo, i) => pill(`git-repo-choice-${i}`, this.repoChoiceLabel(repo), {
           bg: repo.folder === this.chosenFolder ? C.charcoal : C.soft,
           fg: repo.folder === this.chosenFolder ? C.card : C.ink,
           height: 26, onClick: (_e, cx) => { anyway(cx, (c) => this.pickRepo(repo.folder, c)); },
         })))));
+  }
+
+  /** A chooser pill's words: the repository's name and, when it differs or is a worktree, its folder or branch, so
+   *  two checkouts (worktrees) of one repository can be told apart. */
+  repoChoiceLabel(repo) {
+    const name = repo.probe.repoName || folderBase(repo.folder) || repo.folder;
+    const base = folderBase(repo.folder);
+    const extra = base && base !== name ? base : repo.probe.worktree && repo.probe.branch ? repo.probe.branch : "";
+    return extra ? `${name} · ${extra}` : name;
   }
 
   /** In a file's changes the head card shrinks to one line: the repository and its branch. */
@@ -683,7 +715,7 @@ export class GitPanel {
     if (!shown.some((l) => l.kind === "branch" && l.head) && labels.some((l) => l.kind === "head" && l.name === "HEAD")) {
       shown.unshift({ kind: "head", name: "HEAD" });
     }
-    return shown.slice(0, 4);
+    return shown;
   }
 
   labelChip(l, i, k) {
@@ -717,10 +749,11 @@ export class GitPanel {
       : null;
     const lanes = div().relative().w(this.laneAreaWidth()).h(H).flex_none().when(Boolean(dashed), (el) => el.child(dashed))
       .child(div().absolute().left(x0 - 5).top(H / 2 - 5).size(10).rounded_full().border(2).border_color(C.label).bg(C.surface));
-    const label = n > 0 ? `Uncommitted changes · ${n}` : "No uncommitted changes";
+    const capped = Boolean(this.uncommittedCapped);
+    const label = n > 0 ? `Uncommitted changes · ${countText(n, capped)}` : "No uncommitted changes";
     let row = h_flex().id("git-uncommitted").h(H).flex_none().gap(5).items_center()
       .on_mouse_down("left", stop)
-      .accessibility_label(n > 0 ? `Uncommitted changes, ${countWord(n, "file")}` : "No uncommitted changes")
+      .accessibility_label(n > 0 ? `Uncommitted changes, ${fileWords(n, capped)}` : "No uncommitted changes")
       .child(lanes)
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).when(n > 0, (el) => el.font_medium()).text_color(n > 0 ? C.ink : C.label).child(label))
       .when(n > 0 && this.repo && !this.repo.bare, (el) => el.child(pill("git-open-changes-row", "Changes", {
@@ -817,7 +850,7 @@ export class GitPanel {
       out.push(h_flex().id("git-detail-id-row").flex_none().gap(6).items_center()
         .child(div().id("git-detail-id").flex_none().font_family(mono()).text_size(12).text_color(C.ink).child(c.short))
         .child(this.roundButton("git-copy-id", this.copied === c.hash ? "Copied" : "Copy the commit id", this.copied === c.hash ? "check" : "copy",
-          (_e, cx) => { cx.write_to_clipboard(c.hash); this.copied = c.hash; cx.notify(); }, { size: 24, iconSize: 13 }))
+          (_e, cx) => { cx.write_to_clipboard(c.hash); this.copied = c.hash; this.notify(cx); }, { size: 24, iconSize: 13 }))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center().justify_end()
           .child(div().id("git-detail-author").min_w(0).truncate().text_size(12).font_medium().text_color(C.ink).child(c.author || "Unknown author"))
           .child(div().id("git-detail-age").flex_none().text_size(11.5).text_color(C.label).tooltip(stamp(c.time, now)).child(ageWords(c.time, now)))));
@@ -835,7 +868,7 @@ export class GitPanel {
     out.push(div().id("git-uncommitted-head").flex_none().text_size(13.5).font_semibold().text_color(C.ink).child("Uncommitted changes"));
     out.push(h_flex().id("git-uncommitted-bar").flex_none().flex_wrap().gap(8).items_center()
       .child(div().id("git-uncommitted-counts").flex_1().min_w(0).text_size(11.5).text_color(C.label)
-        .child(`Staged: ${countWord(r.staged ?? 0, "file")} · Not staged: ${countWord(notStaged, "file")}${r.conflicted ? ` · Conflicts: ${r.conflicted}` : ""}`))
+        .child(`Staged: ${fileWords(r.staged ?? 0)} · Not staged: ${fileWords(notStaged, Boolean(r.untrackedCapped))}${r.conflicted ? ` · Conflicts: ${r.conflicted}` : ""}`))
       .child(pill("git-open-changes", "Open the Changes panel", { bg: C.soft, fg: C.ink, height: 28, onClick: (_e, cx) => this.openChangesPanel() })));
     if (this.filesLoading) { out.push(div().id("git-files-loading").flex_none().text_size(12).text_color(C.label).child("Reading the changed files…")); return out; }
     if (this.filesError) { out.push(v_flex().id("git-files-error").flex_none().gap(4)
@@ -855,8 +888,11 @@ export class GitPanel {
       if (unstaged.length > 200) out.push(div().text_size(11).text_color(C.label).child(`Showing the first 200 of ${unstaged.length} not staged files`));
       const shownUntracked = this.unstagedFiles.filter((f) => f.untracked).length;
       const moreUntracked = Math.max(0, (this.untrackedTotal ?? 0) - shownUntracked);
+      const atLeast = Boolean(this.untrackedCapped);
       if (moreUntracked > 0) out.push(div().id("git-untracked-more").flex_none().text_size(11).text_color(C.label)
-        .child(moreUntracked === 1 ? "1 more untracked file is not listed." : `${moreUntracked} more untracked files are not listed.`));
+        .child(moreUntracked === 1 ? `${atLeast ? "At least 1" : "1"} more untracked file is not listed.` : `${atLeast ? "At least " : ""}${moreUntracked} more untracked files are not listed.`));
+      if (this.untrackedTimeout) out.push(div().id("git-untracked-timeout").flex_none().text_size(11).text_color(C.label)
+        .child("The untracked files took too long to list; the count above is 1,000+."));
     }
     return out;
   }
@@ -904,7 +940,8 @@ export class GitPanel {
   changesView() {
     const f = this.file, st = this.fileState ?? {}, d = st.diff;
     const cols = diffColours();
-    const totals = d ? { added: d.added, removed: d.removed } : { added: f.added ?? 0, removed: f.removed ?? 0 };
+    // A cut diff's numbers are only of the piece that came: say nothing about totals we do not know.
+    const totals = st.cut ? { added: 0, removed: 0 } : d ? { added: d.added, removed: d.removed } : { added: f.added ?? 0, removed: f.removed ?? 0 };
     const rows = st.rows ?? [];
     const shown = rows.slice(0, this.linesLimit);
     const more = Math.max(0, rows.length - shown.length);
@@ -928,7 +965,7 @@ export class GitPanel {
       .child(h_flex().flex_1())
       .child(this.roundButton("git-wide-panel", this.wide ? "Make the panel narrow again" : "Widen the panel for the diff", this.wide ? "narrow" : "wide", (_e, cx) => this.toggleWide(cx)))
       .child(this.roundButton("git-wrap", this.wrap ? "Wrap lines: on. Press to scroll long lines sideways" : "Wrap lines: off. Press to wrap long lines", "wrap",
-        (_e, cx) => { this.wrap = !this.wrap; cx.notify(); }, { on: this.wrap }));
+        (_e, cx) => { this.wrap = !this.wrap; this.notify(cx); }, { on: this.wrap }));
     const body = [];
     if (st.loading) {
       body.push(div().id("git-diff-loading").flex_none().text_size(12.5).text_color(C.label).child("Reading the changes…"));
@@ -948,7 +985,7 @@ export class GitPanel {
       if (!st.cut && rows.length) {
         const listEl = (() => {
           const listId = `git-diff-rows-${this.workerSlot}`;
-          const items = list(listId, shown.length, (i) => `r${i}`, (i) => this.diffLine(shown[i]));
+          const items = list(listId, shown.length, (i) => `r${i}`, (i) => this.diffLine(shown[i], i));
           if (this.wrap) {
             return v_flex().flex_1().min_h(0).relative().child(items).child(Scrollbar.vertical(listId).absolute().inset_0());
           }
@@ -963,7 +1000,7 @@ export class GitPanel {
         if (more > 0) {
           body.push(h_flex().id("git-diff-more-row").flex_none().justify_center().pt(4)
             .child(pill("git-diff-more", `Show more lines (${more} more)`, {
-              bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => { this.linesLimit += LINES; cx.notify(); },
+              bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => { this.linesLimit += LINES; this.notify(cx); },
             })));
         }
       }
@@ -975,11 +1012,11 @@ export class GitPanel {
   }
 
   /** One row of the diff. No handlers or state here: the virtual list rebuilds rows as it scrolls. */
-  diffLine(row) {
+  diffLine(row, at = null) {
     const cols = diffColours();
     if (!row) return div();
     if (row.kind === "hunk") {
-      return div().id(`git-line-${row.oldNo ?? "h"}`).w_full().px(8).py(4).bg(C.soft).text_color(C.label)
+      return div().id(at != null ? `git-line-h-${at}` : `git-line-${row.oldNo ?? "h"}`).w_full().px(8).py(4).bg(C.soft).text_color(C.label)
         .font_family(mono()).text_size(12).when(this.wrap, (el) => el.whitespace_normal()).when(!this.wrap, (el) => el.whitespace_nowrap())
         .child(row.text);
     }
@@ -1035,7 +1072,7 @@ export class GitPanel {
       .when(Boolean(folder), (el) => el.child(div().id("git-problem-folder").text_size(11.5).text_color(C.label).truncate().tooltip(p.folder).child(folder)))
       .when(Boolean(p.detail), (el) => el.child(v_flex().id("git-problem-more").gap(4).items_center()
         .child(pill("git-error-details", this.showDetails ? "Hide details" : "Details", {
-          bg: C.soft, fg: C.ink, height: 28, onClick: (_e, cx) => { this.showDetails = !this.showDetails; cx.notify(); },
+          bg: C.soft, fg: C.ink, height: 28, onClick: (_e, cx) => { this.showDetails = !this.showDetails; this.notify(cx); },
         }))
         .when(this.showDetails, (e2) => e2.child(div().id("git-error-detail").max_w_full().text_size(11.5).text_color(C.label).whitespace_normal().child(p.detail)))));
   }
@@ -1064,8 +1101,8 @@ export class GitPanel {
       .on_mouse_down("left", (_e, cx) => { this.focus.focus(); })
       .on_size_change(({ width, height }, cx) => {
         const was = this.wideRows();
-        this.width = width; this.height = height;
-        if (cx && this.wideRows() !== was) cx.notify();
+        this.width = scriptPx(width); this.height = scriptPx(height);
+        if (cx && this.wideRows() !== was) this.notify(cx);
       })
       .on_key_down((e, cx) => this.keyDown(e, cx))
       .on_window_mouse_move((e, cx) => this.dragMove(e, cx))

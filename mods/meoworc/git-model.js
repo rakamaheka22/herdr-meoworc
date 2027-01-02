@@ -395,3 +395,27 @@ export function ageWords(ms, now = Date.now()) {
 
 /** "1 file", "3 files". */
 export const countWord = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export const UNTRACKED_CAP = 1000;
+/** Untracked paths from `git ls-files --others --exclude-standard -z`: the first `limit` names, how many files
+ *  there are (counted up to `cap`, then "capped" means at least one more), without splitting a huge output into
+ *  an array. `capped` says the count is "1,000+" and more files follow. */
+export function untrackedFilesFromZ(text, { limit = 40, cap = UNTRACKED_CAP } = {}) {
+  const s = String(text ?? "");
+  const names = [];
+  let count = 0, capped = false, at = 0;
+  while (at < s.length) {
+    const end = s.indexOf("\0", at);
+    if (end < 0) break;
+    const name = s.slice(at, end);
+    at = end + 1;
+    if (!name) continue;
+    if (count < cap) { count++; if (names.length < limit) names.push(name); }
+    else { capped = true; break; }
+  }
+  return { names, count, capped };
+}
+/** A capped count in words: "3" or "1,000+". */
+export const countText = (n, capped = false) => (capped ? "1,000+" : String(n ?? 0));
+/** "1 file", "3 files", "1,000+ files". */
+export const fileWords = (n, capped = false) => (capped ? "1,000+ files" : countWord(n ?? 0, "file"));

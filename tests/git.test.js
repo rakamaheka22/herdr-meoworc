@@ -95,6 +95,10 @@ test("the words for git's failures: no repository, untrusted folder, too old, no
   assert.equal(safeDetail("fatal: 'https://host/r.git?token=SECRET'"), "fatal: 'https://host/r.git'");
   assert.equal(safeDetail("fatal: 'https://host/r.git?X-Amz-Signature=SECRET&X-Amz-Credential=abc#frag'"), "fatal: 'https://host/r.git'");
   assert.equal(safeDetail("ssh://git@host/path"), "ssh://host/path");
+  // Closing punctuation that followed a dropped query or fragment stays with the sentence.
+  assert.equal(safeDetail("fatal: (see http://c/d?token=SECRET)."), "fatal: (see http://c/d).");
+  assert.equal(safeDetail("could not read https://host/r.git?token=SECRET, stopping"), "could not read https://host/r.git, stopping");
+  assert.equal(safeDetail("fatal: see https://host/x#frag)"), "fatal: see https://host/x)");
   assert.equal(safeDetail("one\n\n two \nthree"), "one\n two\nthree");
   // Real calls: a plain folder is no repository; a missing git, an unreachable machine and a missing folder each say so.
   const plain = mkdtempSync(join(root, "plain "));
@@ -590,4 +594,26 @@ test("untracked files past the limit are counted, and 40 are listed", async () =
   assert.equal(u.ok, true);
   assert.equal(u.untrackedTotal, 45);
   assert.equal(u.unstaged.filter((f) => f.untracked).length, 40);
+});
+
+test("a new untracked folder counts its files, and past 1,000 untracked files the count says 1,000+", async () => {
+  const dir = newRepo("folder untracked");
+  commit(dir, "a.txt", "a\n", "one");
+  for (let i = 1; i <= 7; i++) write(dir, `newdir/f${i}.txt`, `${i}\n`);
+  const p = await probe(dir);
+  assert.equal(p.ok, true, p.sentence);
+  assert.equal(p.untracked, 7, "seven files in a new folder count as seven files, not one folder");
+  assert.equal(p.untrackedCapped, false);
+  const u = await uncommittedFiles(dir, p);
+  assert.equal(u.untrackedTotal, 7);
+  assert.equal(u.unstaged.filter((f) => f.untracked).length, 7, "and the list has the same seven files");
+  // Past the count limit: counted up to 1,000, then known to be 1,000+ (never waiting for the whole pile).
+  const many = newRepo("very many untracked");
+  commit(many, "a.txt", "a\n", "one");
+  mkdirSync(join(many, "pile"), { recursive: true });
+  for (let i = 1; i <= 1001; i++) writeFileSync(join(many, "pile", `u${i}.txt`), `${i}\n`);
+  const mp = await probe(many);
+  assert.equal(mp.ok, true, mp.sentence);
+  assert.equal(mp.untracked, 1000);
+  assert.equal(mp.untrackedCapped, true, "1,000+ instead of waiting for the whole count");
 });

@@ -8,7 +8,7 @@
 import { exec, readTextFile } from "herdr";
 import {
   attachLabels, fileRows, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
-  reflogTime, repoNameFromRemote,
+  reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
@@ -30,11 +30,15 @@ export function safeDetail(text) {
   const cleaned = String(text ?? "").replace(/\b([a-z][a-z0-9+.-]*):\/\/[^\s"'<>]+/gi, (url) => {
     const m = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(url);
     let rest = url.slice(m[1].length);
+    // Closing punctuation right after a dropped query or fragment belongs to the sentence, not the address.
+    const tailMatch = /[)\]}>.,;:!?]+$/.exec(rest);
+    const tail = tailMatch ? tailMatch[0] : "";
+    if (tail) rest = rest.slice(0, -tail.length);
     const cut = rest.search(/[?#]/);
     if (cut >= 0) rest = rest.slice(0, cut);
     const at = rest.lastIndexOf("@");
     if (at >= 0) rest = rest.slice(at + 1);
-    return m[1] + rest;
+    return m[1] + rest + tail;
   });
   return cleaned.split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 8).join("\n").slice(0, 800);
 }
@@ -84,6 +88,7 @@ async function git(folder, args, { on = null, filters = [], timeout = 15_000, al
     r = await exec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
   } catch (e) {
     const msg = e?.message ?? String(e);
+    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout/i.test(msg)) return { ok: false, kind: "timeout", sentence: "Git took too long.", detail: safeDetail(msg) };
     if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(msg)) {
       return { ok: false, kind: "machine", sentence: `The machine ${on} cannot be reached now.`, detail: safeDetail(msg) };
     }
@@ -134,6 +139,7 @@ export async function probe(folder, { on = null } = {}) {
     root = t.out.trim();
   }
   let s, branch, oid, upstream = null, upstreamGone = false;
+  let untracked = 0, untrackedCapped = false;
   if (bare) {
     const b = await g(["rev-parse", "--abbrev-ref", "HEAD"]);
     branch = b.ok && b.out.trim() && b.out.trim() !== "HEAD" ? b.out.trim() : null;
@@ -141,10 +147,18 @@ export async function probe(folder, { on = null } = {}) {
     oid = o.ok ? o.out.trim() || null : null;
     s = { branch, oid, ahead: 0, behind: 0, entries: [], staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
   } else {
-    const st = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: 20_000 });
+    // Untracked files come from the same list the changed-files view uses (ls-files --others), counted up to
+    // 1,000 with a short limit, so a new folder counts its files and a folder with very many never holds the
+    // panel: over the limit (or out of time) the count is "1,000+". status lists no untracked paths of its own.
+    const [st, u] = await Promise.all([
+      g(["status", "--porcelain=v2", "--branch", "--untracked-files=no", "-z"], { timeout: 20_000 }),
+      untrackedList(g),
+    ]);
     if (!st.ok) return { ok: false, kind: st.kind, sentence: st.sentence, detail: st.detail };
     s = parseStatusZ(st.out);
     branch = s.branch; oid = s.oid; upstream = s.upstream;
+    if (u.ok) { untracked = u.count; untrackedCapped = u.capped; }
+    else if (u.kind === "timeout") { untracked = 1000; untrackedCapped = true; }
     if (upstream) {
       const up = await g(["rev-parse", "--verify", "-q", `refs/remotes/${upstream}`]);
       upstreamGone = !up.ok;
@@ -184,7 +198,7 @@ export async function probe(folder, { on = null } = {}) {
     shallow, repoName, remote, remotes, url,
     branch, detached: !branch && Boolean(oid), headShort: head.ok ? head.out.trim() || null : null,
     empty: !oid, upstream, upstreamGone, ahead: s.ahead ?? 0, behind: s.behind ?? 0,
-    staged: s.staged ?? 0, unstaged: s.unstaged ?? 0, untracked: s.untracked ?? 0, conflicted: s.conflicted ?? 0,
+    staged: s.staged ?? 0, unstaged: s.unstaged ?? 0, untracked, untrackedCapped, conflicted: s.conflicted ?? 0,
     entries: s.entries ?? [], fetchAt, state,
   };
 }
@@ -251,6 +265,14 @@ export async function commitFiles(folder, hash, { parents = null, on = null } = 
   return { ok: true, files: fileRows(parseNameStatusZ(names.out), parseNumstatZ(nums.out)) };
 }
 
+/** Untracked files from ls-files: first 40 names, count up to 1,000 ("1,000+" if more), with a short limit so a
+ *  folder with very many untracked files does not hold the panel. */
+async function untrackedList(g) {
+  const r = await g(["ls-files", "--others", "--exclude-standard", "-z", "--"], { timeout: 1500 });
+  if (!r.ok) return r;
+  return { ok: true, ...untrackedFilesFromZ(r.out) };
+}
+
 /** The uncommitted changed files, as Staged and Not staged (untracked files count as Not staged, added). */
 export async function uncommittedFiles(folder, st, { on = null } = {}) {
   const g = await folderGit(folder, on);
@@ -259,14 +281,16 @@ export async function uncommittedFiles(folder, st, { on = null } = {}) {
     g(["diff", "--cached", "-M", "--numstat", "-z", "--"]),
     g(["diff", "-M", "--name-status", "-z", "--"]),
     g(["diff", "-M", "--numstat", "-z", "--"]),
-    g(["ls-files", "--others", "--exclude-standard", "-z", "--"]),
+    untrackedList(g),
   ]);
   if (!sn.ok) return sn;
   if (!un.ok) return un;
   const staged = fileRows(parseNameStatusZ(sn.out), sm.ok ? parseNumstatZ(sm.out) : []);
   const unstaged = fileRows(parseNameStatusZ(un.out), um.ok ? parseNumstatZ(um.out) : []);
-  const allUntracked = others.ok ? others.out.split("\0").filter(Boolean) : [];
-  const shownUntracked = allUntracked.slice(0, 40);
+  const untrackedOk = others.ok === true;
+  const shownUntracked = untrackedOk ? others.names : [];
+  const untrackedTotal = untrackedOk ? others.count : 0;
+  const untrackedCapped = untrackedOk ? others.capped : false;
   const stats = await Promise.all(shownUntracked.map((p) => noIndexNumstat(g, p)));
   shownUntracked.forEach((p, i) => {
     const stat = stats[i];
@@ -277,7 +301,8 @@ export async function uncommittedFiles(folder, st, { on = null } = {}) {
     });
   });
   const total = (files) => files.reduce((t, f) => ({ added: t.added + (f.added ?? 0), removed: t.removed + (f.removed ?? 0) }), { added: 0, removed: 0 });
-  return { ok: true, staged, unstaged, totals: { staged: total(staged), unstaged: total(unstaged) }, untrackedTotal: allUntracked.length };
+  const untrackedTimeout = !untrackedOk && others.kind === "timeout";
+  return { ok: true, staged, unstaged, totals: { staged: total(staged), unstaged: total(unstaged) }, untrackedTotal, untrackedCapped, untrackedTimeout };
 }
 const dirOf = (p) => { const s = String(p).replaceAll("\\", "/"), at = s.lastIndexOf("/"); return at > 0 ? s.slice(0, at) : ""; };
 

@@ -87,6 +87,12 @@ export function ago(ms, now) {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** A length or position Herdr reports in window px (zoom included), as script px (the px a mod writes). */
+export function windowPx(value, zoom) {
+  const z = Number(zoom), v = Number(value);
+  return Number.isFinite(z) && z > 0 && Number.isFinite(v) ? v / z : v;
+}
+
 /** "29 Dec, 14:05", in the person's own time zone. */
 export function stamp(ms, now) {
   if (!ms) return "";

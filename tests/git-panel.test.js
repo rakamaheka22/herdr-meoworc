@@ -651,6 +651,13 @@ test("empty repository, bare, detached, states and missing pieces say so in the 
   assert.match(texts(tree), /Merging/);
   assert.match(texts(tree), /Revert/);
   assert.match(texts(byId(tree, "git-fetch-at")), /Fetched /);
+  // States and flags sit on a line of their own that wraps, so a long name or branch never cuts them off at 368 px.
+  const headEl = byId(tree, "git-head");
+  assert.equal(headEl.kids.length, 3, "name line, folder line, and the states and flags line");
+  assert.ok("flex_1" in byId(headEl, "git-repo-name").attrs, "the name gives way to the branch badge");
+  const flagsRow = byId(tree, "git-head-flags");
+  assert.ok(flagsRow && "flex_wrap" in flagsRow.attrs, "the states and flags wrap");
+  for (const id of ["git-state-0", "git-state-1", "git-upstream-gone", "git-worktree", "git-shallow"]) assert.ok(byId(flagsRow, id), `${id} is on the flags line`);
   // A plain folder that is no repository: one friendly sentence, no error; no git work while hidden.
   const plain = mkdtempSync(join(root, "not a repo "));
   const w2 = world({ repo: plain });
@@ -969,8 +976,13 @@ test("a filtered file, a cut diff, and untracked files past the limit say so in 
   const { ctx } = world({ repo });
   const panel = new GitPanel(ctx.cx);
   await panel.scan(ctx.cx);
+  assert.equal(panel.uncommittedCount, 43, "one changed file and 42 untracked files");
   await panel.openUncommitted(ctx.cx);
   let tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-uncommitted")), /Uncommitted changes · 43/, "the row has the same number");
+  assert.ok(byId(tree, "git-uncommitted").labels.includes("Uncommitted changes, 43 files"));
+  assert.equal(texts(byId(tree, "git-uncommitted-counts")), "Staged: 0 files · Not staged: 43 files", "the detail's counts agree with the row");
+  assert.equal(texts(byId(tree, "git-unstaged-head")), "Not staged · 41", "41 rows are listed: the changed file and 40 untracked");
   assert.equal(texts(byId(tree, "git-untracked-more")), "2 more untracked files are not listed.", "untracked files past the limit are counted in words");
   // The filtered file: its pointer text is shown, and the panel says why.
   const at = panel.entries.findIndex((e) => e.file.name === "big.bin");
@@ -991,4 +1003,127 @@ test("a filtered file, a cut diff, and untracked files past the limit say so in 
   assert.match(texts(byId(tree, "git-diff-cut")), /too large to show/);
   assert.match(texts(byId(tree, "git-diff-cut")), /8 MB/);
   assert.equal(byList(tree), null, "no cut rows are shown");
+  assert.equal(byId(tree, "git-diff-add"), null, "no partial + total from the cut piece");
+  assert.equal(byId(tree, "git-diff-remove"), null, "no partial − total from the cut piece");
+});
+
+test("a new untracked folder counts its files in the row, label, counts and list; very many say 1,000+", async () => {
+  light();
+  const repo = newRepo("folders");
+  commit(repo, [["tracked.txt", "one\n"]], "base");
+  for (let i = 1; i <= 7; i++) write(repo, `newdir/f${i}.txt`, `${i}\n`);
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  assert.equal(panel.uncommittedCount, 7, "seven files in a new folder, not the folder as one");
+  let tree = panel.render(ctx.cx);
+  let un = byId(tree, "git-uncommitted");
+  assert.match(texts(un), /Uncommitted changes · 7/);
+  assert.ok(un.labels.includes("Uncommitted changes, 7 files"), "the row's label has the same seven");
+  un.handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.selected?.kind === "uncommitted" && !panel.filesLoading));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-uncommitted-counts")), "Staged: 0 files · Not staged: 7 files", "the detail's counts agree");
+  assert.equal(texts(byId(tree, "git-unstaged-head")), "Not staged · 7");
+  const rows = []; walk(tree, (n) => { if (/^git-file-\d+$/.test(n.elId ?? "")) rows.push(n); });
+  assert.equal(rows.length, 7, "seven file rows are listed");
+  // Past 1,000 untracked files the count stops at 1,000+ in the row and its label.
+  const many = newRepo("pile");
+  commit(many, [["tracked.txt", "one\n"]], "base");
+  mkdirSync(join(many, "pile"), { recursive: true });
+  for (let i = 1; i <= 1001; i++) writeFileSync(join(many, "pile", `u${i}.txt`), `${i}\n`);
+  const w2 = world({ repo: many });
+  const p2 = new GitPanel(w2.ctx.cx);
+  await p2.scan(w2.ctx.cx);
+  assert.equal(p2.uncommittedCount, 1000);
+  assert.equal(p2.uncommittedCapped, true);
+  const t2 = p2.render(w2.ctx.cx);
+  const un2 = byId(t2, "git-uncommitted");
+  assert.match(texts(un2), /Uncommitted changes · 1,000\+/);
+  assert.ok(un2.labels.includes("Uncommitted changes, 1,000+ files"));
+});
+
+test("window px are divided by the zoom in one helper: wide rows, dragging and the detail cap at 0.8, 1, 1.25, 1.5", async () => {
+  light();
+  const repo = newRepo("zoom");
+  commit(repo, [["a.txt", "one\n"], ["b.txt", "two\n"]], "two files");
+  for (const zoom of [0.8, 1, 1.25, 1.5]) {
+    const { state, ctx } = world({ repo });
+    state.settings = { zoom };
+    const panel = new GitPanel(ctx.cx);
+    await panel.scan(ctx.cx);
+    await panel.openCommit(panel.graph[0], ctx.cx);
+    let tree = panel.render(ctx.cx);
+    // A 368-script-px panel at any zoom: one-line rows, never the two-line wide rows.
+    tree.handlers.sizeChange({ width: 368 * zoom, height: 500 * zoom });
+    assert.equal(panel.width, 368, `zoom ${zoom}: width is kept in script px`);
+    assert.equal(panel.height, 500, `zoom ${zoom}: height is kept in script px`);
+    assert.equal(panel.wideRows(), false, `zoom ${zoom}: 368 script px is narrow`);
+    tree = panel.render(ctx.cx);
+    assert.equal(byId(tree, "git-row-0").attrs.h, ROW_NARROW, `zoom ${zoom}: narrow rows at 368 px`);
+    assert.equal(panel.detailMax(), 290, `zoom ${zoom}: the cap is 500 - 210 script px, not 500 window px`);
+    // A 760-script-px panel at any zoom: wide rows with the author on a second line.
+    tree.handlers.sizeChange({ width: 760 * zoom, height: 500 * zoom });
+    tree = panel.render(ctx.cx);
+    assert.equal(panel.wideRows(), true, `zoom ${zoom}: 760 script px is wide`);
+    assert.equal(byId(tree, "git-row-0").attrs.h, ROW_WIDE, `zoom ${zoom}: wide rows at 760 px`);
+    // Dragging 50 script px (50 * zoom window px) grows the card by 50 script px, not 50 / zoom.
+    tree.handlers.sizeChange({ width: 368 * zoom, height: 800 * zoom });
+    panel.detailHeight = 330;
+    tree = panel.render(ctx.cx);
+    const grip = byId(tree, "git-detail-grip");
+    grip.handlers.mouseDown({ position: { y: 600 * zoom }, local_position: { y: 0 } }, ctx.cx);
+    tree.handlers.windowMove({ position: { y: 550 * zoom } }, ctx.cx);
+    assert.equal(panel.detailHeight, 380, `zoom ${zoom}: 50 script px of drag moves the card 50 script px`);
+    tree.handlers.windowMove({ position: { y: -9000 } }, ctx.cx);
+    assert.equal(panel.detailHeight, 590, `zoom ${zoom}: the cap is 800 - 210 script px, whatever the zoom`);
+    tree.handlers.windowMove({ position: { y: 9000 } }, ctx.cx);
+    assert.equal(panel.detailHeight, panelMod.DETAIL_MIN, `zoom ${zoom}: clamped to the least`);
+    tree.handlers.mouseUp({}, ctx.cx);
+  }
+});
+
+test("the +N after two labels counts every label, and each hunk header has its own id", async () => {
+  light();
+  // Five labels on one commit: main plus four branches; two chips show and +3 says how many are left.
+  const repo = newRepo("labels");
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
+  commit(repo, [["long.txt", lines.join("\n") + "\n"]], "many labels");
+  for (const b of ["b1", "b2", "b3", "b4"]) git(repo, ["branch", b]);
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  const labelsRow = byId(tree, "git-labels-0");
+  assert.match(texts(labelsRow), /\+3/, "five labels: two chips and +3, not +2");
+  assert.ok(byId(tree, "git-row-0").labels.some((l) => l.includes("b4")), "the screen-reader label names every label");
+  // Two hunks in one file: the hunk headers have distinct ids.
+  const changed = [...lines]; changed[1] = "line 2 changed"; changed[30] = "line 31 changed";
+  write(repo, "long.txt", changed.join("\n") + "\n");
+  await panel.scan(ctx.cx);
+  await panel.openUncommitted(ctx.cx);
+  const at = panel.entries.findIndex((e) => e.file.name === "long.txt");
+  await panel.openFileAt(at, ctx.cx);
+  tree = panel.render(ctx.cx);
+  const ids = []; walk(tree, (n) => { if (String(n.elId ?? "").startsWith("git-line-h-")) ids.push(n.elId); });
+  assert.equal(ids.length, 2, "two hunks");
+  assert.equal(new Set(ids).size, 2, "two distinct hunk ids, not one repeated id");
+});
+
+test("two worktrees of one repository are told apart in the chooser by its folder or branch", async () => {
+  light();
+  const main = newRepo("shared", { remote: "git@github.com:example/shared-repo.git" });
+  commit(main, [["a.txt", "a\n"]], "one");
+  const wt = join(root, `${++n} shared-review`);
+  git(main, ["worktree", "add", "-q", "-b", "review", wt]);
+  const { ctx } = world({ repos: [main, wt] });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  assert.equal(panel.repos.length, 2, "both checkouts are offered");
+  assert.equal(panel.repos[0].probe.repoName, panel.repos[1].probe.repoName, "both carry the same repository name");
+  const tree = panel.render(ctx.cx);
+  const a = texts(byId(tree, "git-repo-choice-0")), b = texts(byId(tree, "git-repo-choice-1"));
+  assert.match(a, /shared-repo/); assert.match(b, /shared-repo/);
+  assert.notEqual(a, b, "the two pills differ");
+  assert.match(a, /shared$/, "the main folder names it"); assert.match(b, /shared-review$/, "the worktree folder names it");
 });

@@ -181,7 +181,9 @@ the panel at once (when Herdr knows no folder, the panel says so). Its cards sit
 pages; the Files and Changes blocks keep their dark panel. Each worker keeps its own place while the app runs (the
 tab, chosen commit, chosen file, how many diff lines are shown, and where each list is scrolled); two workers in the
 same folder share one scan, not the place. A late answer for a worker you left is thrown away, so the old
-repository's rows never appear under the new name.
+repository's rows never appear under the new name. Herdr reports window sizes and mouse places with the zoom
+included; the panel divides them by the zoom in one helper (the top bar, the Appearance dialog and the Git panel
+share it), so 368 px means 368 px at any zoom.
 
 What it shows:
 
@@ -189,8 +191,10 @@ What it shows:
   branch as a badge beside it (or "Detached at" a short id); then, quieter, the worker's folder ("Checkout's folder")
   and its path, ahead/behind, and when the remote's branch last moved (from the reflog; "Not fetched yet" or "No
   remote" otherwise). Quiet chips say **Upstream gone**, **Worktree**, **Shallow clone**, **No commits yet**,
-  **Bare**, or that a merge, rebase, cherry-pick or revert is under way. When the space holds more than one repository
-  or worktree, a chooser picks the one it reads.
+  **Bare**, or that a merge, rebase, cherry-pick or revert is under way; when there are any, they sit on a line of
+  their own that wraps, so a long name never cuts them off at 368 px. When the space holds more than one repository
+  or worktree, a chooser picks the one it reads; each choice shows the repository's name and its folder (or
+  branch), so two worktrees of one repository can be told apart.
 - **Top bar:** Git has the branch-graph icon (a line with two nodes and a side branch); Changes has a file with a
   plus and a minus.
 - **Tabs with counts:** Graph is on. Branches and Stashes show their counts; their views and the buttons that write
@@ -201,16 +205,19 @@ What it shows:
   beside the title, never above it; long titles truncate, and lanes are capped at five so titles keep their room (the
   tooltip says when more lanes exist). Lanes are drawn with straight lines and merge curves that run unbroken from
   row to row; HEAD has a ring, and a dashed line starts at the uncommitted ring and runs to HEAD. The chosen row has a
-  different wash and edge from the row under the mouse. At 368 px and a 1024 px tall window at least nine commits
-  show with the detail card open.
+  different wash and edge from the row under the mouse. At 368 px and a 1024 px tall window at zoom 1 at least
+  nine commits show with the detail card open.
 - **Detail card:** under the graph, its top edge drags to change its height. It shows the commit's full message;
   short id with a copy icon, author and age on one line; e-mail, full date and parents in a quieter line below
   (their tooltip has the full parent ids), so the files stand higher. For the uncommitted row it shows the Staged
   and Not staged counts with a button to the Changes panel. Below, the changed files: letter (with the word as
   tooltip and for screen readers), name, folder quieter, added and removed lines and their totals, and
   renamed-from for a rename. Staged and Not staged are grouped. The first 200 files are listed; untracked files
-  past the 40 listed are counted in words. A file row is marked only after you choose one or move in the list with
-  the keyboard, not before.
+  past the 40 listed are counted in words ("2 more untracked files are not listed."). The numbers agree everywhere:
+  a new untracked folder counts its files (not the folder as one), the row's "Uncommitted changes · N" and its
+  label, the detail's "Not staged: N files" and "Not staged · N" all come from the same count; a folder with very
+  many untracked files is counted up to 1,000 and says "1,000+" rather than waiting. A file row is marked only
+  after you choose one or move in the list with the keyboard, not before.
 - **A file's changes:** the head card shrinks to one line (repository · branch) and the code takes the room. Back,
   previous and next with chevrons and "1 / 3" between them, the file's name and totals, its kind in words (Added,
   Modified, Deleted, Renamed, binary, empty, mode-only, submodule), hunk headers and old and new line numbers. Added
@@ -220,7 +227,8 @@ What it shows:
   the panel about 760 px and back to 368. Both show their words on hover and for screen readers, in one line with
   the file's kind and counts. Large diffs show
   the first 300 rows with **Show more lines**, in a virtual list that only lays out the rows on screen; a diff over
-  Herdr's 8 MB output limit says it is too large instead of showing a cut piece. A file with a filter attribute (such
+  Herdr's 8 MB output limit (or cut short) says it is too large instead of showing a cut piece, and shows no partial
+  + and − totals. Each hunk header has its own id. A file with a filter attribute (such
   as Git LFS) says so in words: the panel shows the pointer text git stores and does not run the filter. Keyboard:
   arrows move or step files, Enter opens, Escape goes back.
 - **Empty, odd and broken cases:** a worker's folder that is no repository gets one friendly sentence and no error; an

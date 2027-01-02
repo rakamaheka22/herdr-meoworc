@@ -5,10 +5,10 @@
 // nothing until Save. Herdr plays the sounds.
 import { div, image } from "gpui-kit";
 import { h_flex, Input, InputState, ScrollHandle, v_flex } from "gpui-base";
-import { checking, closeOverlay, props, setShared, settings } from "herdr";
+import { checking, closeOverlay, props, setShared } from "herdr";
 import { C, ORIGINAL, inkOnColour, isDark, linkColours, originalLink, ownColour, ownColours, setLook } from "./palette.js";
 import { savedColours } from "./look.js";
-import { button, icon, pill, stop } from "./ui.js";
+import { button, icon, pill, scriptPx, stop } from "./ui.js";
 import { MISSING_NOTE, PLAY_ERROR, SAVE_ERROR, SOUND_ROLES, baseName } from "./sounds-model.js";
 import { chooseSound, playOne, readSounds, saveSounds } from "./sounds.js";
 import { ORIGINAL_PHOTOS } from "./names.js";
@@ -29,7 +29,7 @@ export const APPEARANCE_SAFE_WIDTH = 420;
  *  share module state). Size is what Herdr reports, in zoomed px, as topbar.resized reads it. */
 let windowWidth = null;
 export const rememberWindow = (size) => {
-  const width = Number(size?.width);
+  const width = scriptPx(size?.width);
   windowWidth = Number.isFinite(width) && width > 0 ? width : null;
 };
 export const windowWidthNow = () => windowWidth;
@@ -59,7 +59,7 @@ export class Appearance {
     this.saved = { enabled: true, loaded: false, blocked: null, done: null };
     this.saveError = null;
     this.busy = false;
-    this.width = null; // the dialog's own width in window px (zoom included), from its last layout; null until reported
+    this.width = null; // the dialog's own width in script px (window px divided by the zoom), from its last layout; null until reported
     // The worker photos as a draft: built-in names and our own copies (meoworc-avatar-<hash>.jpg|png). Nothing
     // changes until Save; removing a photo here only takes it out of this list.
     this.avatars = savedPhotos();
@@ -122,12 +122,10 @@ export class Appearance {
     });
   }
 
-  /** Whether the example fits beside the colour rows at a measured width. The width Herdr reports is in
-   *  window px, zoom included, so the zoom is taken out before it is compared. Until a width is known the
-   *  example stacks, as with the safe 420-px dialog. */
+  /** Whether the example fits beside the colour rows at a measured width (already script px, divided from the
+   *  window px Herdr reported). Until a width is known the example stacks, as with the safe 420-px dialog. */
   besideAt(width = this.width) {
-    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
-    return width != null && width / zoom >= APPEARANCE_STACK_BELOW;
+    return width != null && width >= APPEARANCE_STACK_BELOW;
   }
 
   /** What the inputs mean right now: valid #RRGGBB, else the original for that colour. */
@@ -304,7 +302,7 @@ export class Appearance {
       // every layout pass: a redraw reports the same width again and changes nothing.
       .on_size_change(({ width }, cx) => {
         const was = this.besideAt();
-        this.width = width;
+        this.width = scriptPx(width);
         if (this.besideAt() !== was) cx.notify();
       })
       .child(div().id("appearance-title").flex_none().text_size(18).font_semibold().child("Appearance"))

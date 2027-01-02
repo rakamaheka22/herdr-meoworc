@@ -5,8 +5,11 @@ import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
 import { C, over, seriesOn } from "./palette.js";
 import { addresses, openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
-import { Typing } from "./model.js";
+import { Typing, windowPx } from "./model.js";
 import { EXAMPLES, FIRST_START, INSTALL } from "./setup-model.js";
+
+/** A length or position Herdr reports in window px (zoom included), as script px, with the zoom of settings now. */
+export const scriptPx = (value) => windowPx(value, settings().zoom);
 
 export const icon = (name, size, color) => svg(`mods/meoworc/icons/${name}.svg`).size(size).flex_none().text_color(color);
 
@@ -142,8 +145,8 @@ export class Sized {
   constructor() { this.size = null; }
   measure(el) {
     return el.on_size_change(({ width, height }, cx) => {
-      const zoom = settings().zoom ?? 1;
-      this.size = { width: width / zoom, height: height / zoom };
+      const zoom = settings().zoom;
+      this.size = { width: windowPx(width, zoom), height: windowPx(height, zoom) };
       cx.notify();
     });
   }

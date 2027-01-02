@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ageWords, aheadBehind, attachLabels, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, filterNote, kindOf,
-  lanes, parseDiff, parseForEachRef, parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime,
-  repoNameFromRemote, shortParent, wordSegments,
+  ageWords, aheadBehind, attachLabels, countText, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, fileWords, filterNote,
+  kindOf, lanes, parseDiff, parseForEachRef, parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime,
+  repoNameFromRemote, shortParent, untrackedFilesFromZ, wordSegments,
 } from "../mods/meoworc/git-model.js";
 
 const NUL = "\x00";
@@ -321,4 +321,20 @@ test("diffRows: hunk headers then lines, with a limit and how many are left", ()
   assert.equal(part.rows[2].oldNo, 2);
   assert.equal(part.rows[3].newNo, 2);
   assert.equal(diffRows(null).total, 0);
+});
+
+test("untracked files: the first 40 names, a count up to 1,000, then 1,000+", () => {
+  const z = (names) => names.map((n) => `${n}\0`).join("");
+  const few = untrackedFilesFromZ(z(["a.txt", "newdir/b.txt"]));
+  assert.deepEqual(few, { names: ["a.txt", "newdir/b.txt"], count: 2, capped: false });
+  const many = untrackedFilesFromZ(z(Array.from({ length: 45 }, (_, i) => `u${i}.txt`)));
+  assert.equal(many.names.length, 40, "only the first 40 are named");
+  assert.deepEqual([many.count, many.capped], [45, false]);
+  const exact = untrackedFilesFromZ(z(Array.from({ length: 1000 }, (_, i) => `u${i}.txt`)));
+  assert.deepEqual([exact.count, exact.capped], [1000, false], "exactly 1,000 is not 1,000+");
+  const over = untrackedFilesFromZ(z(Array.from({ length: 1500 }, (_, i) => `u${i}.txt`)));
+  assert.deepEqual([over.names.length, over.count, over.capped], [40, 1000, true], "past the cap it stops counting");
+  assert.equal(countText(over.count, over.capped), "1,000+");
+  assert.equal(fileWords(over.count, over.capped), "1,000+ files");
+  assert.equal(fileWords(0), "0 files"); assert.equal(fileWords(1), "1 file"); assert.equal(countText(7), "7");
 });
