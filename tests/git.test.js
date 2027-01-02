@@ -1,0 +1,395 @@
+// git.js: the one file that runs git, tested with real git in temporary repositories only. The module is
+// loaded in a temporary copy whose `herdr` stand-in runs `git` here (execFile) and reads files, so the same
+// code runs against real repositories. No Herdr window is opened, nothing touches the person's repositories.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { WIN } from "./helpers.mjs";
+
+const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
+const temp = mkdtempSync(join(tmpdir(), "bento git mod "));
+mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
+writeFileSync(join(temp, "package.json"), JSON.stringify({ type: "module" }));
+for (const f of ["git.js", "git-model.js"]) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+const pkg = (name, src) => {
+  mkdirSync(join(temp, "node_modules", name), { recursive: true });
+  writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
+  writeFileSync(join(temp, "node_modules", name, "index.js"), src);
+};
+pkg("herdr", `
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+export const __state = { missing: false, offline: new Set() };
+export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
+  if (__state.missing) { reject(new Error("spawn " + command + " ENOENT")); return; }
+  if (options.on && __state.offline.has(options.on)) { reject(new Error("machine " + options.on + " is unreachable")); return; }
+  if (options.cwd && !existsSync(options.cwd)) { reject(new Error("no such folder: " + options.cwd)); return; }
+  execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 30000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8", env: process.env }, (err, stdout, stderr) => {
+    if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
+    resolve({ code: err ? (err.code ?? 1) : 0, stdout: stdout ?? "", stderr: stderr ?? "" });
+  });
+});
+export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
+`);
+const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const {
+  classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
+  uncommittedFiles,
+} = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
+
+const root = mkdtempSync(join(tmpdir(), "bento git repo "));
+const norm = (p) => { let q = String(p); try { q = realpathSync(q); } catch { /* not there */ } return q.replaceAll("\\", "/").replace(/\/+$/, ""); };
+let n = 0;
+const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_DATE: "@1700000000 +0000", GIT_COMMITTER_DATE: "@1700000000 +0000" };
+const git = (cwd, args, { ok = true, extraEnv = {}, input } = {}) => {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...env, ...extraEnv }, input });
+  if (ok) assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r;
+};
+const cfg = (dir) => {
+  git(dir, ["config", "user.name", "Mia Example"]);
+  git(dir, ["config", "user.email", "mia@example.com"]);
+  git(dir, ["config", "commit.gpgsign", "false"]);
+  git(dir, ["config", "core.autocrlf", "false"]);
+};
+const newRepo = (label = "repo", { branch = "main" } = {}) => {
+  const dir = join(root, `${++n} ${label}`);
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", branch]);
+  cfg(dir);
+  return dir;
+};
+const write = (dir, name, body) => { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), body); };
+const commit = (dir, file, text, message, { extraEnv = {} } = {}) => {
+  if (Array.isArray(file)) for (const [name, body] of file) write(dir, name, body);
+  else if (file) write(dir, file, text);
+  git(dir, ["add", "-A", "--"]);
+  git(dir, ["commit", "-q", "-m", message], { extraEnv });
+  return git(dir, ["rev-parse", "HEAD"]).stdout.trim();
+};
+
+test("the words for git's failures: no repository, untrusted folder, too old, no folder, machine, missing git", async () => {
+  assert.deepEqual(classifyGitError("fatal: not a git repository (or any of the parent directories): .git"), { kind: "none", sentence: NO_REPO });
+  assert.equal(classifyGitError("fatal: detected dubious ownership in repository at '/x'").sentence, UNTRUSTED);
+  assert.equal(classifyGitError("error: unknown option `no-optional-locks'").sentence, TOO_OLD);
+  assert.equal(classifyGitError("error: unknown option `path-format'").sentence, TOO_OLD);
+  assert.equal(classifyGitError("fatal: cannot change to '/gone': No such file or directory").sentence, NO_FOLDER);
+  assert.equal(classifyGitError("ssh: connect to host: Connection timed out", { on: "build" }).sentence, "The machine build cannot be reached now.");
+  assert.equal(classifyGitError("fatal: something else", { on: null }).kind, "git");
+  assert.equal(safeDetail("fatal: unable to access 'https://mia:secret-token@example.com/a.git'"), "fatal: unable to access 'https://…@example.com/a.git'");
+  assert.equal(safeDetail("one\n\n two \nthree"), "one\n two\nthree");
+  // Real calls: a plain folder is no repository; a missing git, an unreachable machine and a missing folder each say so.
+  const plain = mkdtempSync(join(root, "plain "));
+  const none = await probe(plain);
+  assert.deepEqual([none.ok, none.kind, none.sentence], [false, "none", NO_REPO]);
+  herdr.__state.missing = true;
+  const missing = await probe(plain);
+  herdr.__state.missing = false;
+  assert.deepEqual([missing.ok, missing.kind, missing.sentence], [false, "no-git", NO_GIT]);
+  herdr.__state.offline.add("far");
+  const off = await probe(plain, { on: "far" });
+  herdr.__state.offline.clear();
+  assert.deepEqual([off.ok, off.kind], [false, "machine"]);
+  assert.match(off.sentence, /far/);
+  const gone = await probe(join(root, "not there"));
+  assert.deepEqual([gone.ok, gone.kind], [false, "nofolder"]);
+});
+
+test("a repository with a remote: name from the remote, branch, upstream, ahead/behind, last fetch, log, files and diff", async () => {
+  const remote = join(root, "remote.git");
+  git(root, ["init", "-q", "--bare", "-b", "main", remote]);
+  const seed = newRepo("seed");
+  commit(seed, "src/app.ts", "const count = 10;\nexport { count };\n", "first");
+  git(seed, ["remote", "add", "origin", remote]);
+  git(seed, ["push", "-q", "-u", "origin", "main"]);
+  const mine = join(root, "mine");
+  git(root, ["clone", "-q", remote, mine]);
+  cfg(mine);
+  // Someone pushes another commit; fetching here updates origin/main and its reflog (the last fetch).
+  commit(seed, "src/other.ts", "export const other = true;\n", "theirs");
+  git(seed, ["push", "-q", "origin", "main"]);
+  git(mine, ["fetch", "-q", "origin"], { extraEnv: { GIT_COMMITTER_DATE: "@1700005000 +0000" } });
+  commit(mine, "mine.txt", "mine\n", "mine");
+  const p = await probe(mine);
+  assert.equal(p.ok, true, p.sentence);
+  assert.deepEqual([p.repoName, p.branch, p.remote, p.upstream, p.ahead, p.behind], ["remote", "main", "origin", "origin/main", 1, 1]);
+  assert.equal(norm(p.folder), norm(git(mine, ["rev-parse", "--show-toplevel"]).stdout.trim()));
+  assert.equal(p.worktree, false);
+  assert.equal(p.bare, false);
+  assert.equal(p.empty, false);
+  assert.equal(p.detached, false);
+  assert.equal(p.upstreamGone, false);
+  assert.equal(p.remotes.includes("origin"), true);
+  assert.equal(p.url.replaceAll("\\", "/"), remote.replaceAll("\\", "/"));
+  assert.equal(typeof p.fetchAt, "number", "the reflog of origin/main tells when the remote last moved");
+  assert.ok(p.fetchAt > 1_700_000_000_000);
+  assert.match(p.headShort, /^[0-9a-f]{7,}$/);
+  assert.deepEqual(p.state, { merge: false, rebase: false, cherryPick: false, revert: false });
+  assert.equal(p.shallow, false);
+  const page = await log(p.folder, { remotes: p.remotes });
+  assert.equal(page.ok, true);
+  assert.equal(page.commits.length, 2);
+  assert.equal(page.commits[0].subject, "mine");
+  assert.deepEqual(page.commits[0].labels.map((l) => `${l.kind}:${l.name}`), ["head:main", "branch:main"]);
+  assert.equal(page.commits[1].subject, "first");
+  // A remote branch label is a remote (from the repository's remote names), not a branch with a slash.
+  git(mine, ["update-ref", "refs/remotes/origin/feat/x", page.commits[0].hash]);
+  const relabelled = await log(p.folder, { remotes: p.remotes });
+  assert.ok(relabelled.commits[0].labels.some((l) => l.kind === "remote" && l.name === "origin/feat/x"));
+  git(mine, ["update-ref", "-d", "refs/remotes/origin/feat/x"]);
+  assert.equal(page.more, false);
+  const small = await log(p.folder, { count: 1, remotes: ["origin"] });
+  assert.deepEqual([small.commits.length, small.more, small.commits[0].subject], [1, true, "mine"]);
+  const next = await log(p.folder, { skip: 1, count: 1 });
+  assert.deepEqual([next.commits.length, next.more, next.commits[0].subject], [1, false, "first"]);
+  assert.equal(await commitCount(p.folder), 2);
+  const c = await counts(p.folder);
+  assert.deepEqual(c, { branches: 2, stashes: 0 });
+  const files = await commitFiles(p.folder, page.commits[0].hash);
+  assert.equal(files.ok, true);
+  assert.deepEqual(files.files.map((f) => [f.name, f.letter, f.added, f.removed]), [["mine.txt", "A", 1, 0]]);
+  const d = await fileDiff(p.folder, { commit: page.commits[0].hash, path: "mine.txt" });
+  assert.equal(d.ok, true);
+  assert.deepEqual([d.diff.newFile, d.diff.added, d.diff.hunks.length], [true, 1, 1]);
+  assert.equal(d.diff.hunks[0].lines[0].text, "mine");
+});
+
+test("empty repository, detached HEAD, no remote, upstream gone", async () => {
+  const dir = newRepo("plain");
+  const empty = await probe(dir);
+  assert.deepEqual([empty.ok, empty.empty, empty.branch, empty.headShort, empty.detached, empty.remote], [true, true, "main", null, false, null]);
+  assert.ok(empty.repoName.endsWith("plain"), empty.repoName);
+  assert.deepEqual([empty.ahead, empty.behind, empty.fetchAt, empty.upstream], [0, 0, null, null]);
+  assert.deepEqual((await log(dir)).commits, []);
+  assert.equal(await commitCount(dir), 0);
+  assert.deepEqual(await counts(dir), { branches: 0, stashes: 0 }, "no branch exists until the first commit");
+  const head = commit(dir, "a.txt", "a\n", "one");
+  git(dir, ["checkout", "-q", "--detach", head]);
+  const detached = await probe(dir);
+  assert.deepEqual([detached.branch, detached.detached, detached.headShort, detached.empty], [null, true, head.slice(0, 7), false]);
+  // Upstream set, then the remote-tracking ref deleted: the branch still names it, and it is gone.
+  const other = newRepo("up", {});
+  const h2 = commit(other, "b.txt", "b\n", "one");
+  git(dir, ["checkout", "-q", "main"]);
+  git(dir, ["remote", "add", "origin", other]);
+  git(dir, ["fetch", "-q", "origin"]);
+  git(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]); // level with the upstream for now
+  git(dir, ["branch", "--set-upstream-to=origin/main", "main"]);
+  const upstream = await probe(dir);
+  assert.deepEqual([upstream.upstream, upstream.upstreamGone, upstream.ahead, upstream.behind], ["origin/main", false, 0, 0]);
+  git(dir, ["update-ref", "-d", "refs/remotes/origin/main"]);
+  const gone = await probe(dir);
+  assert.deepEqual([gone.upstream, gone.upstreamGone], ["origin/main", true]);
+  // Upstream ahead/behind when both moved apart, and the fetch that sets them apart is also the last fetch.
+  git(dir, ["fetch", "-q", "origin"]);
+  const moved = await probe(dir);
+  assert.deepEqual([moved.upstreamGone, moved.ahead, moved.behind], [false, 1, 1]);
+  assert.equal(typeof moved.fetchAt, "number");
+  assert.equal(h2.length, 40);
+});
+
+test("bare repository, shallow clone, worktree", async () => {
+  const src = newRepo("src");
+  commit(src, "a.txt", "one\n", "one");
+  commit(src, "a.txt", "two\n", "two");
+  git(src, ["checkout", "-q", "-b", "side"]);
+  commit(src, "s.txt", "side\n", "side");
+  git(src, ["checkout", "-q", "main"]);
+  // bare
+  const bare = join(root, "bare.git");
+  git(root, ["init", "-q", "--bare", "-b", "main", bare]);
+  git(src, ["push", "-q", bare, "main"]);
+  const b = await probe(bare);
+  assert.deepEqual([b.ok, b.bare, b.branch, b.empty, b.repoName, norm(b.folder)], [true, true, "main", false, "bare", norm(bare)]);
+  const bl = await log(bare);
+  assert.equal(bl.commits.length, 2);
+  assert.equal((await commitFiles(bare, bl.commits[1].hash)).files[0].name, "a.txt");
+  const bd = await fileDiff(bare, { commit: bl.commits[1].hash, path: "a.txt" });
+  assert.equal(bd.ok, true);
+  // shallow
+  const shallow = join(root, "shallow");
+  git(root, ["clone", "-q", "--depth=1", pathToFileURL(src).href, shallow]);
+  const sh = await probe(shallow);
+  assert.deepEqual([sh.ok, sh.shallow, sh.empty], [true, true, false]);
+  assert.equal((await log(shallow)).commits.length, 1);
+  // worktree
+  const wt = join(root, "wt");
+  git(src, ["worktree", "add", "-q", "-b", "wt-branch", wt]);
+  const w = await probe(wt);
+  assert.equal(w.ok, true);
+  assert.equal(w.worktree, true);
+  assert.equal(norm(w.folder), norm(wt));
+  assert.equal(w.gitDir.endsWith("/.git/worktrees/wt") || w.gitDir.endsWith("\\.git\\worktrees\\wt") || w.gitDir.includes("/worktrees/"), true, w.gitDir);
+  assert.equal(w.branch, "wt-branch");
+  assert.equal(norm(w.commonDir), norm(join(src, ".git")));
+});
+
+test("merge and rebase under way are seen; a merge commit's files and diff read against its first parent", async () => {
+  const dir = newRepo("states");
+  commit(dir, "f.txt", "base\n", "base");
+  git(dir, ["checkout", "-q", "-b", "one"]);
+  commit(dir, "f.txt", "one\n", "one");
+  git(dir, ["checkout", "-q", "-b", "two", "main"]);
+  commit(dir, "f.txt", "two\n", "two");
+  // A conflicting merge stops with MERGE_HEAD in place.
+  git(dir, ["checkout", "-q", "one"]);
+  const m = git(dir, ["merge", "--no-edit", "two"], { ok: false });
+  assert.notEqual(m.status, 0, "the merge conflicts");
+  const merging = await probe(dir);
+  assert.equal(merging.state.merge, true);
+  assert.equal(merging.state.rebase, false);
+  git(dir, ["merge", "--abort"]);
+  // A conflicting rebase stops with rebase-merge (or rebase-apply) in place.
+  git(dir, ["rebase", "two"], { ok: false });
+  const rebasing = await probe(dir);
+  assert.equal(rebasing.state.rebase, true);
+  git(dir, ["rebase", "--abort"]);
+  // A real merge: files and diff of the merge commit are against its first parent.
+  git(dir, ["checkout", "-q", "main"]);
+  git(dir, ["merge", "-q", "--no-ff", "--no-edit", "one"]);
+  const mergeHash = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
+  const page = await log(dir);
+  assert.equal(page.commits[0].hash, mergeHash);
+  assert.equal(page.commits[0].parents.length, 2);
+  const files = await commitFiles(dir, mergeHash, { parents: page.commits[0].parents });
+  assert.equal(files.ok, true);
+  assert.deepEqual(files.files.map((f) => [f.name, f.letter]), [["f.txt", "M"]]);
+  const d = await fileDiff(dir, { commit: mergeHash, base: page.commits[0].parents[0], path: "f.txt" });
+  assert.equal(d.ok, true);
+  assert.equal(d.diff.hunks.length, 1);
+  assert.ok(d.diff.hunks[0].lines.some((l) => l.kind === "add" && l.text === "one"));
+});
+
+test("names with spaces, quotes, non-Latin letters and breaks; subjects with separators; one file's diff for each kind", async () => {
+  const dir = newRepo("odd names");
+  const odd = ["a file with spaces.txt", "unicodé-文件.txt", "rename me.txt"];
+  if (!WIN) odd.push('"quoted" name.txt', "line\nbreak.txt");
+  for (const name of odd) writeFileSync(join(dir, name), `inside ${name.split("\n")[0]}\n`);
+  const subject = "odd\x1fsubject\twith\ttabs\n\nbody with \x1e and ü";
+  git(dir, ["add", "-A", "--"]);
+  git(dir, ["commit", "-q", "-F", "-"], { input: subject });
+  const page = await log(dir);
+  assert.equal(page.commits.length, 1);
+  assert.ok(page.commits[0].subject.startsWith("odd\x1fsubject\twith\ttabs"));
+  assert.ok(page.commits[0].message.includes("body with \x1e and ü"));
+  const files = await commitFiles(dir, page.commits[0].hash);
+  assert.equal(files.ok, true);
+  assert.equal(files.files.length, odd.length);
+  assert.equal(files.files.every((f) => f.letter === "A" && f.added === 1), true);
+  const target = files.files.find((f) => f.name === "unicodé-文件.txt");
+  const d = await fileDiff(dir, { commit: page.commits[0].hash, path: target.path });
+  assert.equal(d.ok, true);
+  assert.equal(d.diff.newFile, true);
+  assert.equal(d.diff.hunks[0].lines[0].text, "inside unicodé-文件.txt");
+  // A second commit changes one file, deletes another, renames a third, adds a binary and an empty file.
+  const base = page.commits[0].hash;
+  writeFileSync(join(dir, "unicodé-文件.txt"), "inside unicodé-文件.txt\nplus one line\n");
+  rmSync(join(dir, "a file with spaces.txt"));
+  git(dir, ["mv", "--", "rename me.txt", "renamed file.txt"]);
+  writeFileSync(join(dir, "empty.txt"), "");
+  writeFileSync(join(dir, "pic.bin"), Buffer.from([0, 1, 2, 0, 255, 7]));
+  if (!WIN) chmodSync(join(dir, "unicodé-文件.txt"), 0o755);
+  git(dir, ["add", "-A", "--"]);
+  git(dir, ["commit", "-q", "-m", "kinds"]);
+  const hash = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
+  const changed = await commitFiles(dir, hash);
+  assert.equal(changed.ok, true);
+  const byName = Object.fromEntries(changed.files.map((f) => [f.name, f]));
+  assert.equal(byName["unicodé-文件.txt"].letter, "M");
+  assert.equal(byName["a file with spaces.txt"].letter, "D");
+  assert.equal(byName["renamed file.txt"].letter, "R");
+  assert.equal(byName["renamed file.txt"].origPath, "rename me.txt");
+  assert.equal(byName["empty.txt"].letter, "A");
+  assert.equal(byName["pic.bin"].binary, true, "a binary file has no line counts");
+  const mod = await fileDiff(dir, { commit: hash, path: byName["unicodé-文件.txt"].path });
+  assert.deepEqual([mod.diff.added, mod.diff.removed, mod.diff.hunks.length], [1, 0, 1]);
+  if (!WIN) assert.equal(mod.diff.oldMode, "100644"), "mode change shown in words too";
+  const gone = await fileDiff(dir, { commit: hash, path: byName["a file with spaces.txt"].path });
+  assert.deepEqual([gone.diff.deleted, gone.diff.removed], [true, 1]);
+  const ren = await fileDiff(dir, { commit: hash, path: byName["renamed file.txt"].path, origPath: byName["renamed file.txt"].origPath });
+  assert.equal(ren.diff.renamed, true);
+  const bin = await fileDiff(dir, { commit: hash, path: "pic.bin" });
+  assert.equal(bin.diff.binary, true);
+  const empty = await fileDiff(dir, { commit: hash, path: "empty.txt" });
+  assert.deepEqual([empty.diff.newFile, empty.diff.empty, empty.diff.hunks.length], [true, true, 0]);
+  const first = await commitFiles(dir, base);
+  assert.equal(first.files.length, odd.length);
+});
+
+test("uncommitted: staged, not staged, untracked (spaces, non-Latin, binary, ignored) with totals and their diffs", async () => {
+  const dir = newRepo("wip");
+  commit(dir, [["tracked.txt", "one\ntwo\n"], ["changes.txt", "a\nb\nc\n"], ["other.txt", "x\n"], [".gitignore", "ignored.log\n"]], null, "base");
+  writeFileSync(join(dir, "tracked.txt"), "one\nTWO\n");
+  git(dir, ["add", "--", "tracked.txt"]);
+  writeFileSync(join(dir, "changes.txt"), "a\nB\nc\nd\n");
+  writeFileSync(join(dir, "new file ü.txt"), "fresh one\nfresh two\n");
+  writeFileSync(join(dir, "pic.bin"), Buffer.from([0, 1, 0, 2]));
+  writeFileSync(join(dir, "ignored.log"), "not shown\n");
+  const p = await probe(dir);
+  assert.equal(p.ok, true);
+  assert.deepEqual([p.staged, p.unstaged, p.untracked, p.conflicted], [1, 1, 2, 0]);
+  const u = await uncommittedFiles(dir, p);
+  assert.equal(u.ok, true);
+  assert.deepEqual(u.staged.map((f) => [f.name, f.letter, f.added, f.removed]), [["tracked.txt", "M", 1, 1]]);
+  const names = u.unstaged.map((f) => f.name).sort();
+  assert.deepEqual(names, ["changes.txt", "new file ü.txt", "pic.bin"]);
+  const fresh = u.unstaged.find((f) => f.name === "new file ü.txt");
+  assert.deepEqual([fresh.letter, fresh.added, fresh.removed, fresh.untracked], ["A", 2, 0, true]);
+  assert.equal(u.unstaged.find((f) => f.name === "pic.bin").binary, true);
+  assert.deepEqual(u.totals.staged, { added: 1, removed: 1 });
+  assert.equal(u.totals.unstaged.added, 4);
+  assert.equal(u.totals.unstaged.removed, 1);
+  assert.equal(u.untrackedTotal, 2);
+  const staged = await fileDiff(dir, { staged: true, path: "tracked.txt" });
+  assert.equal(staged.ok, true);
+  assert.deepEqual(staged.diff.hunks[0].lines.map((l) => [l.kind, l.text]), [["ctx", "one"], ["del", "two"], ["add", "TWO"]]);
+  const unstaged = await fileDiff(dir, { path: "changes.txt" });
+  assert.deepEqual([unstaged.diff.added, unstaged.diff.removed], [2, 1]);
+  const untracked = await fileDiff(dir, { untracked: true, path: "new file ü.txt" });
+  assert.equal(untracked.ok, true);
+  assert.equal(untracked.diff.newFile, true);
+  assert.equal(untracked.diff.hunks[0].lines.length, 2);
+  const binary = await fileDiff(dir, { untracked: true, path: "pic.bin" });
+  assert.equal(binary.diff.binary, true);
+});
+
+test("stashes are counted for the Stashes tab", async () => {
+  const dir = newRepo("stash");
+  commit(dir, "a.txt", "one\n", "one");
+  writeFileSync(join(dir, "a.txt"), "two\n");
+  git(dir, ["stash", "-q"]);
+  writeFileSync(join(dir, "a.txt"), "three\n");
+  git(dir, ["stash", "-q"]);
+  assert.deepEqual(await counts(dir), { branches: 1, stashes: 2 });
+});
+
+test("a submodule says so in words, and its pointer change is read through git show", async () => {
+  const lib = newRepo("libsrc");
+  commit(lib, "l.txt", "a\n", "l1");
+  commit(lib, "l.txt", "a\nb\n", "l2");
+  const dir = newRepo("submod");
+  commit(dir, "readme.txt", "root\n", "start");
+  git(dir, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib"]);
+  git(dir, ["commit", "-q", "-m", "add the submodule"]);
+  const added = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
+  const files = await commitFiles(dir, added);
+  assert.equal(files.ok, true);
+  assert.ok(files.files.some((f) => f.path === "lib" && f.letter === "A"));
+  // Move the submodule to its older commit and commit the new pointer.
+  git(join(dir, "lib"), ["checkout", "-q", "HEAD~1"]);
+  git(dir, ["add", "--", "lib"]);
+  git(dir, ["commit", "-q", "-m", "bump the submodule"]);
+  const bumped = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
+  const b = await commitFiles(dir, bumped);
+  assert.ok(b.files.some((f) => f.path === "lib" && f.letter === "M"));
+  const d = await fileDiff(dir, { commit: bumped, path: "lib" });
+  assert.equal(d.ok, true);
+  assert.equal(d.diff.submodule, true);
+  assert.equal(d.diff.hunks.length, 1);
+  assert.match(d.diff.hunks[0].lines[0].text, /^Subproject commit /);
+});
