@@ -113,9 +113,11 @@ test("uninstall removes everything it installed and leaves other files", () => {
 test("the coordinator's files arrive, and uninstall leaves the notes in the vault", () => {
   const home = herdrHome(), vault = join(home, "../My Vault"), mod = join(home, "mods/meoworc");
   mkdirSync(vault);
-  assert.equal(run(home).status, 0);
+  const installed = run(home);
+  assert.equal(installed.status, 0, installed.stderr);
   for (const f of ["coordinator.md", "harness.sh", "tell.sh", "report.sh", "progress.sh", "unread.sh", "pr.js", "issue.js", "kanban.js", "worker-panel.js", "icons/kanban.svg", "icons/stats.svg", "usage.py", "prices.json", "stats.js"]) assert.ok(existsSync(join(mod, f)), f);
-  assert.equal(sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]).status, 0);
+  const init = sh([join(mod, "harness.sh"), "init", vault, "AI Harness"]);
+  assert.equal(init.status, 0, `harness.sh init exited ${init.status}: ${init.stderr || init.stdout}`);
   writeFileSync(join(vault, "AI Harness/Inbox/card.md"), "open");
   const choice = JSON.stringify({ layout: "main", "meoworc.harness": { folder: join(vault, "AI Harness") } });
   writeFileSync(join(home, "shared.json"), choice);
