@@ -92,7 +92,7 @@ async function git(folder, args, { on = null, filters = [], timeout = 15_000, al
     r = await exec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
   } catch (e) {
     const msg = e?.message ?? String(e);
-    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout/i.test(msg)) return { ok: false, kind: "timeout", sentence: "Git took too long.", detail: safeDetail(msg) };
+    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout|took longer than|and was stopped/i.test(msg)) return { ok: false, kind: "timeout", sentence: "Git took too long.", detail: safeDetail(msg) };
     if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(msg)) {
       return { ok: false, kind: "machine", sentence: `The machine ${on} cannot be reached now.`, detail: safeDetail(msg) };
     }
@@ -415,7 +415,10 @@ async function writeGit(folder, args, { on = null, what = "", timeout = 60_000, 
   } catch (e) {
     const msg = e?.message ?? String(e);
     const detail = safeDetail(msg) || undefined;
-    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout/i.test(msg)) return { ok: false, kind: "timeout", sentence: writeTimeout(what), detail };
+    if (e?.killed || /timed? ?out|ETIMEDOUT|timeout|took longer than|and was stopped/i.test(msg)) return { ok: false, kind: "timeout", sentence: writeTimeout(what), detail };
+    // Herdr's own start failure is "cannot run git: No such file or directory (os error 2)": the folder was just
+    // read, so that means git is gone, not that the folder is (classifyGitError would call this "no folder").
+    if (/cannot run git/i.test(msg)) return { ok: false, kind: "no-git", sentence: NO_GIT, detail };
     const c = classifyGitError(msg, { on });
     if (c.kind !== "git") return { ok: false, kind: c.kind, sentence: c.sentence, detail };
     if (/no such folder|not a directory|cannot change to|chdir/i.test(msg)) return { ok: false, kind: "nofolder", sentence: NO_FOLDER, detail };

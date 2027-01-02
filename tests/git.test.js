@@ -45,9 +45,8 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
     try { child.kill("SIGKILL"); } catch {}
     if (done) return;
     done = true;
-    const err = new Error("Command timed out after " + timeout + " ms");
-    err.killed = true;
-    reject(err);
+    // Herdr's own words for a timeout (src/mods.rs run_blocking): a plain error with no killed field.
+    reject(new Error(command + " took longer than " + (timeout / 1000) + " s and was stopped"));
   }, timeout);
   child.on("error", (err) => { if (done) return; done = true; clearTimeout(timer); reject(err); });
   child.on("close", (code) => {
