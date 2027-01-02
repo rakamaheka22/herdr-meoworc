@@ -2,11 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.1.1] - 2027-01-02
 
-### Changed
+### Fixed
 
-- The README's installation starts with a prompt to paste into a coding agent, with the commands by hand and notes for agents below it.
+- Setup: Jira and Slack can be set up again. A Test, No and Finish run one after another for each service, so a Test's private draft never gets in another's way.
+- Setup: a draft is removed on No, on Cancel, when the dialog closes (Esc, clicking outside, quitting or reloading) and at the next start for leftovers older than five minutes; a saved key is never touched.
+- Setup: closing and Cancel start the cleanup at once, Cancel closes the dialog right away, and a Test pressed while an older one is still ending waits its turn and shows Testing….
+- Setup: while Finish runs, Remove, Replace, the No/Yes switch and Test rest (dimmed, with a tooltip why); while one service is tested, the other's Test is dimmed and says why when pressed. The saved-key step no longer fails while Finish runs.
+- README: the installation starts with a prompt to paste into a coding agent.
 
 ## [1.1.0] - 2027-01-01
 

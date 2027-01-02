@@ -15,7 +15,7 @@ import { previewOpen, togglePreview } from "./preview.js";
 import { findNode, icon, page, stop } from "./ui.js";
 import { findServices, syncSprint } from "./services.js";
 import { autoOpen } from "./setup-model.js";
-import { openSetup } from "./setup.js";
+import { openSetup, sweepDrafts } from "./setup.js";
 
 const ACTIVITY_NEEDS = 1250; // px of canvas, below which the pull requests need the room more
 
@@ -28,6 +28,7 @@ export class TopBar {
     this.watch = new Watch(cx);
     cx.spawn(async (cx) => {
       if (checking()) return;
+      sweepDrafts(); // at the start: leftover drafts go, without opening Setup; young ones stay
       await findServices(); // once at the start: where Jira and Slack come from
       const first = autoOpen(harness(), setup());
       if (first) {
@@ -67,7 +68,7 @@ export class TopBar {
   round(id, label, glyph, { on, onClick }) {
     return h_flex().id(id).size(40).flex_none().items_center().justify_center().rounded_full().bg(on ? C.charcoal : C.card)
       .cursor_pointer().hover((s) => s.opacity(0.8)).tooltip(label).accessibility_label(label)
-      .on_mouse_down("left", stop).on_click(onClick).child(icon(glyph, 18, on ? C.card : C.charcoal));
+      .on_mouse_down("left", stop).when(typeof onClick === "function", (el) => el.on_click(onClick)).child(icon(glyph, 18, on ? C.card : C.charcoal));
   }
 
   panelButton(id, label) {

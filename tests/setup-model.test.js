@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { agentsFile, agentsState, agentsText, applyFound, autoOpen, chosenAgent, closePlan, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
+import { agentsFile, agentsState, agentsText, applyFound, autoOpen, switchState, chosenAgent, closedChoices, closingAgent, defaultOn, draftButtonsOff, draftLine, editedTest, finishSwitches, initialSwitches, draftOf, EXAMPLES, endsWith, filterWhenOff, finishSteps, FIRST_START, folderChoice, folderToMake, harnessChange, INSTALL, isFirst, isOff, missingFor, offSentence, pageButtonsOff, removeStep, sendStart, sendingIn, serviceOn, setupMissing, setupStep, shownFor, siteAddress, sourceWhenOff, sprintStep, testFailed, testMissing, typedFields } from "../mods/meoworc/setup-model.js";
 
 const KNOWN = [
   { key: "claude", name: "Claude Code", run: ["claude"], installed: true },
@@ -218,10 +218,12 @@ test("a service on No drops its draft, even after Test, and writes no key", asyn
   assert.deepEqual(io.saved, { lead: "claude", worker: "opencode", jira: true, slack: false, closed: true });
 });
 
-test("a Yes service with nothing typed saves no key, and both off drops both drafts", async () => {
+test("a Yes service with nothing typed saves no key and leaves no draft, and both off drops both drafts", async () => {
   const none = finishIo();
+  none.log.push("test jira", "test slack"); // a Test may have left its draft on disk
   await finishSteps(setup({ jira: { on: true, fields: {} }, slack: { on: true, fields: {} } }), none);
-  assert.deepEqual(none.log, ["folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(none.log, ["test jira", "test slack", "drop", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
+  assert.deepEqual(none.saved, { lead: "claude", worker: "opencode", jira: true, slack: true, closed: true });
   const both = finishIo();
   await finishSteps(setup({ jira: { on: false, fields: JIRA_FIELDS }, slack: { on: false, fields: {} } }), both);
   assert.deepEqual(both.log, ["drop", "drop", "folder /home/mia Meoworc", "save", "agents /home/mia/Meoworc"]);
@@ -438,13 +440,6 @@ test("the Jira and Slack switches: unknown is No, then the saved choice or the s
 });
 
 
-test("closing drops drafts at once, and again after a Test that ends later", () => {
-  assert.deepEqual(closePlan({ activity: null }), { wait: null, dropNow: true, dropAgain: false });
-  assert.deepEqual(closePlan({ activity: "test" }), { wait: "test", dropNow: true, dropAgain: true }); // never waits for the Test before dropping
-  assert.deepEqual(closePlan({ activity: "finish" }), { wait: "finish", dropNow: false, dropAgain: false }); // Finish sets its own drafts right
-  assert.deepEqual(closePlan(undefined), { wait: null, dropNow: true, dropAgain: false });
-});
-
 test("a Test's answer no longer stands once its fields are edited", () => {
   const tested = { jira: { ok: true, sentence: "Connected as Mia." }, slack: { ok: true, sentence: "Connected as mia." } };
   assert.deepEqual(editedTest(tested, "jira"), { jira: null, slack: tested.slack });
@@ -509,4 +504,20 @@ test("finishSteps leaves an unknown service unknown: not dropped, and not saved 
   const two = finishIo();
   await finishSteps({ folder: { vault: "/home/mia", name: "Meoworc" }, agents: { lead: "claude", worker: "opencode" }, jira: { on: true, fields: {} }, slack: { on: null, fields: {} } }, two);
   assert.deepEqual(two.saved, { lead: "claude", worker: "opencode", jira: true, closed: true });
+});
+
+test("the switch, the step and Finish share one three-way rule: on, off, not known", () => {
+  assert.equal(switchState({}, {}, undefined, "jira"), null); // lookup failed or never answered, untouched: not known
+  assert.equal(switchState({ jira: { value: false, touched: false } }, {}, undefined, "jira"), null); // untouched false is not off
+  assert.equal(switchState({}, { jira: true }, undefined, "jira"), "on"); // a saved choice stands
+  assert.equal(switchState({}, { jira: false }, undefined, "jira"), "off");
+  assert.equal(switchState({}, {}, { jira: "opencode", slack: null }, "jira"), "on"); // found
+  assert.equal(switchState({}, {}, { jira: null, slack: null }, "jira"), "off");
+  assert.equal(switchState({ jira: { value: true, touched: true } }, {}, undefined, "jira"), "on"); // the person pressed it
+  assert.equal(switchState({ jira: { value: false, touched: true } }, { jira: true }, { jira: "own" }, "jira"), "off");
+  // Finish saves the same answer: true for on, false for off, null for not known (never saved as No).
+  assert.deepEqual(finishSwitches({}, {}, undefined), { jira: null, slack: null });
+  assert.deepEqual(finishSwitches({}, { jira: true }, undefined), { jira: true, slack: null });
+  assert.deepEqual(finishSwitches({ jira: { value: true, touched: true } }, {}, undefined), { jira: true, slack: null });
+  assert.deepEqual(finishSwitches({ jira: { value: false, touched: true } }, {}, { jira: "opencode", slack: null }), { jira: false, slack: false });
 });

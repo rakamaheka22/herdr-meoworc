@@ -178,6 +178,10 @@ export async function finishSteps({ folder, agents = {}, jira = {}, slack = {} }
           await io.write(made.path, JSON.stringify(draftOf(service, part.fields)));
           const kept = await io.keep(service);
           if (kept?.ok === false) return fail(sentence(service, kept), service);
+        } else {
+          // Yes with nothing typed saves no key: a draft left by a Test goes too, and a saved key stays.
+          const dropped = await io.drop();
+          if (dropped?.ok === false) return fail(sentence(service, dropped), service);
         }
       } else if (part.on === false) {
         const dropped = await io.drop();
@@ -294,8 +298,9 @@ export function autoOpen(harness, saved) {
 }
 
 
-/** What a service's No/Yes switch starts on in the setup. Unknown (not read yet, or the check failed)
- *  counts as No; a saved choice wins over what was found. */
+/** The seed value of a service's No/Yes switch in the setup: a saved choice, else what was found, else false.
+ *  It is only for untouched switches; switchState() is the rule for what the switch, the step and Finish
+ *  show and save ("on", "off" or null when not known — never assumed off). */
 export function defaultOn(service, saved, found) {
   const choice = saved?.[service];
   if (typeof choice === "boolean") return choice;
@@ -312,14 +317,6 @@ export function applyFound(switches, saved, found) {
   return out;
 }
 
-
-/** What close() does now: while a Finish runs it waits for it (Finish settles its own writes and
- *  drafts); otherwise drafts are dropped at once, and again after a running Test ends, so nothing stays. */
-export function closePlan(state) {
-  if (state?.activity === "finish") return { wait: "finish", dropNow: false, dropAgain: false };
-  const test = state?.activity === "test";
-  return { wait: test ? "test" : null, dropNow: true, dropAgain: test };
-}
 
 /** A Test's answer no longer stands once the fields it was about are edited. */
 export const editedTest = (tested, service) => ({ ...tested, [service]: null });
@@ -353,18 +350,25 @@ export function initialSwitches(saved, found) {
   return applyFound({ jira: { value: false, touched: false }, slack: { value: false, touched: false } }, saved, found);
 }
 
-/** What Finish saves for each service, after the first lookup has answered or failed:
- *  a touched switch keeps what the person pressed; otherwise the saved choice, else the lookup's answer.
- *  A service that is still unknown (no saved choice, lookup failed or never answered) is null:
- *  it is left out of the saved choices, so it stays unknown instead of becoming No. */
+/** The one rule for a service's switch, its step and Finish: "on", "off", or null when it is not known
+ *  (the lookup failed or never answered, and the person has not pressed the switch). A touched switch keeps
+ *  what the person pressed; otherwise a saved choice wins over what was found. */
+export function switchState(switches, saved, found, service) {
+  const sw = switches?.[service];
+  if (sw?.touched) return sw.value === true ? "on" : "off";
+  if (typeof saved?.[service] === "boolean") return saved[service] ? "on" : "off";
+  if (found !== undefined && found !== null) return Boolean(found[service]) ? "on" : "off";
+  return null;
+}
+
+/** What Finish saves for each service, after the first lookup has answered or failed, by the same rule:
+ *  true for on, false for off, and null for not known (left out of the saved choices, so it stays unknown
+ *  instead of becoming No). */
 export function finishSwitches(switches, saved, found) {
   const out = {};
   for (const service of ["jira", "slack"]) {
-    const sw = switches?.[service];
-    if (sw?.touched) out[service] = sw.value === true;
-    else if (typeof saved?.[service] === "boolean") out[service] = saved[service];
-    else if (found !== undefined && found !== null) out[service] = Boolean(found[service]);
-    else out[service] = null;
+    const state = switchState(switches, saved, found, service);
+    out[service] = state === null ? null : state === "on";
   }
   return out;
 }

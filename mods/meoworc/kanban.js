@@ -30,7 +30,8 @@ export class KanbanPage {
   /** `mark`: what stands in the lower right corner. */
   box(entry, title, aside, foot, onClick, on, mark = null, task = "") {
     return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
-      .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title).on_click(onClick)
+      .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title)
+      .when(typeof onClick === "function", (el) => el.on_click(onClick))
       .child(h_flex().gap(8).items_start().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
       .when(Boolean(task), (el) => el.child(div().truncate().text_size(12).text_color(C.label).child(task)))
       .when(Boolean(foot || mark), (el) => el.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12).text_color(C.label).child(foot))
