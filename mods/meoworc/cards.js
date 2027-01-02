@@ -22,7 +22,7 @@ export class AgentsCard {
   constructor(cx) {
     this.photos = new Redraws();
     this.commits = new Commits(cx);
-    this.feed = usageFeed(cx, () => page() === "board");
+    this.feed = usageFeed(cx, { wanted: () => page() === "board" });
   }
 
   share(kind, count) {

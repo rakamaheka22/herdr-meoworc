@@ -30,7 +30,7 @@ export class WorkerPanel {
     this.letters = new Letters();
     this.to = "worker"; // or "lead": who gets the words
     this.box = new TextBox("Write what to do, or ask something", (cx) => this.send(cx));
-    this.usage = usageFeed(cx, () => page() === "kanban" && this.row !== null);
+    this.usage = usageFeed(cx, { wanted: () => page() === "kanban" && this.row !== null });
     cx.timer.every(LOOK_EVERY, (cx) => { if (this.row && page() === "kanban" && window()?.visible !== false) this.look(cx); });
   }
 

@@ -21,6 +21,7 @@ export class Feed {
 
   lookNow(cx, force) {
     if (checking()) return;
+    if (this.state.loading) return; // a load already runs: no second one, and the wait is not moved
     const step = feedLook(this.lookState, { now: Date.now(), service: this.service(), ready: this.wanted(), visible: window()?.visible !== false, force, every: EVERY });
     this.lookState = step.state;
     if (step.load) this.start(cx);

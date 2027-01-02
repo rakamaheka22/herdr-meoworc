@@ -6,8 +6,8 @@ import { faceOf, LEAD } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { programIcon } from "./ui.js";
 
-/** The photo chosen for an address: a worker's worker-1..5.jpg chosen from its terminal address as in 1.1.0,
- *  or C.A.T's cat.jpg; null without an address. */
+/** The photo chosen for an address: a worker's worker-1..10.jpg chosen from its terminal address, always the
+ *  same for that worker, or C.A.T's cat.jpg; null without an address. */
 export const photoOf = (address) => (address ? faceOf(address, coordinator()?.address) : null);
 
 /** The small program icon in the corner, when there is room for it. */

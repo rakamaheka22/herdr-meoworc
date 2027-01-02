@@ -389,8 +389,8 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   setLook({ dark: false, colours: null });
   const w = world({ files: { "/app/settings.json": '{"zoom": 1, "sounds": {"enabled": true}}' } });
   const tree = draw(w.sidebar, w.ctx);
-  // The dialog takes the height its rows need; a shorter window makes it shrink so the body scrolls and
-  // Cancel and Save stay inside the window.
+  // The dialog takes the size its rows need; a smaller window makes it shrink (height and width), so the
+  // body scrolls and Cancel and Save stay inside the window.
   const root = byId(tree, "sidebar-root");
   assert.equal(typeof root.attrs.on_size_change, "function", "the sidebar tracks its height (the window's, less the padding)");
   // Unknown size (never reported): a safe smaller size, so the dialog scrolls rather than being cut.
@@ -424,7 +424,12 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]], ["link", ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"]]]) {
     for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
   }
-  // The body scrolls with its bar always shown (a cut row looks like scrolling); the example stands beside the colours.
+  // The first frame (no width reported yet) stacks the example; once the wide dialog reports its size, the
+  // example stands beside the colours.
+  byId(d, "appearance-dialog").attrs.on_size_change({ width: APPEARANCE_WIDTH, height: APPEARANCE_HEIGHT }, w.ctx.cx);
+  d = drawD();
+  // The body scrolls with its bar always shown (a cut row looks like scrolling); in a wide dialog the example
+  // stands beside the colours.
   const body = byId(d, "appearance-body");
   assert.ok(body && body.attrs.min_h === 0 && "flex_1" in body.attrs && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the body scrolls and shows its bar when it does");
   const twoUp = body.kids.find((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
@@ -693,6 +698,78 @@ test("Appearance Save: copies the MP3 under our name, writes the relative paths,
   assert.equal(byId(d6.render(w6.ctx.cx), "appearance-error").text, COPY_ERROR);
   assert.equal(w6.state.writes?.length ?? 0, 0, "settings.json is not written when the copy failed");
   assert.equal(w6.state.files[`${app6}/settings.json`], '{"sounds": {"enabled": true}}');
+});
+
+test("Appearance: in a narrow dialog the example goes under the colours, so swatches and example never overlap", async () => {
+  setLook({ dark: false, colours: null });
+  const w = world({ files: { "/app/settings.json": "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  const root = byId(dialog.render(w.ctx.cx), "appearance-dialog");
+  assert.equal(typeof root.attrs.on_size_change, "function", "the dialog tracks its own width");
+  const beside = (tree) => byId(tree, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  const stackOf = (tree) => byId(tree, "appearance-body").kids.find((k) => k.tag === "v_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  // The first frame, before Herdr reports a size: stacked, as with the safe 420-px dialog.
+  let d = dialog.render(w.ctx.cx);
+  assert.equal(beside(d), false, "first frame: nothing is squeezed beside the colours");
+  assert.ok(stackOf(d), "first frame: colours and example stack in a column");
+  // A wide dialog (600 px at zoom 1): beside the colours.
+  root.attrs.on_size_change({ width: 600, height: 570 }, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  assert.ok(beside(d), "wide: the example is beside the colours");
+  assert.equal(byId(d, "colour-example").attrs.w, 190);
+  // A narrow dialog (e.g. 340 px): the colour rows take the full width and the example sits below them.
+  root.attrs.on_size_change({ width: 340, height: 480 }, w.ctx.cx);
+  d = dialog.render(w.ctx.cx);
+  const stack = stackOf(d);
+  assert.equal(beside(d), false, "narrow: nothing stands beside the colours");
+  assert.ok(stack, "narrow: colours and example stack in a column");
+  assert.ok(byId(stack.kids[0], "main-hex") && byId(stack.kids[0], "main-swatch-#D4EE5B") && byId(stack.kids[0], "link-note"), "the colour rows come first, whole");
+  assert.equal(stack.kids[1].elId, "colour-example");
+  assert.ok("w_full" in stack.kids[1].attrs && !("w" in stack.kids[1].attrs), "the example takes the dialog's width below the rows");
+  assert.ok("w_full" in stack.attrs && !("flex_1" in stack.attrs) || "w_full" in stack.attrs, "the stack fills the dialog width");
+  // Back to wide: beside the colours again.
+  root.attrs.on_size_change({ width: 600, height: 560 }, w.ctx.cx);
+  assert.ok(beside(dialog.render(w.ctx.cx)), "wide again: beside");
+});
+
+test("Appearance: the measured width is divided by the zoom, an unknown width stacks, and a crossing redraws once, never in a loop", async () => {
+  setLook({ dark: false, colours: null });
+  const beside = (tree) => byId(tree, "appearance-body").kids.some((k) => k.tag === "h_flex" && (k.kids ?? []).some((c) => c.elId === "colour-example"));
+  for (const zoom of [1, 1.25, 1.5, 2]) {
+    const w = world();
+    w.state.settings = { zoom };
+    const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+    let notes = 0;
+    const cx = { notify() { notes++; } };
+    let tree = dialog.render(w.ctx.cx);
+    const root = byId(tree, "appearance-dialog");
+    assert.equal(beside(tree), false, `zoom ${zoom}: the first frame (no width reported yet) stacks`);
+    // Herdr reports window px, zoom included: a 480-px dialog is narrow at every zoom.
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    tree = dialog.render(w.ctx.cx);
+    assert.equal(beside(tree), false, `zoom ${zoom}: a 480-px wide dialog stacks, whatever the zoom`);
+    assert.equal(notes, 0, `zoom ${zoom}: reporting a width that keeps it stacked redraws nothing`);
+    // A 600-px dialog is wide at every zoom.
+    root.attrs.on_size_change({ width: 600 * zoom, height: 570 * zoom }, cx);
+    tree = dialog.render(w.ctx.cx);
+    assert.ok(beside(tree), `zoom ${zoom}: a 600-px wide dialog puts the example beside the colours`);
+    assert.equal(notes, 1, `zoom ${zoom}: crossing the limit redraws once`);
+    // The same size again (the layout pass after that redraw) changes nothing: no endless redraw.
+    root.attrs.on_size_change({ width: 600 * zoom, height: 570 * zoom }, cx);
+    assert.equal(notes, 1, `zoom ${zoom}: the same width notifies nobody again`);
+    // Back under the limit redraws once too, and the same again does not.
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    assert.equal(notes, 2, `zoom ${zoom}: crossing back redraws once`);
+    root.attrs.on_size_change({ width: 480 * zoom, height: 500 * zoom }, cx);
+    assert.equal(notes, 2, `zoom ${zoom}: never more`);
+  }
+  // Widths from the review and around the limit: the width is taken back to script px before comparing.
+  for (const [zoom, width, wide] of [[1.5, 570, false], [1.25, 615, false], [1, 500, false], [2, 960, false], [1, 560, true], [1, 559, false], [1.25, 700, true], [2, 1119, false], [2, 1120, true]]) {
+    const w = world(); w.state.settings = { zoom };
+    const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+    byId(dialog.render(w.ctx.cx), "appearance-dialog").attrs.on_size_change({ width, height: 500 }, w.ctx.cx);
+    assert.equal(beside(dialog.render(w.ctx.cx)), wide, `zoom ${zoom}, width ${width}: ${wide ? "beside" : "stacked"}`);
+  }
 });
 
 test("the Appearance dialog's height and width follow the window and the zoom, and never exceed the window less the margin", async () => {
@@ -1040,4 +1117,191 @@ test("on Windows, with an app home with spaces, the moon edits settings.json kee
   assert.equal(w.state.writes.length, 2);
   assert.equal(w.state.writes[1][2], before.replace('"dark_pages": false', '"dark_pages": true'), "the second edit starts from the first");
   assert.equal(w.state.files[`${app}/settings.json`], before);
+});
+
+// --- Session tokens in the sidebar: the small bare number at the right of a row's line. ---
+const ocRow = (more = {}) => ({ day: "2026-12-30", agent: "opencode", session: "a", model: "kimi-k3", long: false, fast: false, cwd: "/code/web", repo: "/code/web", replies: 1, input: 0, write5: 0, write1h: 0, cached: 0, output: 0, cost: 0, ...more });
+const usageData = (rows, sessions) => ({
+  data: { rows, sessions, skills: [], limits: [], tasks: { plans: {}, done: {}, cards: {} }, skipped: 0, agents: { "claude-code": "ok", codex: "ok", opencode: "ok" } },
+  models: new Map(), // every row carries its own recorded cost, so no price list is needed
+});
+const useUsage = (sidebar, usage) => {
+  const feed = sidebar.usage.feed;
+  feed.state = { lists: usage ? { usage } : null, asOf: usage ? { usage: Date.now() } : null, loading: false, problem: null };
+  feed.version++;
+};
+const ocAgent = (address, tab, pane, title, more = {}) => ({ address, tab, pane, status: "working", since: null, title, program: { name: "OpenCode", key: "opencode", agent: true, icon: "icons/agents.svg", tint: true }, ...more });
+const tokenWorld = () => {
+  const w = world();
+  w.state.panes = threePanes().map((p) => ({ ...p, cwd: "/code/web" }));
+  w.state.spaces = [
+    { id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Fix login", { active: true, status: "working" }), tab("t2", "Tests", { status: "working" })] },
+    { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs", { status: "working" })] },
+  ];
+  w.state.agents = [ocAgent("term-t1", "t1", "p-t1", "Add login"), ocAgent("term-t2", "t2", "p-t2", "Tests"), ocAgent("term-t3", "t3", "p-t3", "Docs")];
+  return w;
+};
+const TOKEN_USAGE = usageData([
+  ocRow({ session: "a", input: 1_000_000, cached: 29_000_000 }),
+  ocRow({ session: "h1", input: 200_000, cached: 1_000_000 }), // a helper of a: counts with its session
+  ocRow({ session: "c", input: 820, cached: 999 }),
+  ocRow({ session: "d", cached: 4_000_000 }), // cached only: nothing new
+], { "opencode:a": { title: "Add login", parent: null }, "opencode:h1": { title: "A helper", parent: "a" }, "opencode:c": { title: "Tests", parent: null }, "opencode:d": { title: "Docs", parent: null } });
+const layoutOf = (tree, id) => {
+  const a = byId(tree, id).attrs;
+  return { min_h: a.min_h, py: a.py, px: a.px, ml: a.ml, gap: a.gap, rounded: a.rounded, h: a.h };
+};
+const parentOf = (tree, target) => { let found = null; walk(tree, (n) => { if ((n.kids ?? []).includes(target)) found = n; }); return found; };
+
+test("sidebar: every worker row shows its session's new tokens as a bare number; the words are in the tooltip and the screen reader's label", async () => {
+  const idle = world();
+  const idleWants = idle.sidebar.usage.options.wanted(); // asked while its state is the stand-in's
+  const w = tokenWorld(); // its world() sets the stand-in state for the rest of the test
+  assert.equal(idleWants, false, "with no agent running the sidebar asks for nothing");
+  assert.equal(w.sidebar.usage.options.wanted(), true, "the sidebar asks for usage while an agent runs");
+  let tree = draw(w.sidebar, w.ctx);
+  assert.equal(ids(tree).filter((id) => id.startsWith("tokens-")).length, 0, "no usage yet: no numbers, no placeholders");
+  assert.doesNotMatch(text(tree), /\d+(\.\d+)?[KMBT]\b/, "no number of tokens anywhere before usage is known");
+
+  useUsage(w.sidebar, TOKEN_USAGE);
+  tree = draw(w.sidebar, w.ctx);
+  const tok1 = byId(tree, "tokens-tab-t1"), tok2 = byId(tree, "tokens-tab-t2");
+  // 1.2M: a million new plus its helper's 200K; the words say new and cached, the number is bare.
+  assert.ok(tok1, "the first worker has its number");
+  assert.equal(text(tok1), "1.2M", "bare number: no word, no icon");
+  assert.equal(tok1.kids.length, 0, "no icon or word beside the number");
+  const words1 = "1.2M new tokens, 30M cached in this session";
+  assert.equal(tok1.labels[0], words1, "the screen reader hears the number in words");
+  assert.equal(tok1.attrs.tooltip, words1, "hovering says the same words");
+  assert.doesNotMatch(text(byId(tree, "tab-t1")), /tokens|new|token/i, "the row itself shows only the bare number, not the words");
+  const row1 = byId(tree, "tab-t1");
+  assert.match(row1.labels.join(" "), /1\.2M new tokens, 30M cached in this session/, "the row's own label carries the words too");
+  assert.match(row1.attrs.tooltip, /1\.2M new tokens, 30M cached in this session/, "and so does the row's tooltip");
+  // 820 stays a plain number; cached-only shows nothing at all (no 0, no dash).
+  assert.equal(text(tok2), "820");
+  assert.equal(tok2.labels[0], "820 new tokens, 999 cached in this session");
+  assert.equal(byId(tree, "tokens-tab-t3"), null, "a session with only cached tokens has no new-token number");
+  const row3 = byId(tree, "tab-t3");
+  assert.equal(ids(row3).filter((id) => id.startsWith("tokens-")).length, 0, "no placeholder for the worker without new tokens");
+  useUsage(w.sidebar, null);
+});
+
+test("sidebar: the number sits at the right of the second line (task, else commit and progress), adds no line and no jump", async () => {
+  const w = tokenWorld();
+  const without = draw(w.sidebar, w.ctx);
+  const side = w.sidebar;
+  // A commit for the rows, so the row without a task has its commit line too.
+  side.commits.found.set("\n/code/web", { id: "a1b2c3d", subject: "Add login" });
+  const bare = draw(side, w.ctx);
+  useUsage(side, TOKEN_USAGE);
+  const tree = draw(side, w.ctx);
+
+  // tab t1 has a task: the number is at the right of that task line (the row's second line).
+  const tok1 = byId(tree, "tokens-tab-t1"), line1 = parentOf(tree, tok1);
+  assert.equal(line1.kids.at(-1), tok1, "the number is the last thing on the task line, at the right");
+  assert.equal(line1.kids[0].text, "Add login");
+  assert.ok("flex_1" in line1.kids[0].attrs && line1.kids[0].attrs.min_w === 0 && "truncate" in line1.kids[0].attrs, "the task text shrinks and truncates instead of pushing the number out");
+  assert.ok("flex_none" in tok1.attrs, "the number never shrinks");
+  const inner1 = parentOf(tree, line1);
+  assert.equal(inner1.kids.length, 3, "the number adds no line: name, task and commit lines stay three");
+  assert.ok(inner1.kids[1] === line1, "the task line is the second line");
+  assert.match(text(inner1.kids[2]), /a1b2c3d/, "the commit is still shown, on the line below");
+
+  // tab t2 has no task: its second line is the commit line; the number is at its right, the commit kept.
+  const tok2 = byId(tree, "tokens-tab-t2"), line2 = parentOf(tree, tok2);
+  assert.equal(line2.kids.at(-1), tok2, "the number is rightmost on the commit line");
+  assert.equal(line2.kids[0].text, "a1b2c3d", "the commit is still shown, before it");
+  assert.ok("flex_1" in line2.kids[0].attrs && line2.kids[0].attrs.min_w === 0 && "truncate" in line2.kids[0].attrs, "the commit/time text shrinks, not the number");
+  assert.ok(!line2.kids.some((k) => k.attrs?.flex_1 !== undefined && k !== line2.kids[0]), "only the text takes the free space");
+  const inner2 = parentOf(tree, line2);
+  assert.equal(inner2.kids.length, 2, "still name line and one second line");
+  assert.equal(line2.kids[0].attrs.pl, 0, "the line is not indented when there is a photo");
+  // With progress on that line instead of the commit: the progress mark stays, and the number follows it.
+  side.progress.known.set("term-t2", { done: 2, total: 4, percent: 50 });
+  const withProgress = draw(side, w.ctx);
+  const tok2p = byId(withProgress, "tokens-tab-t2"), line2p = parentOf(withProgress, tok2p);
+  assert.equal(line2p.kids.at(-1), tok2p, "the number is rightmost on the progress line too");
+  const holdsMark = (k) => { let f = false; walk(k, (n) => { if (typeof n.attrs?.w === "string" && n.attrs.w.endsWith("%") && n.attrs.bg) f = true; }); return f; };
+  const markIdx = line2p.kids.findIndex(holdsMark), tokIdx = line2p.kids.indexOf(tok2p);
+  assert.ok(markIdx >= 0 && markIdx < tokIdx, "the progress mark comes before the number, not pushed out");
+  assert.ok("flex_none" in tok2p.attrs, "the number never shrinks");
+  assert.equal((parentOf(withProgress, line2p).kids ?? []).length, 2, "no line added with the progress either");
+
+  // No jump: the rows' own sizes and the lines' structure do not grow when the number comes, and nothing is
+  // added while it is unknown (no placeholder gap).
+  for (const id of ["tab-t1", "tab-t2"]) {
+    assert.deepEqual(layoutOf(tree, id), layoutOf(bare, id), `${id}: same height and padding with or without the number`);
+    const noTok = byId(bare, `tokens-${id}`), had = [];
+    walk(bare, (n) => { if ((n.elId ?? "").startsWith("tokens-")) had.push(n.elId); });
+    assert.equal(noTok, null);
+    assert.equal(had.length, 0, `${id}: no empty token box while unknown`);
+  }
+  const linesOf = (t, id) => { const row = byId(t, id); return row.kids[0].kids.find((k) => k.tag === "v_flex").kids; };
+  assert.equal(linesOf(tree, "tab-t1").length, linesOf(bare, "tab-t1").length, "same lines on the row without and with the number");
+  assert.equal(linesOf(tree, "tab-t2").length, linesOf(bare, "tab-t2").length);
+
+  // A row with no second line at all (no task, no commit, no progress) keeps its number on the first line:
+  // nothing grows there either, and the status badge is not pushed out.
+  w.state.spaces[0].tabs[1].status = null;
+  const w2 = world();
+  w2.state.panes = threePanes().map((p) => ({ ...p, cwd: "/code/web" }));
+  w2.state.spaces = [{ id: "s1", name: "web", active: true, machine: null, tabs: [tab("t1", "Tests", { active: true, status: "idle" })] }];
+  w2.state.agents = [ocAgent("term-t1", "t1", "p-t1", "Tests", { status: "idle", since: null })];
+  const bare2 = draw(w2.sidebar, w2.ctx);
+  useUsage(w2.sidebar, usageData([ocRow({ session: "c", input: 820, cached: 999 })], { "opencode:c": { title: "Tests", parent: null } }));
+  const tree2 = draw(w2.sidebar, w2.ctx);
+  const shortTok = byId(tree2, "tokens-tab-t1"), nameLine = parentOf(tree2, shortTok);
+  assert.equal(nameLine.kids.at(-1).attrs.h, 18, "the status badge is still last on the name line");
+  assert.equal(nameLine.kids.at(-1).text, "Idle", "and shows its status");
+  assert.equal(nameLine.kids.indexOf(shortTok), nameLine.kids.length - 2, "the number comes before the status badge, in the same line");
+  assert.ok("flex_none" in shortTok.attrs, "it never shrinks");
+  assert.ok("flex_1" in nameLine.kids[0].attrs && nameLine.kids[0].attrs.min_w === 0 && "truncate" in nameLine.kids[0].attrs, "the name shrinks and truncates before anything is pushed out");
+  assert.deepEqual(layoutOf(tree2, "tab-t1"), layoutOf(bare2, "tab-t1"), "no jump on a row with no second line either");
+  useUsage(w2.sidebar, null);
+  useUsage(side, null);
+});
+
+test("sidebar: C.A.T's row shows its session's tokens on the same line, and nothing is shown while checking or for a worker on another machine", async () => {
+  const w = tokenWorld();
+  w.state.shared["meoworc.harness"] = { folder: "/notes", coordinator: "term-t1" };
+  let tree = draw(w.sidebar, w.ctx);
+  assert.equal(byId(tree, "tokens-coordinator"), null, "no number before usage is known; the row keeps its size");
+  assert.equal(byId(tree, "coordinator").attrs.h, 60, "C.A.T's row is a fixed 60 px tall");
+  useUsage(w.sidebar, TOKEN_USAGE);
+  tree = draw(w.sidebar, w.ctx);
+  const lead = byId(tree, "coordinator"), tok = byId(tree, "tokens-coordinator");
+  assert.ok(tok, "C.A.T's row has its number");
+  assert.equal(text(tok), "1.2M", "bare number, the same as the worker it leads");
+  assert.equal(tok.labels[0], "1.2M new tokens, 30M cached in this session");
+  assert.equal(parentOf(tree, tok), lead, "on the same line as its name, not a new line");
+  assert.equal(lead.kids.at(-1).attrs.h, 18, "the status badge is still last, not pushed out");
+  assert.equal(lead.kids.indexOf(tok), lead.kids.length - 2, "the number stands between the name and the status badge");
+  assert.equal(lead.attrs.h, 60, "the row's height does not change when the number comes");
+  assert.equal(byId(tree, "tab-t1"), null, "C.A.T's row is the one for its worker, as before");
+  assert.match(lead.labels[0], /C\.A\.T/, "the name is still read first");
+  assert.match(lead.labels[0], /1\.2M new tokens, 30M cached in this session/, "the words are in the row's label too");
+  assert.match(lead.attrs.tooltip, /1\.2M new tokens, 30M cached in this session/, "and in its tooltip");
+  let catFirst = false; walk(lead.kids[0], (n) => { if (n.tag === "img" && n.attrs?.path?.endsWith("/cat.jpg")) catFirst = true; });
+  assert.ok(catFirst, "C.A.T's picture is still first on the row");
+
+  // While Herdr checks the layout, nothing is shown: the ids are not settled yet.
+  w.state.checking = true;
+  const whileChecking = draw(w.sidebar, w.ctx);
+  assert.equal(ids(whileChecking).filter((id) => id.startsWith("tokens-")).length, 0, "no number while checking");
+  w.state.checking = false;
+
+  // A worker in a space on another machine has no session on this computer: no number, though its title matches
+  // a session here. On this computer the same worker would show one.
+  const usage = usageData([ocRow({ session: "e", input: 5000, cached: 0 })], { "opencode:e": { title: "Docs", parent: null } });
+  useUsage(w.sidebar, usage);
+  w.state.spaces[1].machine = "box";
+  tree = draw(w.sidebar, w.ctx);
+  assert.ok(byId(tree, "tab-t3"), "the box space's worker is still drawn");
+  assert.equal(byId(tree, "tokens-tab-t3"), null, "no number for a worker on another machine");
+  w.state.spaces[1].machine = null;
+  tree = draw(w.sidebar, w.ctx);
+  const tok3 = byId(tree, "tokens-tab-t3");
+  assert.ok(tok3, "on this computer the same worker shows its number");
+  assert.equal(text(tok3), "5K");
+  useUsage(w.sidebar, null);
 });

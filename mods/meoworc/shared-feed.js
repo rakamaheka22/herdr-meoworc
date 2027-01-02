@@ -19,10 +19,13 @@ export function sharedFeed(name, load) {
       version: 0, // grows on every change, so that each part knows when to redraw
       run: 0, // grows on every load; an older load's late answer is ignored
       since: 0, // when the current loading started
-      /** Loads when the last time was long ago and the service is on and somebody sees it. */
+      /** Loads when the last time was long ago and the service is on and somebody sees it. A load already
+       *  running is left to finish: a look or a refresh then starts no second load and moves no wait. */
       look(cx, { wanted = true, service = true, force = false } = {}) {
         if (checking()) return;
-        const step = feedLook(this.lookState, { now: Date.now(), service, ready: wanted, visible: window()?.visible !== false, force, every: EVERY });
+        const now = Date.now();
+        if (this.state.loading && now - this.since <= STALE) return;
+        const step = feedLook(this.lookState, { now, service, ready: wanted, visible: window()?.visible !== false, force, every: EVERY });
         this.lookState = step.state;
         if (step.load) this.start(cx);
       },

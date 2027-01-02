@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NEEDS_PYTHON } from "../mods/meoworc/platform-model.js";
 import { readFileSync } from "node:fs";
-import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/meoworc/stats-model.js";
+import { barHeights, cost, dayLabel, dayTip, money, moment, priceText, readPrices, repoWords, sessionOf, sessionTokens, sessionWords, skillWords, summary, todayLine, tokens, usageProblem, workerLine, workerWords } from "../mods/meoworc/stats-model.js";
 
 const shipped = JSON.parse(readFileSync(new URL("../mods/meoworc/prices.json", import.meta.url), "utf8"));
 const { models } = readPrices(shipped, null);
@@ -97,6 +97,14 @@ test("amounts in words", () => {
   assert.deepEqual([0, 0.004, 0.005, 14.2, 999.999, 1234.4, null].map(money), ["$0.00", "<$0.01", "$0.01", "$14.20", "$1,000", "$1,234", "no price"]);
   assert.deepEqual([0, 950, 999.6, 12_345, 999_600, 2_140_000, 45_600_000, 1_158_000_000].map(tokens), ["0", "950", "1K", "12K", "1M", "2.1M", "46M", "1.2B"]);
 });
+test("tokens: the edges under 999, 999950, 999999999, and T above B", () => {
+  assert.deepEqual([999, 999.4, 999.5, 999_400, 999_499_999, 999_500_000, 999_950, 999_999_999].map(tokens),
+    ["999", "999", "1K", "999K", "999M", "1B", "1M", "1B"]);
+  assert.deepEqual([1_495_000_000, 9_949_000_000, 9_950_000_000].map(tokens), ["1.5B", "9.9B", "10B"]);
+  // A thousand billion is a T now, with the same edges as each unit below it.
+  assert.deepEqual([999_499_999_999, 999_500_000_000, 999_999_999_999, 1e12, 1_500_000_000_000, 9_949_000_000_000, 9_950_000_000_000, 12_000_000_000_000].map(tokens),
+    ["999B", "1T", "1T", "1T", "1.5T", "9.9T", "10T", "12T"]);
+});
 test("10 000 rows are quick", () => {
   const rows = Array.from({ length: 10_000 }, (_x, i) => row({ session: `s${i % 900}`, input: i, day: `2026-12-${String(1 + (i % 30)).padStart(2, "0")}` }));
   const d = data(rows, { sessions: Object.fromEntries(Array.from({ length: 900 }, (_x, i) => [`codex:s${i}`, { title: `t${i}`, parent: i % 3 ? `s${i - 1}` : null }])) });
@@ -183,6 +191,72 @@ test("a worker's own session, only when that is certain", () => {
   assert.equal(line("t1", [at("t1", "Something else")]), null);
   assert.equal(line("box/t1", [at("t1", "Add login")]), null);
   assert.equal(line("t1", [at("t1", "New")]), null);
+});
+test("the sidebar's token number is the worker panel's new tokens, helpers included, and the Statistics large number", () => {
+  const at = (address, title, more = {}) => ({ agent: "codex", address, title, cwd: "/code/web", ...more });
+  const d = data([
+    row({ session: "a", input: 1_000_000, cached: 29_000_000 }),
+    row({ session: "h1", cwd: "/code/web", input: 200_000, cached: 1_000_000 }), // a helper of a
+    row({ session: "c", input: 820, cached: 999 }), // another session
+    row({ session: "z", cached: 4_000_000 }), // cached only: no new tokens
+  ], { sessions: { "codex:a": { title: "Add login", parent: null }, "codex:h1": { title: "A helper", parent: "a" }, "codex:c": { title: "Other", parent: null }, "codex:z": { title: "Cached only", parent: null } } });
+  const live = [at("t1", "Add login"), at("t2", "Other"), at("t3", "Cached only")];
+  const tok = sessionTokens(d, models, "t1", live);
+  assert.deepEqual(tok, { fresh: 1_200_000, cached: 30_000_000 }, "the helper's tokens count with its session's");
+  assert.equal(tokens(tok.fresh), "1.2M");
+  assert.equal(sessionWords(tok), "1.2M new tokens, 30M cached in this session");
+  // One session sum feeds all three: the worker panel's line starts with the same new tokens, and Statistics'
+  // worker leaderboard shows the same fresh number big.
+  assert.match(workerLine(d, models, "t1", live), /^1\.2M new · 30M cached · /);
+  const w = summary(d, models, { range: "7", now: NOW, live }).workers.find((x) => x.address === "t1");
+  assert.equal(w.fresh, tok.fresh);
+  assert.equal(tokens(w.fresh), tokens(tok.fresh));
+  // A bare small number: 820 stays 820, its cached tokens still said in the words.
+  const small = sessionTokens(d, models, "t2", live);
+  assert.deepEqual(small, { fresh: 820, cached: 999 });
+  assert.equal(tokens(small.fresh), "820");
+  assert.equal(sessionWords(small), "820 new tokens, 999 cached in this session");
+  // Cached only: nothing new, so no number; a worker's line still exists for its price.
+  assert.equal(sessionTokens(d, models, "t3", live), null);
+  assert.match(workerLine(d, models, "t3", live), /^0 new · 4M cached · /);
+  // Not certain which session, another machine, or nothing recorded: no number at all (never "0").
+  assert.equal(sessionTokens(d, models, "t9", live), null);
+  assert.equal(sessionTokens(d, models, "t1", [at("t1", "Add login"), at("t2", "Add login")]), null);
+  assert.equal(sessionTokens(d, models, "box/t1", live), null);
+  assert.equal(sessionTokens(data([]), models, "t1", [at("t1", "Add login")]), null);
+});
+test("a session over two days: the sidebar and worker panel count the whole session, Statistics counts the chosen time", () => {
+  const live = [{ agent: "codex", address: "t1", title: "Add login", cwd: "/code/web" }];
+  const d = data([
+    row({ session: "s1", day: TODAY, input: 500_000, replies: 1 }),
+    row({ session: "s1", day: "2026-12-29", input: 1_000_000, replies: 1 }),
+  ], { sessions: { "codex:s1": { title: "Add login", parent: null } } });
+  // The sidebar row and the worker panel: the whole session in the loaded records, every day it has there.
+  assert.deepEqual(sessionTokens(d, models, "t1", live), { fresh: 1_500_000, cached: 0 });
+  assert.match(workerLine(d, models, "t1", live), /^1\.5M new /);
+  // Statistics: what was used in the chosen time. Today is only today's row; 7 days covers both.
+  const of = (range) => summary(d, models, { range, now: NOW, live }).workers.find((w) => w.address === "t1");
+  assert.equal(of("today").fresh, 500_000);
+  assert.equal(tokens(of("today").fresh), "500K");
+  assert.equal(of("7").fresh, 1_500_000);
+});
+test("two coordinator sessions: Statistics puts C.A.T's sessions together, the sidebar row shows the live one", () => {
+  const vault = "/vault/AI Harness";
+  const live = [{ agent: "codex", address: "t1", title: "Plan this week", cwd: vault, name: "C.A.T" }];
+  const d = data([
+    row({ session: "old", cwd: vault, input: 2_000_000, replies: 2 }),
+    row({ session: "now", cwd: vault, input: 300_000, replies: 1 }),
+  ], { sessions: { "codex:old": { title: "Plan last week", parent: null }, "codex:now": { title: "Plan this week", parent: null } } });
+  // C.A.T's sidebar row and the worker panel: the session running in its terminal.
+  assert.deepEqual(sessionTokens(d, models, "t1", live), { fresh: 300_000, cached: 0 });
+  assert.match(workerLine(d, models, "t1", live), /^300K new /);
+  // Statistics: C.A.T's row is every session in the notes folder together, for the chosen days.
+  const s = summary(d, models, { range: "7", now: NOW, harness: vault, live });
+  const cat = s.workers.filter((w) => w.key === "coordinator");
+  assert.equal(cat.length, 1, "one C.A.T row, never one per session");
+  assert.equal(cat[0].name, "C.A.T");
+  assert.equal(cat[0].fresh, 2_300_000);
+  assert.equal(s.workers.find((w) => w.address === "t1"), undefined, "the live session is not a row of its own beside it");
 });
 test("an own price keeps what it does not name, and counts for fast requests too", () => {
   const { models: own, problem } = readPrices(shipped, '{"nope": {"input": 1, "cached": 0.1, "output": 4}, "gpt-6.2-sol": {"input": 3, "output": 10}, "gpt-5.5": {"input": 5, "output": 30}, "twice": {"input": 1, "output": 1, "fast": 2}}');

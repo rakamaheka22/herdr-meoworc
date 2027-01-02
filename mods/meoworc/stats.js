@@ -23,7 +23,7 @@ export class StatsPage extends Sized {
   constructor(cx) {
     super();
     this.range = "today";
-    this.feed = usageFeed(cx, () => page() === "stats");
+    this.feed = usageFeed(cx, { wanted: () => page() === "stats" });
     this.hold = new Hold(cx, () => page() === "stats");
     cx.timer.every(60_000, (cx) => { if (page() === "stats") cx.notify(); }); // resets pass, days end
   }

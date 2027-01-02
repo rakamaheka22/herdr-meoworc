@@ -2,6 +2,23 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.0] - 2027-01-02
+
+### Added
+
+- Sidebar: each worker's row and C.A.T's row show the new tokens of the whole session in that terminal as a small bare number (`820`, `12K`, `3.4M`) at the right of the row's second line, with the words (new and cached tokens) in the tooltip and the screen reader's label. Nothing is shown for an uncertain session, cached-only tokens, another machine or during `herdr-app check`. `tokens()` now writes a thousand billion as `T`.
+- Ten worker photos: `worker-6.jpg` to `worker-10.jpg` (192×192 JPEG, 20 KB or less, no metadata). `faceOf` picks from ten in the one place the count lives; a worker keeps its photo and ten terminals opened together get ten different ones. `docs/images/avatars.png` shows all eleven. C.A.T's `cat.jpg` and `worker-1.jpg` to `worker-5.jpg` had their EXIF and Photoshop (8BIM) segments removed without touching the picture (the JPEG scan data is byte for byte the same).
+- README and guide: new pictures of the Board (with the Inbox and pull requests card), Statistics, Inbox, Tasks, Pull requests and the sidebar with tokens and the new photos; two recordings (dark pages, Appearance); and the guide's account of dark pages, Appearance, the ten worker photos, the tokens in the sidebar and folding spaces.
+
+### Changed
+
+- Usage is one shared feed for the sidebar, Board, Statistics and the worker panel: counted at most once every five minutes and never during `herdr-app check`; the sidebar asks only while an agent runs on this computer, while the Board's Agents card and Statistics ask whenever they show. One session sum feeds the sidebar number and the worker panel's line. Statistics keeps counting what was used in the chosen time (Today, 7 days or 30 days), and C.A.T's row there is all its sessions together. Load again while a load is already running starts no second load and does not move the five-minute wait.
+
+### Fixed
+
+- Appearance: in a narrow dialog the example moves under the colour rows instead of being squeezed against them; the dialog compares its measured width divided by the zoom, stays stacked until a width is known, and redraws only when the layout crosses the limit.
+- Sidebar: an odd terminal address such as `t-1` gets one of the ten photos instead of `worker-undefined`.
+
 ## [1.3.0] - 2027-01-02
 
 ### Added
