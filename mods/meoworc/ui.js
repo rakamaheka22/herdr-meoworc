@@ -195,11 +195,119 @@ function cleaned(id, text, max, jira) {
   return out;
 }
 
+const LINKY = /(\[[^[\]\n]+\]\([^\s)]+\)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>()]+)/i;
+
+/** Inline Markdown as runs: the words keep their style, links carry their address. */
+function inlineRuns(text, style = {}) {
+  const out = [], push = (t, st) => { if (t) out.push({ text: t, ...st }); };
+  let i = 0;
+  while (i < text.length) {
+    const rest = text.slice(i);
+    if (rest[0] === "`") {
+      const run = /^`+/.exec(rest)[0], end = text.indexOf(run, i + run.length);
+      if (end > 0) { push(text.slice(i + run.length, end), { ...style, code: true }); i = end + run.length; continue; }
+    }
+    if (rest.startsWith("**") || rest.startsWith("__")) {
+      const mark = rest.slice(0, 2), end = text.indexOf(mark, i + 2);
+      if (end > i + 2) { out.push(...inlineRuns(text.slice(i + 2, end), { ...style, bold: true })); i = end + 2; continue; }
+    }
+    if (rest.startsWith("~~")) {
+      const end = text.indexOf("~~", i + 2);
+      if (end > i + 2) { out.push(...inlineRuns(text.slice(i + 2, end), { ...style, strike: true })); i = end + 2; continue; }
+    }
+    if ((rest[0] === "*" || rest[0] === "_") && rest[1] && !/\s/.test(rest[1])) {
+      const end = text.indexOf(rest[0], i + 1);
+      if (end > i + 1) { out.push(...inlineRuns(text.slice(i + 1, end), { ...style, italic: true })); i = end + 1; continue; }
+    }
+    if (rest[0] === "[") {
+      const close = text.indexOf("](", i + 1), end = close > 0 ? text.indexOf(")", close + 2) : -1;
+      if (end > 0 && !/\s/.test(text.slice(close + 2, end))) {
+        for (const run of inlineRuns(text.slice(i + 1, close), { ...style, link: text.slice(close + 2, end) })) out.push(run);
+        i = end + 1; continue;
+      }
+    }
+    const auto = rest[0] === "<" ? /^<(https?:\/\/[^>\s]+)>/i.exec(rest) : null;
+    if (auto) { push(auto[1], { ...style, link: auto[1] }); i += auto[0].length; continue; }
+    const bare = /^https?:\/\/[^\s<>()]+/i.exec(rest);
+    if (bare) {
+      const url = bare[0].replace(/[.,;:!?]+$/, "");
+      push(url, { ...style, link: url }); i += url.length; continue;
+    }
+    let j = i + 1;
+    while (j < text.length && !/[*_`~\[<]/.test(text[j]) && !/^https?:\/\//i.test(text.slice(j))) j++;
+    push(text.slice(i, j), { ...style });
+    i = j;
+  }
+  return out;
+}
+
+/** One block of Markdown with links, laid out in words that wrap; a link takes the own link colour and
+ *  the background derived from it, and opens with the same openLink as the rest. */
+function linkText(id, text, ink, { size = null, bold = false, grow = false, indent = 0 } = {}) {
+  const tokens = [];
+  for (const run of inlineRuns(text)) {
+    for (const part of run.text.replace(/\s+/g, " ").match(/\s*\S+\s*| +/g) ?? []) tokens.push({ ...run, text: part });
+  }
+  let row = h_flex().flex_wrap().items_center().text_color(ink);
+  if (grow) row = row.flex_1().min_w(0);
+  if (size) row = row.text_size(size);
+  if (bold) row = row.font_semibold();
+  if (indent) row = row.pl(indent);
+  return row.children(tokens.map((t, n) => {
+    let el = div().child(t.text);
+    if (t.bold) el = el.font_semibold();
+    if (t.italic) el = el.italic();
+    if (t.strike) el = el.line_through();
+    if (t.code) el = el.bg(C.soft).rounded(4).px(4);
+    if (t.link) el = el.id(`${id}-a${n}`).text_color(C.link).bg(C.linkBack).rounded(4).px(2).underline().cursor_pointer()
+      .accessibility_label(t.text.trim()).on_click((_e, cx) => openLink(t.link, cx));
+    return el;
+  }));
+}
+
+/** A piece of Markdown that holds a link: paragraphs, headings, lists, quotes and code, with the links in
+ *  the person's own link colour. A piece without a link stays one TextView, exactly as before. */
+function proseWithLinks(id, text, ink) {
+  const lines = String(text ?? "").split("\n"), blocks = [];
+  let para = [];
+  const flush = () => { if (para.length) { blocks.push({ kind: "p", text: para.join(" ") }); para = []; } };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      flush();
+      const code = [], close = new RegExp(`^\\s*[${fence[1][0]}]{${fence[1].length},}\\s*$`);
+      for (i++; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i]);
+      blocks.push({ kind: "code", lines: code }); continue;
+    }
+    if (!line.trim()) { flush(); continue; }
+    const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (h) { flush(); blocks.push({ kind: "h", level: h[1].length, text: h[2] }); continue; }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) { flush(); blocks.push({ kind: "hr" }); continue; }
+    const q = /^\s*>\s?(.*)$/.exec(line);
+    if (q) { flush(); blocks.push({ kind: "quote", text: q[1] }); continue; }
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (li) { flush(); blocks.push({ kind: "li", indent: Math.min(li[1].length, 12), marker: /^\d/.test(li[2]) ? li[2] : "•", text: li[3] }); continue; }
+    para.push(line.trim());
+  }
+  flush();
+  return v_flex().gap(8).children(blocks.map((b, n) => {
+    const key = `${id}-b${n}`;
+    if (b.kind === "code") return v_flex().flex_none().gap(1).bg(C.soft).rounded(8).p(8).children(b.lines.map((l) => div().text_size(12).text_color(ink).child(l || " ")));
+    if (b.kind === "hr") return div().flex_none().h(1).w_full().bg(C.line);
+    if (b.kind === "h") return linkText(key, b.text, ink, { size: b.level <= 2 ? 16 : 14.5, bold: true });
+    if (b.kind === "quote") return h_flex().items_start().gap(8).child(div().flex_none().w(2).bg(C.line)).child(linkText(key, b.text, ink, { grow: true }));
+    if (b.kind === "li") return h_flex().items_start().gap(6).pl(b.indent).child(div().flex_none().text_color(C.label).child(b.marker)).child(linkText(key, b.text, ink, { grow: true }));
+    return linkText(key, b.text, ink);
+  }));
+}
+
 /** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. `ink`: the text
  *  colour of the surface it sits on (page ink by default, Main's ink inside a Main bubble). */
 export function prose(id, text, max, { jira = false, ink = C.charcoal } = {}) {
-  // Links in a text take the theme's accent, which the layout makes purple. The light purple of linkBadge goes behind them.
-  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.linkBack), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(ink).on_link_click(openLink));
+  const view = (key, part) => (LINKY.test(part)
+    ? proseWithLinks(key, part, ink)
+    : TextView.markdown(key, part).raw_html(false).selectable(true).text_color(ink).on_link_click(openLink));
   const parts = cleaned(id, text, max, jira);
   if (parts.length === 1 && !parts[0].rows) return view(id, parts[0].text);
   return v_flex().gap(10).children(parts.map(({ text: part, rows }, i) => (rows ? table(rows, (n, cell) => view(`${id}-${i}-${n}`, cell)) : view(`${id}-${i}`, part))));

@@ -4,26 +4,21 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { home } from "herdr";
 import { C } from "./palette.js";
-import { ago, shortFolder } from "./model.js";
-import { detailOf } from "./detail-model.js";
+import { shortFolder } from "./model.js";
 import { Cards } from "./harness.js";
-import { crewRows, everyone } from "./crew.js";
+import { everyone } from "./crew.js";
 import { github } from "./github.js";
 import { PULLS, readPulls, readWaiting, WAITING } from "./github-model.js";
-import { newTickets, ticketNews, ticketUrl } from "./jira.js";
-import { linkOf, mentions, messages } from "./slack.js";
+import { newTickets, ticketNews } from "./jira.js";
+import { mentions, messages } from "./slack.js";
 import { jiraOn, services, slackOn } from "./services.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
-import { inboxKnown, inboxTodo, kindLabel, knownNumber, reviewCount, reviewList, tabLabel } from "./board-todo-model.js";
-import { openInbox, openPull, page, pill, showPage, stop, tag, waiting, lined } from "./ui.js";
+import { inboxKnown, inboxTodo, knownNumber, reviewCount, reviewList, tabLabel } from "./board-todo-model.js";
+import { openInbox, openPull, page, pill, showPage, stop, waiting } from "./ui.js";
+import { inboxRow } from "./inbox.js";
+import { pullRow } from "./pr.js";
 import { openSetup } from "./setup.js";
 
-const KIND_COLOR = {
-  get Plan() { return C.second; }, get Question() { return C.main; }, get "To send"() { return C.main; },
-  get Jira() { return C.second; }, get Slack() { return C.second; }, get Waiting() { return C.main; },
-  get Done() { return C.soft; }, get "Cannot read"() { return C.soft; },
-};
-const LINKS = { ticketUrl, threadUrl: (thread) => linkOf({ thread }) };
 const TABS = { inbox: "Inbox", pulls: "Pull requests" };
 
 /** Inbox is chosen first; the choice stays while the app is open. */
@@ -65,25 +60,14 @@ export class TodoCard {
       .child(tab("inbox", labels.inbox)).child(tab("pulls", labels.pulls));
   }
 
-  /** One line: its kind, its title cut to the room left, and its age. Five and See more fit the card. */
-  lineRow(id, first, title, age, label, onClick) {
-    return h_flex().id(id).flex_none().h(28).px(6).gap(6).items_center().rounded(10).cursor_pointer()
-      .hover((s) => s.bg(C.soft)).accessibility_label(label).on_mouse_down("left", stop).on_click(onClick)
-      .child(first)
-      .child(div().flex_1().min_w(0).text_size(12.5).font_medium().truncate().child(title))
-      .child(div().flex_none().text_size(11).text_color(C.label).child(age));
+  /** An Inbox item's row as in the Inbox page: kind badge and age, title, then its source or message line. */
+  inboxItem(item, now) {
+    return inboxRow(item, { id: `todo-inbox-${item.key}`, now, onClick: () => openInbox(item.key), card: true });
   }
 
-  inboxRow(item, now) {
-    const worker = item.kind === "waiting" && item.agent ? crewRows().find((r) => r.address === item.agent.address) : null;
-    const about = detailOf(worker ? { ...item, worker } : item, LINKS);
-    const label = kindLabel(item), title = about.title || item.title || item.key, age = ago(item.created, now);
-    return this.lineRow(`todo-inbox-${item.key}`, tag(label, KIND_COLOR[label] ?? C.soft), title, age, [label, title, age].filter(Boolean).join(", "), () => openInbox(item.key));
-  }
-
-  pullRow(item, now) {
-    const repo = `${item.repo} #${item.number}`, title = item.title || repo, age = ago(item.updated, now);
-    return this.lineRow(`todo-pr-${item.key}`, div().flex_none().text_size(11).text_color(C.label).child(repo), title, age, [repo, title, age].filter(Boolean).join(", "), () => openPull(item.key));
+  /** A pull request's row as in the Pull requests page: status badge and age, title, then repo #number · author. */
+  pullItem(item, now) {
+    return pullRow(item, { id: `todo-pr-${item.key}`, now, onClick: () => openPull(item.key), card: true });
   }
 
   inboxBody(cx, todo, svc, now) {
@@ -108,7 +92,7 @@ export class TodoCard {
         .when(problems.length > 0, (el) => el.child(div().text_size(11.5).text_color(C.label).child(problems[0])));
     }
     return v_flex().flex_1().min_h(0).gap(6)
-      .child(v_flex().id("todo-inbox-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(todo.items.map((i) => this.inboxRow(i, now)))))
+      .child(v_flex().id("todo-inbox-list").flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(todo.items.map((i) => this.inboxItem(i, now))))
       .when(problems.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(C.label).child(problems[0])));
   }
 
@@ -126,7 +110,7 @@ export class TodoCard {
         .when(Boolean(problem), (el) => el.child(div().text_size(11.5).text_color(C.label).child(problem)));
     }
     return v_flex().flex_1().min_h(0).gap(6)
-      .child(v_flex().id("todo-pulls-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().mode("hover").children(lined(pulls.items.map((i) => this.pullRow(i, now)))))
+      .child(v_flex().id("todo-pulls-list").flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(pulls.items.map((i) => this.pullItem(i, now))))
       .when(Boolean(problem), (el) => el.child(div().flex_none().text_size(11.5).text_color(C.label).child(problem)));
   }
 

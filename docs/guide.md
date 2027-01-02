@@ -206,12 +206,15 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
   menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
-- **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime and Second replaces
-  lavender, with six swatches each, a hex box and a live example; Back to the original colours, Cancel and Save.
+- **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime, Second replaces
+  lavender and Links sets every link (link badges, links in text and Setup's links), with six swatches, a hex box and a
+  live example (a button, a tag and a link); Back to the original colours, Cancel and Save. The link background is
+  derived from the link colour; where that colour would read under 4.5:1 it is drawn lighter or darker keeping its
+  hue, and what you typed is saved. Old saved colours without a link keep the original (`#6B4FD8` light, `#C9C4FF` dark).
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
-  folded state is kept across restarts. **New space** (beside **New worker**) opens Herdr's folder picker and starts a space in
-  that folder on this computer; Cancel makes nothing.
+  folded state is kept across restarts. **New space** (beside **New worker**) starts a space the way Herdr's own New
+  space and `cmd-n` do.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
 - Made and tested on macOS. On Linux and Windows the top bar draws the window's minimize, maximize and close buttons.
 

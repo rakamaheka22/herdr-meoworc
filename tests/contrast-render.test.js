@@ -139,6 +139,7 @@ globalThis.window = { paint_path: (_path, background) => { const el = kit.div();
 const contrastMod = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const { C, DARK_PAGE, ORIGINAL, contrast, fade, originalLook, over, seriesOn, setLook } = contrastMod;
 const { setShared, shared, __set } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const { h_flex, v_flex } = await import(pathToFileURL(join(temp, "node_modules/gpui-base/index.js")));
 const { sharedFeed } = await import(pathToFileURL(join(temp, "mods/meoworc/shared-feed.js")));
 const { readPrices } = await import(pathToFileURL(join(temp, "mods/meoworc/stats-model.js")));
 const mods = {
@@ -325,21 +326,21 @@ function canvasFor(dark) { return dark ? DARK_PAGE.canvas : "#E8E9EB"; }
 // Original, a dark pair, very light, very dark and mid own colours, in light and in dark pages.
 const COMBOS = [
   ["light original", false, null],
-  ["light own", false, { main: "#2F4B7C", second: "#FFB020" }],
-  ["light very light", false, { main: "#FFFFFF", second: "#F0F0F0" }],
-  ["light very dark", false, { main: "#000000", second: "#101010" }],
-  ["light mid", false, { main: "#808080", second: "#808080" }],
+  ["light own", false, { main: "#2F4B7C", second: "#FFB020", link: "#0EA5E9" }],
+  ["light very light", false, { main: "#FFFFFF", second: "#F0F0F0", link: "#FFFFFF" }],
+  ["light very dark", false, { main: "#000000", second: "#101010", link: "#101010" }],
+  ["light mid", false, { main: "#808080", second: "#808080", link: "#808080" }],
   ["dark original", true, null],
-  ["dark own", true, { main: "#2F4B7C", second: "#FFB020" }],
-  ["dark very light", true, { main: "#FFFFFF", second: "#F0F0F0" }],
-  ["dark very dark", true, { main: "#000000", second: "#101010" }],
-  ["dark mid", true, { main: "#808080", second: "#808080" }],
+  ["dark own", true, { main: "#2F4B7C", second: "#FFB020", link: "#0EA5E9" }],
+  ["dark very light", true, { main: "#FFFFFF", second: "#F0F0F0", link: "#FFFFFF" }],
+  ["dark very dark", true, { main: "#000000", second: "#101010", link: "#101010" }],
+  ["dark mid", true, { main: "#808080", second: "#808080", link: "#808080" }],
 ];
 // Light pages with the original colours are 1.1.1: its text holds 4.5:1, its icons and marks (and hover)
 // are kept exactly as 1.1.1 had them, so only the text is checked there and the parity test covers the rest.
 const optsFor = (name) => (name === "light original" ? { marks: false, icons: false, hover: false } : { marks: true, icons: true, hover: true });
 
-const cardText = (kind, title) => `---\nkind: ${kind}\ntitle: "${title}"\nfrom: "coordinator"\ncreated: ${new Date(NOW - HOUR).toISOString()}\n---\nBody of ${title}\n`;
+const cardText = (kind, title, at = NOW - HOUR) => `---\nkind: ${kind}\ntitle: "${title}"\nfrom: "coordinator"\ncreated: ${new Date(at).toISOString()}\n---\nBody of ${title}\n`;
 const noBad = (problems) => assert.deepEqual([...new Set(problems)], [], [...new Set(problems)].slice(0, 12).join("\n"));
 
 test("TerminalHead text and arrow contrast on the dark terminal card", () => {
@@ -474,9 +475,12 @@ test("Setup steps and the Colours dialog contrast in light and dark, original an
     const own = colours ?? ORIGINAL;
     const dlg = new mods.colours.Colours(w.ctx.cx);
     dlg.hex.main.set_value(own.main); dlg.hex.second.set_value(own.second);
+    dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
+    for (const key of ["main", "second", "link"]) for (const cb of dlg.hex[key].listeners.change ?? []) cb({}, w.ctx.cx);
     const dlgTree = dlg.render(w.ctx.cx);
     problems.push(...audit(dlgTree, C.surface, `colours ${name}`, optsFor(name)));
-    assert.ok(findById(dlgTree, "colours-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag"));
+    assert.ok(findById(dlgTree, "colours-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
+    assert.ok(findById(dlgTree, "colours-body") && "overflow_y_scrollbar" in findById(dlgTree, "colours-body").attrs, "the dialog body scrolls instead of cutting content");
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
@@ -706,24 +710,33 @@ test("Notices, problem banners, empty states and the Board's list rows contrast 
     }
     // The Todo card's Inbox and Pull requests rows, and its empty state.
     {
+      const cardNames = ["c1.md", "c2.md", "c3.md", "c4.md", "c5.md"];
+      const prs = ["open", "approved", "changes", "waiting", "open"].map((state, n) => ({
+        key: `r#${n + 1}`, repo: "me/web", number: n + 1, title: n % 2 ? "Fix the tests" : "Add login", author: n % 2 ? "sam" : "mia", updated: NOW - n * HOUR,
+        state, draft: n === 2, review: "review_requested", mine: true, url: `https://github.com/me/web/pull/${n + 1}`, added: 10, removed: 2,
+      }));
       const w = world({
-        setup: { jira: false, slack: true }, cards: [["c1.md", cardText("plan", "Add login")]],
+        setup: { jira: false, slack: true }, cards: cardNames.map((f, n) => [f, cardText(n % 2 ? "question" : "plan", `Card ${n + 1}`, NOW - n * HOUR)]),
         slack: [{ key: "C1/1.1", at: NOW, who: "Mia", channel: "web", text: "Can you look?", url: "https://team.slack.com/x" }],
-        pulls: [{ key: "r#1", repo: "me/web", number: 1, title: "Add login", author: "mia", updated: NOW, state: "open", draft: false, review: "review_requested", mine: true, url: "https://github.com/me/web/pull/1", added: 10, removed: 2 }],
+        pulls: prs,
         agents: [agent("term-1", { pane: "p-t1" })], panes: [pane("t1", "Fix login")],
       });
       w.state.page = "board";
       const todo = new mods.todo.TodoCard(w.ctx.cx); await w.ctx.tick();
       todo.cards.folder = FOLDER; todo.cards.state = "ready";
-      todo.cards.list = [{ ...mods.cardsModel.parseCard("c1.md", cardText("plan", "Add login"), "claude"), key: "c1", title: "Add login", kind: "plan", created: NOW - HOUR, text: cardText("plan", "Add login") }];
+      todo.cards.list = cardNames.map((f, n) => ({ ...mods.cardsModel.parseCard(f, cardText(n % 2 ? "question" : "plan", `Card ${n + 1}`, NOW - n * HOUR), "claude"), key: `c${n + 1}`, title: `Card ${n + 1}`, kind: n % 2 ? "question" : "plan", created: NOW - n * HOUR, text: cardText("plan", `Card ${n + 1}`) }));
       todo.chooseTab("inbox", w.ctx.cx);
       const inboxTree = todo.render(w.ctx.cx);
       problems.push(...audit(inboxTree, C.surface, `todo rows ${name}`, optsFor(name)), ...marks(inboxTree, C.surface, `todo rows ${name}`, optsFor(name)));
       assert.ok(findById(inboxTree, "todo-inbox-list"), "the Todo card's Inbox rows are drawn");
+      let inboxRows = 0; walk(inboxTree, (n) => { if (typeof n.elId === "string" && n.elId.startsWith("todo-inbox-") && typeof n.handlers.click === "function") inboxRows++; });
+      assert.equal(inboxRows, 5, "five Inbox rows, as cards");
       todo.chooseTab("pulls", w.ctx.cx);
       const pullsTree = todo.render(w.ctx.cx);
       problems.push(...audit(pullsTree, C.surface, `todo pulls ${name}`, optsFor(name)), ...marks(pullsTree, C.surface, `todo pulls ${name}`, optsFor(name)));
       assert.ok(findById(pullsTree, "todo-pulls-list"), "the Todo card's Pull requests rows are drawn");
+      let pullRows = 0; walk(pullsTree, (n) => { if (typeof n.elId === "string" && n.elId.startsWith("todo-pr-") && typeof n.handlers.click === "function") pullRows++; });
+      assert.equal(pullRows, 5, "five Pull requests rows, as cards");
       todo.chooseTab("inbox", w.ctx.cx);
     }
     // The Todo card when nothing waits.
@@ -845,6 +858,37 @@ test("the three agent cards' dots keep the statistics charts' exact colours, wit
   setLook({ dark: false, colours: null });
 });
 
+test("Links: link badges, links in Markdown and the Colours example use the own link colour and its background, in every combination", () => {
+  const problems = [];
+  for (const [name, dark, colours] of COMBOS) {
+    setLook({ dark, colours });
+    const linkCard = v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+      .child(mods.ui.linkBadge("https://github.com/me/web/pull/1", 12.5))
+      .child(mods.ui.prose("links-a", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) and <https://github.com/me/web> and https://github.com/me/web/pull/2.", 500))
+      .child(mods.ui.prose("links-b", "**Bold** with [a link](https://github.com/x) and `code` here.", 500));
+    problems.push(...audit(linkCard, C.surface, `links ${name}`, optsFor(name)));
+    const softCard = v_flex().bg(C.soft).p(12).gap(8).text_color(C.ink)
+      .child(mods.ui.prose("links-c", "A [link on soft](https://github.com/x) sits here.", 500));
+    problems.push(...audit(softCard, C.soft, `links soft ${name}`, optsFor(name)));
+    let links = 0; walk(linkCard, (n) => {
+      if (typeof n.elId === "string" && n.elId.includes("-a") && n.handlers?.click && n.attrs?.bg) {
+        links++;
+        assert.equal(n.attrs.text_color, C.link, `links ${name}: markdown link ink is the link colour`);
+        assert.equal(n.attrs.bg, C.linkBack, `links ${name}: markdown link background is derived from it`);
+      }
+    });
+    assert.ok(links >= 2, `links ${name}: markdown links are drawn`);
+    const dlgCx = world({}).ctx.cx;
+    const dlg = new mods.colours.Colours(dlgCx);
+    dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
+    for (const cb of dlg.hex.link.listeners.change ?? []) cb({}, dlgCx);
+    const ex = findById(dlg.render(dlgCx), "example-link");
+    assert.equal(ex.attrs.text_color, C.link); assert.equal(ex.attrs.bg, C.linkBack);
+  }
+  setLook({ dark: false, colours: null });
+  noBad(problems);
+});
+
 // The 15 colours of 1.1.1 (palette.js at v1.1.1) and the two alpha forms it drew.
 const V111 = [
   "#1E1E1E", "#333336", "#E8E9EB", "#D9DBDF", "#FFFFFF", "#F1F2F4", "#DADCE0", "#6B4FD8", "#ECE9FD",
@@ -916,6 +960,10 @@ test("light pages with the original colours: the palette and every drawn colour 
       collect(setup.render(w.ctx.cx));
     }
     setup.after = "start"; collect(setup.render(w.ctx.cx)); }
+  // Links: a badge and links in Markdown, in the original light colours.
+  collect(v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+    .child(mods.ui.linkBadge("https://github.com/me/web/pull/1", 12.5))
+    .child(mods.ui.prose("parity-links", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) here.", 400)));
   // Sidebar (chosen row, progress, needs dot, error) and the Board cards' status pills.
   { const w = sidebarWorld({}, false, null); const side = new mods.sidebar.Sidebar(w.ctx.cx);
     side.progress.known.set("term-1", { done: 1, total: 4, percent: 25 });

@@ -2,6 +2,21 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Colours: a third own colour **Links** sets every link (link badges, links in text and Setup's links), with six swatches, a hex box, a link in the example, and Back to the original (`#6B4FD8` on light pages, `#C9C4FF` on dark pages). The link background is derived from it; where the link colour would read under 4.5:1 it is drawn lighter or darker keeping its hue, and what was typed is saved. Old saved colours without a link stay valid. The dialog scrolls its rows in a short window.
+
+### Changed
+
+- Board: with Jira off, the Inbox and Pull requests card draws its items as the pages' list rows (kind or status badge and age, title, then source or repo #number · author), each a card with a line against the card behind it and a visible hover; still the five newest, in a list that scrolls inside the card with See more below.
+- Sidebar: a space heading shows its name at the left, lined up with the workers' photos below, and the `-` / `+` button last at the right edge of every heading; a folded space's count and marks stand between them, and a long name truncates instead of pushing the button out.
+
+### Fixed
+
+- Sidebar: **New space** starts a space at once as Herdr's own New space and `cmd-n` do, with no folder picker of its own.
+
 ## [1.2.0] - 2027-01-02
 
 ### Added

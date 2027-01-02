@@ -108,6 +108,8 @@ async function withBrief(tab) {
 export async function newLocalTab(tab) {
   const ready = await withBrief(tab);
   const space = localSpace(spaces());
+  // A plan's folder is on this computer: with saved machines (or a space on another one shown) an empty
+  // machine keeps a new space here; Herdr's own New space button runs run("space.new") instead (sidebar.js).
   const [action, where] = space ? ["tab.new", { space }] : ["space.new", { machine: "" }];
   return JSON.parse(await command("herdr-app", ["do", action, JSON.stringify({ ...ready, ...where })])).terminal;
 }

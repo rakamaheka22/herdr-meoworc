@@ -130,7 +130,7 @@ export const hc = () => Promise.resolve({ code: 1, stdout: "" });
 
 const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
 const { Colours } = await import(pathToFileURL(join(temp, "mods/meoworc/colours.js")));
-const { C, ORIGINAL, inkOnColour, setLook } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
+const { C, ORIGINAL, contrast, inkOnColour, linkColours, originalLink, setLook } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const { LOOK_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/look.js")));
 const { face } = await import(pathToFileURL(join(temp, "mods/meoworc/avatar.js")));
 const { TerminalHead } = await import(pathToFileURL(join(temp, "mods/meoworc/cards.js")));
@@ -225,6 +225,37 @@ test("every space is open at first, and a space folds with its - button and open
   assert.deepEqual(w.state.overlays.at(-1), { mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: "s2" } } });
 });
 
+test("space headings: the name first (lined up with the workers' photos), the - / + last at the right, marks between, long names truncate", async () => {
+  const w = world();
+  const longName = "a very long space name that must never push the fold button out of the heading";
+  w.state.spaces[0].name = longName;
+  let tree = draw(w.sidebar, w.ctx);
+  const head = byId(tree, "space-s1"), fold = byId(tree, "space-fold-s1");
+  assert.equal(head.kids[0].text, longName, "the space name is the first thing in the heading, at the left");
+  assert.equal(head.attrs.px, byId(tree, "tab-t1").attrs.px, "its left inset is the workers' photo rows' inset");
+  assert.ok("flex_1" in head.kids[0].attrs && head.kids[0].attrs.min_w === 0 && "truncate" in head.kids[0].attrs && !("flex_none" in head.kids[0].attrs), "a long name shrinks and truncates");
+  assert.equal(head.kids.at(-1).elId, "space-fold-s1", "the fold button is last, at the right edge");
+  assert.ok("flex_none" in fold.attrs, "the button never shrinks away");
+  assert.equal(fold.attrs.size, 24, "still a 24 px press area");
+  assert.equal(head.attrs.gap, 6);
+
+  // Pressing the heading itself folds it, one press toggles once; count and marks stand between name and button.
+  await press(byId(tree, "space-s1"), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"], "one press toggles once");
+  tree = draw(w.sidebar, w.ctx);
+  const folded = byId(tree, "space-s1"), kids = folded.kids;
+  assert.equal(kids[0].text, longName);
+  assert.equal(kids.at(-1).elId, "space-fold-s1", "the button is still last when folded");
+  const between = kids.slice(1, -1).map((k) => k.elId);
+  assert.ok(between.includes("space-count-s1") && between.includes("space-needs-s1"), "count and marks stand between name and button");
+  assert.equal(byId(tree, "space-s2").kids.at(-1).elId, "space-fold-s2", "every space heading ends with its button");
+  assert.equal(folded.attrs.px, byId(tree, "space-s2").attrs.px, "the buttons are right-aligned at the same x for every space");
+  assert.equal(byId(tree, "space-fold-s2").attrs.size, 24);
+  // The - / + button itself still folds and opens, one press once.
+  await press(byId(tree, "space-fold-s1"), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), []);
+});
+
 test("a folded space stays folded after a restart, gone ids are cleaned, and an open worker inside does not unfold it", async () => {
   const away = () => [
     { id: "s1", name: "web", active: false, machine: null, tabs: [tab("t1", "Fix login", { status: "working" }), tab("t2", "Tests", { status: "blocked" })] },
@@ -272,26 +303,24 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
   assert.deepEqual(shared("meoworc.folded"), [], "gone ids are cleaned after a while");
 });
 
-test("the footer has New space below New worker with the same plus icon, it picks a folder on this computer, and Cancel does nothing", async () => {
-  const w = world({ pickAnswers: ["/code/checkout"] });
+test("the footer has New space beside New worker with the same plus icon, and New space runs Herdr's own space.new", async () => {
+  const w = world();
   const tree = draw(w.sidebar, w.ctx);
   const all = ids(tree);
   assert.ok(all.includes("new-worker") && all.includes("new-space"));
-  assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is below New worker, readable at 240 px");
+  assert.ok(all.indexOf("new-space") > all.indexOf("new-worker"), "New space is after New worker, readable at 240 px");
   assert.equal(byId(tree, "new-space").labels[0], "New space");
   assert.equal(text(byId(tree, "new-space")), "New space");
   const hasPlus = (id) => { let found = false; const walkPlus = (n) => { if (!n || typeof n === "string") return; if (n.attrs?.path?.endsWith("/plus-tight.svg")) found = true; for (const k of n.kids ?? []) walkPlus(k); }; walkPlus(byId(tree, id)); return found; };
   assert.equal(hasPlus("new-worker"), true, "New worker has the plus icon");
   assert.equal(hasPlus("new-space"), true, "New space has the same plus icon as New worker");
 
+  // Exactly what Herdr's own new-menu runs: run("space.new"), with no folder picker and no arguments.
   await press(byId(tree, "new-space"), w.ctx);
-  assert.deepEqual(w.state.picks, [{ prompt: "Use this folder" }]);
-  assert.deepEqual(w.state.runs, [["space.new", { folder: "/code/checkout", machine: "" }]], "the space starts in the picked folder on this computer");
-
-  // Cancel: no new space.
-  w.state.runs = [];
-  await press(byId(draw(w.sidebar, w.ctx), "new-space"), w.ctx);
-  assert.deepEqual(w.state.runs, [], "Cancel makes nothing");
+  assert.equal(w.state.picks?.length ?? 0, 0, "no folder picker is opened");
+  assert.equal(w.state.runs.length, 1);
+  assert.equal(w.state.runs[0][0], "space.new");
+  assert.equal(w.state.runs[0][1], undefined, "with no arguments, so it makes a space as Herdr's own does");
 });
 
 test("the sun / moon button right of the logo says what a press does, and the palette follows dark pages", async () => {
@@ -341,7 +370,8 @@ test("pressing the moon writes only layouts.meoworc.dark_pages in settings.json,
   assert.equal(LOOK_ERROR.includes("\n"), false, "one sentence, no path");
 });
 
-test("the palette button opens the Colours dialog with two rows, six swatches each, a hex box, a live example, reset, Cancel and Save", async () => {
+test("the palette button opens the Colours dialog with three rows (Main, Second, Links), swatches, hex boxes, a live example with a link, reset, Cancel and Save", async () => {
+  setLook({ dark: false, colours: null });
   const w = world();
   const tree = draw(w.sidebar, w.ctx);
   byId(tree, "look-colours").handlers.click({}, w.ctx.cx);
@@ -351,43 +381,72 @@ test("the palette button opens the Colours dialog with two rows, six swatches ea
   const drawD = () => dialog.render(w.ctx.cx);
   let d = drawD();
   assert.equal(byId(d, "colours-title").text, "Colours");
-  assert.match(text(d), /Main \(lime\)/); assert.match(text(d), /Second \(lavender\)/);
-  for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]]]) {
+  assert.match(text(d), /Main \(lime\)/); assert.match(text(d), /Second \(lavender\)/); assert.match(text(d), /Links/);
+  for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]], ["link", ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"]]]) {
     for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
   }
-  // A valid hex changes the live example at once; ink is chosen for 4.5:1.
+  // The rows and example scroll inside the dialog if the window is short; the buttons stay below them.
+  const body = byId(d, "colours-body");
+  assert.ok(body && body.attrs.min_h === 0 && "flex_1" in body.attrs && "overflow_y_scrollbar" in body.attrs, "the body scrolls instead of cutting content in a small window");
+  assert.ok(byId(d, "example-button") && byId(d, "example-tag") && byId(d, "example-link"), "the example has a button, a tag and a link");
+  // A valid hex changes the live example at once; ink is chosen for 4.5:1, and the link's background follows it.
   dialog.hex.main.set_value("#FF0000"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
   dialog.hex.second.set_value("#00aa55"); for (const cb of dialog.hex.second.listeners.change) cb({}, w.ctx.cx);
+  dialog.hex.link.set_value("#0ea5e9"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
   d = drawD();
   assert.equal(byId(d, "example-button").attrs.bg, "#FF0000");
   assert.equal(byId(d, "example-button").attrs.text_color, inkOnColour("#FF0000"));
   assert.equal(byId(d, "example-tag").attrs.bg, "#00AA55");
   assert.equal(byId(d, "example-tag").attrs.text_color, inkOnColour("#00AA55"));
+  const linkSky = linkColours("#0EA5E9");
+  assert.equal(byId(d, "example-link").attrs.bg, linkSky.back, "the link background is derived from the link colour");
+  assert.equal(byId(d, "example-link").attrs.text_color, linkSky.ink, "the link colour is adjusted only where it needs to read (4.5:1)");
+  assert.notEqual(byId(d, "example-link").attrs.bg, C.soft, "the example link has its own background");
   // Anything that is not #RRGGBB falls back to the original.
   dialog.hex.main.set_value("red"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
+  dialog.hex.link.set_value("nope"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
   d = drawD();
   assert.equal(byId(d, "example-button").attrs.bg, ORIGINAL.main);
-  // A swatch fills its row.
+  assert.equal(byId(d, "example-link").attrs.text_color, "#6B4FD8");
+  assert.equal(byId(d, "example-link").attrs.bg, "#ECE9FD", "unset link uses the original light background");
+  // A swatch fills its row (Links too).
   byId(d, "second-swatch-#38BDF8").handlers.click({}, w.ctx.cx);
   assert.equal(dialog.hex.second.value(), "#38BDF8");
-  // Back to the original colours.
+  byId(drawD(), "link-swatch-#0EA5E9").handlers.click({}, w.ctx.cx);
+  assert.equal(dialog.hex.link.value(), "#0EA5E9");
+  // Back to the original colours: all three boxes say so.
   byId(drawD(), "colours-reset").handlers.click({}, w.ctx.cx);
   assert.equal(dialog.hex.main.value(), ORIGINAL.main); assert.equal(dialog.hex.second.value(), ORIGINAL.second);
-  // Save stores valid hex only (null = original), keeps it in shared state and shows it at once.
+  assert.equal(dialog.hex.link.value(), originalLink());
+  byId(drawD(), "colours-save").handlers.click({}, w.ctx.cx);
+  assert.deepEqual(w.state.shared["meoworc.colours"], { main: ORIGINAL.main, second: ORIGINAL.second, link: null }, "back to original saves the link as unset");
+
+  // Save stores valid hex only (null = original) for all three, keeps it in shared state and shows it at once.
   dialog.hex.main.set_value("#ff0000"); for (const cb of dialog.hex.main.listeners.change) cb({}, w.ctx.cx);
   dialog.hex.second.set_value("not a colour"); for (const cb of dialog.hex.second.listeners.change) cb({}, w.ctx.cx);
+  dialog.hex.link.set_value("#abc123"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
   byId(drawD(), "colours-save").handlers.click({}, w.ctx.cx);
-  assert.deepEqual(w.state.shared["meoworc.colours"], { main: "#FF0000", second: null });
+  assert.deepEqual(w.state.shared["meoworc.colours"], { main: "#FF0000", second: null, link: "#ABC123" });
   assert.equal(C.main, "#FF0000"); assert.equal(C.second, ORIGINAL.second);
+  assert.equal(C.linkBack, linkColours("#ABC123").back, "the link background follows the saved link");
+  assert.equal(C.link, linkColours("#ABC123").ink, "the link ink is the saved colour adjusted to read");
 
-  // Cancel puts the saved colours back and changes nothing.
+  // Old saved colours without a link stay valid: the link is the original (or its dark-page original).
   const w2 = world({ shared: { "meoworc.colours": { main: "#00AA55", second: null } } });
   const dialog2 = new Colours(w2.ctx.cx);
+  assert.equal(dialog2.hex.link.value(), originalLink(), "no saved link shows the original");
   dialog2.hex.main.set_value("#123456"); for (const cb of dialog2.hex.main.listeners.change) cb({}, w2.ctx.cx);
   assert.equal(C.main, "#123456");
+  assert.equal(C.link, "#6B4FD8", "the old saved colours keep the original link");
   byId(dialog2.render(w2.ctx.cx), "colours-cancel").handlers.click({}, w2.ctx.cx);
   assert.equal(C.main, "#00AA55");
   assert.equal(w2.state.shared["meoworc.colours"].main, "#00AA55");
+  // A link set in dark pages uses the dark original and the dark derived background.
+  setLook({ dark: true, colours: null });
+  assert.equal(C.link, "#C9C4FF"); assert.equal(C.linkBack, "#2E2B45", "original dark link keeps 1.1.1's colours");
+  dialog.hex.link.set_value("#FFD400"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
+  d = drawD();
+  assert.ok(contrast(byId(d, "example-link").attrs.text_color, byId(d, "example-link").attrs.bg) >= 4.5, "the example link reads in dark pages with an own colour");
   setLook({ dark: false, colours: null });
 });
 

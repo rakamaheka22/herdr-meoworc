@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { checking, openOverlay, run, setShared, shared, spaces, window } from "herdr";
 import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
 import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
@@ -92,13 +92,8 @@ export class Sidebar {
     });
   }
 
-  /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
-  async newSpace() {
-    let folder = null;
-    try { folder = await pickFolder({ prompt: "Use this folder" }); } catch { folder = null; }
-    if (!folder) return;
-    run("space.new", { folder, machine: "" });
-  }
+  /** Herdr's own New space (and cmd-n): just run("space.new"), with no folder picker of ours. */
+  newSpace() { run("space.new"); }
 
   row(r, summary, folded) {
     if (r.kind === "machine") {
@@ -115,19 +110,22 @@ export class Sidebar {
       const label = shut
         ? `Space ${r.name}, folded, ${count}${sum.needs ? ", needs you" : ""}${sum.open ? ", open inside" : ""}. Open it.`
         : `Space ${r.name}. Fold it.`;
-      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(12).pt(10).pb(4).cursor_pointer()
+      // Name first (lined up with the workers' photos below), the folded marks after it, and the - / + button
+      // last at the right edge of every heading; a long name truncates instead of pushing the button out.
+      const fold = h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
+        .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+        .on_click((_e, cx) => this.toggleSpace(r.id, cx))
+        .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-"));
+      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(8).pt(10).pb(4).cursor_pointer()
         .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
         .on_mouse_down("right", menu("space", { id: r.id }))
-        .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
-          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
-          .on_click((_e, cx) => this.toggleSpace(r.id, cx))
-          .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-")))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
         .when(shut, (el) => el
           .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
             .text_size(10.5).font_semibold().text_color(C.chromeIdle).child(String(sum.workers)))
           .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(seriesOn(C.main, C.chrome)).accessibility_label("Needs you")))
-          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))))
+        .child(fold);
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
@@ -215,7 +213,7 @@ export class Sidebar {
         .child(iconButton("setup", "Setup", "setup", openSetup)))
       .child(h_flex().flex_none().gap(8).items_center()
         .child(action("new-worker", "New worker", newWorker))
-        .child(action("new-space", "New space", (_e, cx) => cx.spawn(async () => this.newSpace()))));
+        .child(action("new-space", "New space", () => this.newSpace())));
   }
 
   render(cx) {

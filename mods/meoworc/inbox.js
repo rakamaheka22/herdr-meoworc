@@ -47,6 +47,18 @@ const LONG = 20_000; // characters of a card's text shown before "Open file"
 /** Where threads and tickets are. */
 const LINKS = { ticketUrl, threadUrl: (thread) => linkOf({ thread }) };
 
+/** What the list and the detail say of an item (the Board card's rows use the same). */
+export function aboutInbox(item) {
+  const agent = item.agent && crewRows().find((r) => r.address === item.agent.address);
+  return detailOf(agent ? { ...item, worker: agent } : item, LINKS);
+}
+
+/** One Inbox item, as a list row: on the page and on the Board's card (the same drawing, `card` adds its line). */
+export function inboxRow(item, { id = item.key, on = false, now = Date.now(), onClick, card = false } = {}) {
+  const { title, source, note } = aboutInbox(item);
+  return row({ id, title, on, facts: item.slack ? item.slack.text.replace(/\s+/g, " ").slice(0, 200) : [source.replace(/^(Worker|Jira) · /, ""), note].filter(Boolean).join(" · "), tags: [TAG[item.broken ? "broken" : item.kind]], age: ago(item.created, now), onClick, card });
+}
+
 export class InboxPage extends Sized {
   constructor(cx) {
     super();
@@ -377,14 +389,10 @@ export class InboxPage extends Sized {
   }
 
   /** An item with what only the window knows. */
-  about(item) {
-    const agent = item.agent && crewRows().find((r) => r.address === item.agent.address);
-    return detailOf(agent ? { ...item, worker: agent } : item, LINKS);
-  }
+  about(item) { return aboutInbox(item); }
 
   row(item, on, now) {
-    const { title, source, note } = this.about(item);
-    return row({ id: item.key, title, on, facts: item.slack ? item.slack.text.replace(/\s+/g, " ").slice(0, 200) : [source.replace(/^(Worker|Jira) · /, ""), note].filter(Boolean).join(" · "), tags: [TAG[item.broken ? "broken" : item.kind]], age: ago(item.created, now), onClick: (_e, cx) => this.choose(item, cx) });
+    return inboxRow(item, { on, now, onClick: (_e, cx) => this.choose(item, cx) });
   }
 
   /** What was said before. */

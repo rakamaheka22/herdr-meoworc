@@ -121,6 +121,7 @@ const { SprintCard } = await import(pathToFileURL(join(temp, "mods/meoworc/board
 const { syncSprint } = await import(pathToFileURL(join(temp, "mods/meoworc/services.js")));
 const { sharedFeed } = await import(pathToFileURL(join(temp, "mods/meoworc/shared-feed.js")));
 const { C } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
+const { PullsPage } = await import(pathToFileURL(join(temp, "mods/meoworc/pr.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 
 /** A fake drawing context: timers can be run, and focus handles answer. */
@@ -229,6 +230,16 @@ test("the Inbox tab shows what waits for the person: 0, 1, 5 and 6 items, newest
   assert.equal(rows.length, 1);
   const rowText = textOf(rows[0]);
   assert.match(rowText, /Add login/); assert.match(rowText, /Plan/); assert.match(rowText, /2h/);
+  // The row is the Inbox page's row drawing (kind badge and age on top, title, then its source), on a card:
+  // a line tells it from the card behind it, and the list scrolls inside the card with See more below.
+  assert.ok("border_1" in rows[0].attrs && rows[0].attrs.border_color === C.line, "a card item has a line against the card behind it");
+  assert.equal(rows[0].attrs.bg, C.card);
+  const top = rows[0].kids[0];
+  assert.ok(textOf(top).includes("Plan") && textOf(top).includes("2h"), "kind badge and age on top");
+  assert.match(textOf(rows[0].kids[1]), /Add login/, "the title is the heading");
+  assert.match(textOf(rows[0].kids[2]), /C\.A\.T/, "then its source");
+  assert.equal(byId(tree, "todo-see-inbox")?.attrs.h, 32, "See more stays below the list");
+  assert.ok(byId(tree, "todo-inbox-list") && "overflow_y_scrollbar" in byId(tree, "todo-inbox-list").attrs && byId(tree, "todo-inbox-list").attrs.min_h === 0, "the list scrolls inside the card");
   assert.ok(byId(tree, "todo-see-inbox"));
 
   // Five: all shown.
@@ -274,7 +285,7 @@ test("the Inbox tab shows what waits for the person: 0, 1, 5 and 6 items, newest
 });
 
 test("the Pull requests tab counts the whole number and lists the page's first five, with See more", async () => {
-  const prs = (count) => Array.from({ length: count }, (_, n) => ({ key: `p${n}`, title: `Review PR ${n}`, repo: "mia/shop", number: 100 + n, updated: NOW - (n + 1) * HOUR }));
+  const prs = (count) => Array.from({ length: count }, (_, n) => ({ key: `p${n}`, title: `Review PR ${n}`, repo: "mia/shop", number: 100 + n, updated: NOW - (n + 1) * HOUR, state: ["approved", "changes", "waiting", "open"][n % 4], draft: false, author: n % 2 ? "sam" : "mia" }));
   // None: a known 0 and the empty words.
   let w = world(); let { ctx, todo } = w;
   let tree = await show(todo, ctx);
@@ -294,6 +305,16 @@ test("the Pull requests tab counts the whole number and lists the page's first f
   let rows = inOrder(tree, "todo-pr-p");
   assert.equal(rows.length, 1);
   assert.match(textOf(rows[0]), /Review PR 0/); assert.match(textOf(rows[0]), /mia\/shop #100/); assert.match(textOf(rows[0]), /1h/);
+  // The row is the Pull requests page's row drawing: status badge and age on top, title, then repo #number · author.
+  assert.ok("border_1" in rows[0].attrs && rows[0].attrs.border_color === C.line, "a card item has a line against the card behind it");
+  assert.ok(textOf(rows[0].kids[0]).includes("Approved") && textOf(rows[0].kids[0]).includes("1h"), "status badge and age on top");
+  assert.match(textOf(rows[0].kids[1]), /Review PR 0/, "the title is the heading");
+  assert.equal(textOf(rows[0].kids[2]), "mia/shop #100 · mia", "then repo #number · author");
+  // The Board card and the page share one list (same PULLS query, which carries state and author): no extra request.
+  const page = new PullsPage(ctx.cx);
+  assert.equal(page.feed.feed, todo.pulls.feed, "the same shared pulls list as the page");
+  assert.ok(Array.isArray(page.feed.feed.state.lists.review.items) && page.feed.feed.state.lists.review.items[0].author === "mia" && page.feed.feed.state.lists.review.items[0].state === "approved");
+  assert.ok(byId(tree, "todo-pulls-list") && "overflow_y_scrollbar" in byId(tree, "todo-pulls-list").attrs && byId(tree, "todo-pulls-list").attrs.min_h === 0, "the list scrolls inside the card");
 
   // Six items loaded, nine found: the whole number 9, the page's first five in its order.
   w = world(); ({ ctx, todo } = w);
