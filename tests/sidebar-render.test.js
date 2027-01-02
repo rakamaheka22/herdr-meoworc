@@ -85,6 +85,7 @@ export class InputState {
   focus() {}
 }
 export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const ScrollHandle = { new: () => ({ last: null, calls: [], scroll_to_item(i) { this.last = i; this.calls.push(i); }, release() { return true; } }) };
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
 export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: () => __el("textview") };
@@ -1322,10 +1323,16 @@ test("Appearance: Worker photos — the ten in a sideways row, each with a label
   const order = ids(d);
   assert.ok(order.indexOf("colours-section") < order.indexOf("sounds-section") && order.indexOf("sounds-section") < order.indexOf("avatars-section"), "Worker photos is the third part, after Colours and Sounds");
   assert.equal(byId(d, "avatars-section").text, "Worker photos");
-  const row = byId(d, "avatar-row");
+  const row = byId(d, "avatar-row"), bar = byId(d, "avatar-bar");
   assert.ok(row && "overflow_x_scroll" in row.attrs, "one horizontal row that scrolls sideways");
-  assert.equal(row.kids.length, ORIGINAL_PHOTOS.length + 1, "the ten photos, then the +");
-  assert.equal(row.kids.at(-1).elId, "avatars-add", "the + is at the end of the row");
+  assert.equal(row.kids.length, ORIGINAL_PHOTOS.length, "the ten photos are the scrolled row");
+  assert.deepEqual(bar.kids.map((k) => k.elId), ["avatar-row", "avatars-add"], "the + stands at the right end, outside the scrolled part");
+  assert.ok("flex_1" in row.attrs && row.attrs.min_w === 0, "the row takes the room that is left, so a photo is cut at the edge when more follow");
+  assert.ok(row.attrs.track_scroll, "its scroll position can be moved to the new photos");
+  assert.ok("flex_none" in byId(d, "avatars-add").attrs, "the + never shrinks or scrolls away");
+  assert.equal(byId(d, "avatars-head").kids[0].elId, "avatars-section");
+  assert.equal(byId(d, "avatars-head").kids[0].text, "Worker photos");
+  assert.equal(byId(d, "avatars-head").kids[1].elId, "avatars-original", "Back to the original photos stands beside the Worker photos heading");
   for (let i = 0; i < ORIGINAL_PHOTOS.length; i++) {
     const cell = byId(d, `avatar-${i}`);
     let img = null; walk(cell, (n) => { if (n.tag === "img") img = n; });
@@ -1350,12 +1357,27 @@ test("Appearance: Worker photos — the ten in a sideways row, each with a label
   assert.equal(byId(d, "avatars-original").labels[0], "Back to the original photos");
   assert.equal(text(byId(d, "avatars-original")), "Back to the original photos");
   assert.equal(byId(d, "avatars-keep-one"), null, "ten photos: no reason to show");
+  // The heads stand out (ink, semibold 12.5), with a hairline and air between the parts; each Back to the original
+  // lives in its own part and the footer keeps only Cancel and Save.
+  for (const id of ["colours-section", "sounds-section", "avatars-section"]) {
+    assert.equal(byId(d, id).attrs.text_color, C.ink, `${id}: ink like the rows' text, not the quiet label grey`);
+    assert.ok("font_semibold" in byId(d, id).attrs, `${id}: semibold`);
+    assert.equal(byId(d, id).attrs.text_size, 12.5, `${id}: a touch larger than the rows`);
+  }
+  for (const id of ["part-line-sounds", "part-line-avatars"]) assert.ok(byId(d, id) && byId(d, id).attrs.h === 1 && byId(d, id).attrs.bg === C.line, `${id}: a hairline between parts`);
+  const all = ids(d);
+  assert.ok(all.indexOf("colours-section") < all.indexOf("appearance-reset") && all.indexOf("appearance-reset") < all.indexOf("part-line-sounds"), "Back to the original colours sits under the Colours part, before the line to Sounds");
+  assert.ok(all.indexOf("part-line-sounds") < all.indexOf("sounds-section") && all.indexOf("sounds-section") < all.indexOf("part-line-avatars") && all.indexOf("part-line-avatars") < all.indexOf("avatars-head"), "a line and air separate the three parts");
+  assert.ok(all.indexOf("avatars-head") < all.indexOf("avatar-bar") && all.indexOf("avatar-bar") < all.indexOf("avatars-rule"), "the heading row, then the photos, then the rule");
+  assert.deepEqual(byId(d, "appearance-buttons").kids.filter((k) => k.elId).map((k) => k.elId), ["appearance-cancel", "appearance-save"], "the footer keeps only Cancel and Save");
+  assert.equal(byId(byId(d, "appearance-buttons"), "appearance-reset"), null);
+  assert.equal(byId(byId(d, "appearance-buttons"), "avatars-original"), null);
 
   // Remove photo 3: out of the draft at once; nothing is saved yet (no shared state, no list written).
   await press(byId(d, "avatar-remove-2"), w.ctx);
   d = dialog.render(w.ctx.cx);
   assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS.filter((_p, i) => i !== 2));
-  assert.equal(byId(d, "avatar-row").kids.length, ORIGINAL_PHOTOS.length, "nine photos and the +");
+  assert.equal(byId(d, "avatar-row").kids.length, ORIGINAL_PHOTOS.length - 1, "nine photos in the scrolled row, the + still outside it");
   assert.equal(byId(d, "avatar-remove-2").labels[0], "Remove photo 3", "the labels count from one again");
   assert.ok(imgPaths(byId(d, "avatar-2"))[0].endsWith("/worker-4.jpg"), "photo 3 is now the fourth worker photo");
   assert.equal(shared("meoworc.avatars"), null, "nothing is saved before Save");
@@ -1386,6 +1408,7 @@ test("Appearance: Worker photos — the ten in a sideways row, each with a label
   d = dialog.render(w.ctx.cx);
   assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS);
   assert.equal(byId(d, "avatars-keep-one"), null);
+  assert.equal(dialog.avatarScroll.last, 0, "Back to the original photos brings the row back to its start");
   // Cancel changes nothing: the draft goes, the saved list (none) stays.
   await press(byId(d, "avatar-remove-0"), w.ctx);
   await press(byId(d, "appearance-cancel"), w.ctx);
@@ -1417,6 +1440,7 @@ test("Appearance: choosing photos takes good files, refuses bad ones by name and
   assert.equal(byId(d, "avatars-error-1").text, "notes.txt is not a JPG or PNG.");
   assert.equal(byId(d, "avatars-error-2"), null);
   assert.equal(imgPaths(byId(d, "avatar-11"))[0], `data/meoworc/avatars/${own[1]}`, "the row shows our copy");
+  assert.equal(dialog.avatarScroll.last, dialog.avatars.length - 1, "new photos are scrolled into view");
   assert.equal(shared("meoworc.avatars"), null, "nothing is saved before Save");
 
   // Cancel: the draft goes and copies made for it are tidied away; the saved list stays empty.
@@ -1485,7 +1509,8 @@ test("Appearance: choosing photos takes good files, refuses bad ones by name and
   assert.equal(dlg6.avatars.length, MAX_PHOTOS);
   assert.equal(byId(dlg6.render(w3.ctx.cx), "avatars-error-0").text, FULL_LIST);
   d = dlg6.render(w3.ctx.cx);
-  assert.equal(byId(d, "avatar-row").kids.length, MAX_PHOTOS + 1, "30 photos and the +");
+  assert.equal(byId(d, "avatar-row").kids.length, MAX_PHOTOS, "30 photos in the scrolled row");
+  assert.equal(byId(d, "avatar-bar").kids.at(-1).elId, "avatars-add", "the + stays at the right end outside it");
   const fullPlus = byId(d, "avatars-add");
   assert.equal(fullPlus.handlers.click, undefined, "the + rests at 30");
   assert.equal(fullPlus.labels[0], FULL_LIST);

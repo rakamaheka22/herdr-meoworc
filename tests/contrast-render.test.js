@@ -93,6 +93,7 @@ export class InputState {
   focus() {}
 }
 export class TextareaState extends InputState { static new(opts) { return new TextareaState(opts); } }
+export const ScrollHandle = { new: () => ({ last: null, calls: [], scroll_to_item(i) { this.last = i; this.calls.push(i); }, release() { return true; } }) };
 export const Input = { new: (state) => { const el = __el("input"); el.inputState = state; return el; } };
 export const Textarea = { new: (state) => { const el = __el("textarea"); el.inputState = state; return el; } };
 export const TextView = { markdown: (_k, text) => { const el = __el("textview"); el.text = String(text ?? ""); return el; } };
