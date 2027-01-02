@@ -44,18 +44,54 @@ export function inkOnColour(hex) {
   return "#000000";
 }
 
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const toHex = (list) => "#" + list.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+
+/** `colour` drawn at `alpha` (0..1) over the opaque `bg`, as an opaque #RRGGBB. */
+export function fade(colour, bg, alpha) {
+  const a = rgb(colour), b = rgb(bg);
+  return toHex(a.map((v, j) => v * alpha + b[j] * (1 - alpha)));
+}
+
+/** An opaque #RRGGBB for a colour that may carry its own alpha (#RRGGBBAA) drawn over `bg`. */
+export function over(colour, bg) {
+  if (colour.length === 9) return fade(colour.slice(0, 7), bg, parseInt(colour.slice(7, 9), 16) / 255);
+  return colour;
+}
+
+/** The light pages with the original colours: the 1.1.1 look, kept exactly (only the look adds contrast there). */
+export function originalLook() {
+  const own = ownColours(look.colours);
+  return !look.dark && own.main === ORIGINAL.main && own.second === ORIGINAL.second;
+}
+
 /** A chart or progress mark's colour, at least 3:1 against its own background: the colour itself when it
- *  already has that, else mixed step by step toward black on a light background or white on a dark one. */
-export function seriesOn(colour, bg) {
-  if (contrast(colour, bg) >= 3) return colour;
-  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const to = (list) => "#" + list.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+ *  already has that, else mixed step by step toward black on a light background or white on a dark one.
+ *  `opacity`: the mark is drawn dimmed (`opacity` < 1) and must still reach 3:1 after that fade.
+ *  Light pages with the original colours return the colour untouched, so they look exactly as in 1.1.1. */
+export function seriesOn(colour, bg, opacity = 1) {
+  if (originalLook()) return colour;
+  const shown = (hex) => (opacity >= 1 ? hex : fade(hex, bg, opacity));
+  if (contrast(shown(colour), bg) >= 3) return colour;
   const from = rgb(colour), target = luminance(bg) > 0.145 ? [0, 0, 0] : [255, 255, 255];
   for (let i = 1; i <= 20; i++) {
-    const t = i / 20, mixed = to(from.map((v, j) => v + (target[j] - v) * t));
-    if (contrast(mixed, bg) >= 3) return mixed;
+    const t = i / 20, mixed = toHex(from.map((v, j) => v + (target[j] - v) * t));
+    if (contrast(shown(mixed), bg) >= 3) return mixed;
   }
-  return to(target);
+  return toHex(target);
+}
+
+/** A text ink for the fixed dark chrome: the colour itself when it reads there (4.5:1), else the chrome's idle ink. */
+export const inkOnChrome = (colour) => (contrast(colour, C.chrome) >= 4.5 ? colour : C.chromeIdle);
+
+/** A quieter ink on a colour (Main) at 75% strength where that still reads (4.5:1), else a little closer to full. */
+export function quietInkOn(hex) {
+  const ink = inkOnColour(hex);
+  for (let p = 0.75; p <= 1.0001; p += 0.05) {
+    const mixed = fade(ink, hex, p);
+    if (contrast(mixed, hex) >= 4.5) return mixed;
+  }
+  return ink;
 }
 
 const LIGHT = {

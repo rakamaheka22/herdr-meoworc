@@ -24,13 +24,16 @@ export function dotMatrix(heights, counts, size, currentColumn) {
       .tooltip(`${hour(col * 2)}–${hour((col * 2 + 2) % 24)}: ${counts[col]} ${counts[col] === 1 ? "change" : "changes"}`)
       .children(Array.from({ length: ROWS }, (_, i) => {
         const on = ROWS - i <= height;
-        return div().size(size).rounded_full().bg(on ? seriesOn(C.second, C.surface) : C.soft).when(on && col !== currentColumn, (el) => el.opacity(0.65));
+        return div().size(size).rounded_full().bg(on ? seriesOn(C.second, C.surface, 0.65) : C.soft).when(on && col !== currentColumn, (el) => el.opacity(0.65));
       }))));
 }
 
 /** The colour of each coding agent, on a dark card. */
 export const AGENT_COLOR = { get opencode() { return C.main; }, get codex() { return C.second; }, get "claude-code"() { return C.onChrome; } };
-export const agentDot = (agent, bg = C.chrome) => div().size(9).flex_none().rounded_full().bg(seriesOn(AGENT_COLOR[agent] ?? C.muted, bg));
+/** One agent's colour for every chart mark and dot: adapted once against the bars' track (the dark raised surface),
+ *  so the legend, the bars and the agent cards keep the very same colour. It reads on the darker chrome too. */
+export const agentColour = (agent) => seriesOn(AGENT_COLOR[agent] ?? C.muted, C.charcoalRaised);
+export const agentDot = (agent) => div().size(9).flex_none().rounded_full().bg(agentColour(agent));
 
 /** Stripes that fill their parent. Only a painted shape can have a pattern, not a div. */
 const stripes = (color) => globalThis.window.paint_path(PathBuilder.fill().add_polygon([[0, 0], ["100%", 0], ["100%", "100%"], [0, "100%"]], true).build(), Background.pattern_slash(color, 2, 5)).absolute().inset_0().size_full();
@@ -43,7 +46,7 @@ export function stripedBars({ bars, labels, height, solid }) {
       .child(v_flex().h(height).w_full().justify_end()
         .child(v_flex().w_full().overflow_hidden().rounded(bars.length > 7 ? 4 : 10).bg(C.charcoalRaised).when(!parts.length, (el) => el.h(3))
           .children([...parts].reverse().map(({ agent, h }) => {
-            const color = seriesOn(AGENT_COLOR[agent] ?? C.muted, C.charcoalRaised);
+            const color = agentColour(agent);
             return i === solid ? div().w_full().h(h).bg(color) : div().relative().w_full().h(h).child(stripes(color));
           }))))
       .child(div().h(14).text_size(11).text_color(i === solid ? C.onChrome : C.muted).child(labels[i].below))));

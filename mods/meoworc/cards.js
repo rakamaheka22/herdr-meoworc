@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, focused, panes, run, shared } from "herdr";
-import { C } from "./palette.js";
+import { C, seriesOn } from "./palette.js";
 import { byUrgency, counts, dots, paneName, today } from "./model.js";
 import { dotMatrix, KIND, pillBar } from "./charts.js";
 import { todayLine } from "./stats-model.js";
@@ -122,7 +122,7 @@ export class TerminalHead {
       .child(face(agent.address, agent.program, 40, { name, agent: agent.program?.name }))
       .child(div().min_w(0).truncate().text_size(14).font_semibold().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(C.muted).child(known?.task ?? agent.space_name))
-      .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(color)).child(label))
+      .child(h_flex().flex_none().gap(6).items_center().text_size(12.5).child(div().size(8).rounded_full().bg(seriesOn(color, C.chrome))).child(label))
       .child(h_flex().id("open-work").size(32).flex_none().items_center().justify_center().rounded_full().bg(C.chromeRaised)
         .cursor_pointer().hover((s) => s.bg("#444448")).tooltip("Open full size").accessibility_label("Open full size")
         .on_click(open).child(icon("arrow", 16, C.onChrome)));

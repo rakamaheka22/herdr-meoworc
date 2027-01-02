@@ -53,7 +53,7 @@ export class TodoCard {
     const tab = (key, label) => {
       const on = chosen === key;
       return h_flex().id(`todo-tab-${key}`).flex_none().h(26).px(7).items_center().rounded_full().bg(on ? C.main : C.card).text_color(on ? C.mainInk : C.charcoal)
-        .text_size(12).font_medium().cursor_pointer().hover((s) => s.opacity(0.85))
+        .text_size(12).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.main : C.soft))
         .role("tab").aria_selected(on).accessibility_label(label)
         .track_focus(this.focuses[key]).tab_index(0)
         .on_mouse_down("left", stop)

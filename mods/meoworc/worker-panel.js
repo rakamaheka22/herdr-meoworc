@@ -167,7 +167,7 @@ export class WorkerPanel {
     if (said.problem || !said.messages.length) return [div().text_color(C.label).child(said.problem ?? "Nothing was said yet.")];
     return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.main : C.soft).text_color(m.who === "you" ? C.mainInk : C.charcoal)
       .child(div().text_size(11.5).text_color(m.who === "you" ? C.mainInk : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))
-      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000)));
+      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000, { ink: m.who === "you" ? C.mainInk : C.charcoal })));
   }
 
   render({ openTerminal, openNote, close }, cx) {

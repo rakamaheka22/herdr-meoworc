@@ -46,7 +46,7 @@ export class SprintCard extends Sized {
   row(t) {
     return linkRow(t, `${t.key}, ${t.title}, ${t.status}`)
       .child(h_flex().gap(8).items_center().child(div().flex_none().child(linkBadge(t.key, 12)))
-        .when(Boolean(t.status), (el) => el.child(h_flex().flex_1().min_w(0).justify_end().child(h_flex().h(20).px(8).min_w(0).max_w(190).items_center().rounded_full().bg(PHASE[t.phase]).text_size(11).font_semibold().child(div().min_w(0).truncate().child(t.status))))))
+        .when(Boolean(t.status), (el) => el.child(h_flex().flex_1().min_w(0).justify_end().child(tag(div().min_w(0).truncate().child(t.status), PHASE[t.phase]).max_w(190)))))
       .child(div().text_size(13).font_medium().truncate().child(t.title));
   }
 

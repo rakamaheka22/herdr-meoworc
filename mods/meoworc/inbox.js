@@ -427,7 +427,7 @@ export class InboxPage extends Sized {
   /** Setup is offered, never done by itself: a missing folder may just be a vault that moved. */
   setup() {
     const missing = this.cards.state === "missing";
-    return h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk).text_color(C.mainInk)
+    return h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk)
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(div().text_size(15).font_semibold().child(missing ? "The notes folder is not where it was" : "Choose where notes go"))
         .child(div().text_size(13).child(missing ? `Put it back at ${shortFolder(this.cards.folder, home())}, or choose again.` : "Plans and questions from your agents need a folder in your notes vault.")))
@@ -484,7 +484,7 @@ export class InboxPage extends Sized {
         .child((needsSetup ? div() : this.task.draw(C.card)).flex_1())
         .child(button("task-give", "Send", { strong: true, onClick: (_e, cx) => this.give(cx) }))))
       .when(needsSetup, (el) => el.child(this.setup()))
-      .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk).text_color(C.mainInk)
+      .when(this.cards.kept > 0 && !coordinator(), (el) => el.child(h_flex().flex_none().p(16).gap(14).items_center().rounded(22).bg(C.main).text_color(C.mainInk)
         .child(div().flex_1().min_w(0).text_size(13).child(`${this.cards.kept === 1 ? "A message waits" : `${this.cards.kept} messages wait`} for ${LEAD}, which is not running.`))
         .child(pill("inbox-kept", `Open ${LEAD}`, { bg: C.charcoal, fg: C.card, hover: C.primaryHover, onClick: () => openCoordinator() }))))
       .when(Boolean(this.notice), (el) => el.child(h_flex().id("notice").flex_none().px(16).py(10).rounded(22).bg(C.card).text_size(13).cursor_pointer()

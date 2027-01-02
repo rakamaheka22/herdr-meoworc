@@ -2,7 +2,7 @@ import { progressWords } from "./progress-model.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, Input, InputState, TextView, v_flex } from "gpui-base";
 import { layout, openOverlay, panes, run, setShared, settings } from "herdr";
-import { C, seriesOn } from "./palette.js";
+import { C, over, seriesOn } from "./palette.js";
 import { addresses, openable, preview } from "./cards-model.js";
 import { blocks, toMarkdown } from "./text-model.js";
 import { Typing } from "./model.js";
@@ -112,11 +112,15 @@ export const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 /** The rows of a list with a line between them. */
 export const lined = (rows, color = C.line) => rows.map((el, i) => (i === rows.length - 1 ? el : v_flex().flex_none().pb(2).border_b_1().border_color(color).child(el)));
 
-/** How far a worker is: a short bar and the words, for the lower right corner of its card, beside the time. */
-export const progressMark = (p, dark = false) => h_flex().flex_none().gap(6).items_center()
-  .child(div().w(38).h(5).flex_none().rounded_full().overflow_hidden().bg(dark ? `${C.muted}55` : C.canvas)
-    .when(p.percent > 0, (el) => el.child(div().h(5).w(`${p.percent}%`).rounded_full().bg(dark ? C.main : C.charcoal))))
-  .child(div().flex_none().text_size(11).font_semibold().text_color(dark ? C.onChrome : C.charcoal).child(progressWords(p)));
+/** How far a worker is: a short bar and the words, for the lower right corner of its card, beside the time.
+ *  `dark`: on the fixed dark chrome. `ink`: a fixed ink for the shown (white) row, where the page ink does not read. */
+export const progressMark = (p, dark = false, ink = null) => {
+  const track = `${C.muted}55`;
+  return h_flex().flex_none().gap(6).items_center()
+    .child(div().w(38).h(5).flex_none().rounded_full().overflow_hidden().bg(dark ? track : C.canvas)
+      .when(p.percent > 0, (el) => el.child(div().h(5).w(`${p.percent}%`).rounded_full().bg(dark ? seriesOn(C.main, over(track, C.chrome)) : C.charcoal))))
+    .child(div().flex_none().text_size(11).font_semibold().text_color(ink ?? (dark ? C.onChrome : C.charcoal)).child(progressWords(p)));
+};
 
 /** How a link looks: a light badge. */
 export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkBack).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));
@@ -191,10 +195,11 @@ function cleaned(id, text, max, jira) {
   return out;
 }
 
-/** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. */
-export function prose(id, text, max, { jira = false } = {}) {
+/** Text an agent or a stranger wrote, as Markdown. `jira`: it may hold Jira's own markup. `ink`: the text
+ *  colour of the surface it sits on (page ink by default, Main's ink inside a Main bubble). */
+export function prose(id, text, max, { jira = false, ink = C.charcoal } = {}) {
   // Links in a text take the theme's accent, which the layout makes purple. The light purple of linkBadge goes behind them.
-  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.linkBack), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(C.charcoal).on_link_click(openLink));
+  const view = (key, part) => addresses(part).reduce((el, [from, to]) => el.highlight_range(from, to, C.linkBack), TextView.markdown(key, part).raw_html(false).selectable(true).text_color(ink).on_link_click(openLink));
   const parts = cleaned(id, text, max, jira);
   if (parts.length === 1 && !parts[0].rows) return view(id, parts[0].text);
   return v_flex().gap(10).children(parts.map(({ text: part, rows }, i) => (rows ? table(rows, (n, cell) => view(`${id}-${i}-${n}`, cell)) : view(`${id}-${i}`, part))));

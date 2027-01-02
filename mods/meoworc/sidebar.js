@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
 import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
-import { C } from "./palette.js";
+import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
 import { inboxWaiting } from "./board-todo-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
@@ -125,14 +125,14 @@ export class Sidebar {
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
         .when(shut, (el) => el
           .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
-            .text_size(10.5).font_semibold().text_color(C.chromeMuted).child(String(sum.workers)))
-          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(C.main).accessibility_label("Needs you")))
+            .text_size(10.5).font_semibold().text_color(C.chromeIdle).child(String(sum.workers)))
+          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(seriesOn(C.main, C.chrome)).accessibility_label("Needs you")))
           .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
     const ink = shown ? C.chrome : C.onChrome;
-    const quiet = shown ? C.chromeLabel : C.chromeMuted;
+    const quiet = shown ? C.chromeLabel : (originalLook() ? C.chromeMuted : C.chromeIdle); // keeps 4.5:1 on the row's hover too
     const commit = this.commits.of(r);
     const far = this.progress.of(r);
     const meta = facts(r, far ? null : commit); // no room for both; the commit is in the tooltip too
@@ -141,7 +141,7 @@ export class Sidebar {
     const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
     const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
-      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown)] : [])));
+      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown, shown ? C.chrome : null)] : [])));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.onChrome)).when(!shown, (el) => el.hover((s) => s.bg(C.chromeRaised)))
@@ -191,8 +191,10 @@ export class Sidebar {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
+    // Hover keeps the icon readable for any own Main: a dark circle only when the ink is light, else the idle grey.
+    const hoverBg = originalLook() ? "#1E1E1E1f" : (contrast(C.mainInk, C.chromeRaised) >= 4.5 ? C.chromeRaised : C.chromeIdle);
     const iconButton = (id, label, glyph, onClick) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-      .hover((s) => s.bg("#1E1E1E1f")).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.mainInk));
+      .hover((s) => s.bg(hoverBg)).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.mainInk));
     // Both buttons take equal width; the plus and the text sit centred as one group with the same left and
     // right padding. The row lines up with the heading's left edge and the right icon's edge.
     const action = (id, label, onClick) => h_flex().flex_1().min_w(0)
@@ -201,12 +203,14 @@ export class Sidebar {
         .on_mouse_down("left", stop).on_click(onClick)
         .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.onChrome)))
         .child(div().flex_none().child(label)));
+    // The detail line is quieter; 1.1.1's 75% fade where that reads, else a mixed ink that still reaches 4.5:1.
+    const quietDetail = originalLook() ? div().min_w(0).truncate().text_size(12).opacity(0.75) : div().min_w(0).truncate().text_size(12).text_color(quietInkOn(C.main));
     return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
       .child(h_flex().pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().min_w(0).truncate().text_size(14.5).font_semibold().child(text))
-          .child(div().min_w(0).truncate().text_size(12).opacity(0.75).child(detail)))
+          .child(quietDetail.child(detail)))
         .child(iconButton("settings", "Settings", "gear", () => run("app.settings")))
         .child(iconButton("setup", "Setup", "setup", openSetup)))
       .child(h_flex().flex_none().gap(8).items_center()
@@ -243,7 +247,7 @@ export class Sidebar {
           .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
           .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)
           .on_click((_e, cx) => this.toggleDark(cx)).child(icon(dark ? "sun" : "moon", 16, C.onChrome))))
-      .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(C.main).child(this.lookError)))
+      .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(inkOnChrome(C.main)).child(this.lookError)))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))

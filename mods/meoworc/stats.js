@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { C, seriesOn } from "./palette.js";
+import { C, isDark, seriesOn } from "./palette.js";
 import { arrivals } from "./arrivals.js";
 import { agentDot, countBars, pillBar, stripedBars } from "./charts.js";
 import { feedAge, feedBlank } from "./feed-bar.js";
@@ -70,8 +70,11 @@ export class StatsPage extends Sized {
   }
 
   agent(a) {
+    // Light pages keep 1.1.1's dark circle; dark pages give it the bars' raised dark surface, so the dot keeps
+    // the chart's exact colour in both.
+    const ring = isDark() ? C.soft : C.charcoal;
     const box = card(`agent-${a.agent}`).flex_1().child(h_flex().gap(10).items_center()
-      .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(agentDot(a.agent, C.charcoal)))
+      .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(ring).child(agentDot(a.agent)))
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(a.name)));
     if (a.state !== "ok" && !a.kept) return box.child(div().px(6).child(small(a.state === "none" ? "No usage records on this computer." : "Its records could not be read.")));
     const [price, est] = amount(a).split(/ (?=est\.$)/), notes = [

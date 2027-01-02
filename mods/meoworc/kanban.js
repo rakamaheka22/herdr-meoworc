@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { checking } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
-import { C } from "./palette.js";
+import { C, originalLook } from "./palette.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { Cards, openFile } from "./harness.js";
 import { columns } from "./kanban-model.js";
@@ -36,7 +36,7 @@ export class KanbanPage {
 
   /** `mark`: what stands in the lower right corner. */
   box(entry, title, aside, foot, onClick, on, mark = null, task = "") {
-    return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
+    return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => (originalLook() ? s.opacity(0.85) : s.bg(C.soft)))
       .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title)
       .when(typeof onClick === "function", (el) => el.on_click(onClick))
       .child(h_flex().gap(8).items_start().children(aside)).child(div().text_size(13.5).font_semibold().child(title))

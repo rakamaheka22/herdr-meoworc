@@ -3,7 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, focused, layout, run, setShared, shared, window } from "herdr";
 import { Buffer } from "buffer";
 import { unlink, writeFile } from "fs/promises";
-import { C } from "./palette.js";
+import { C, originalLook } from "./palette.js";
 import { address, keyFields, pageSize, ring, shortAddress, steady } from "./preview-model.js";
 import { devServers, Tab } from "./preview-browser.js";
 import { findNode, icon, page, TextBox } from "./ui.js";
@@ -306,7 +306,7 @@ export class Preview {
       .child(icon("globe", 24, C.label)).child(div().text_size(16).font_medium().child("Preview a web app"))
       .child(div().max_w(280).text_center().text_size(12.5).text_color(C.label).child("Type its address above. 3000 is enough for localhost:3000."))
       .when(this.servers.length > 0, (el) => el.child(div().pt(6).text_size(12).text_color(C.label).child("Running in your workers' folders"))
-        .children(this.servers.slice(0, 6).map((s) => h_flex().id(`preview-server-${s.port}`).h(34).px(14).gap(8).items_center().rounded_full().bg(C.card).text_size(12.5).cursor_pointer().hover((x) => x.opacity(0.8))
+        .children(this.servers.slice(0, 6).map((s) => h_flex().id(`preview-server-${s.port}`).h(34).px(14).gap(8).items_center().rounded_full().bg(C.card).text_size(12.5).cursor_pointer().hover((x) => (originalLook() ? x.opacity(0.8) : x.bg(C.soft)))
           .on_click((_e, cx) => { this.open(`http://localhost:${s.port}`, cx); this.fill(); }).child(div().font_medium().child(`localhost:${s.port}`)).child(div().text_color(C.label).child(s.command)))));
   }
 

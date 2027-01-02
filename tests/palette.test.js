@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { C, DARK_PAGE, ORIGINAL, contrast, inkOnColour, isDark, ownColour, ownColours, seriesOn, setLook } from "../mods/meoworc/palette.js";
+import { C, DARK_PAGE, ORIGINAL, contrast, fade, inkOnChrome, inkOnColour, isDark, originalLook, over, ownColour, ownColours, quietInkOn, seriesOn, setLook } from "../mods/meoworc/palette.js";
 
 const atLeast = (a, b, min = 4.5) => assert.ok(contrast(a, b) >= min, `${a} on ${b}: ${contrast(a, b).toFixed(2)} < ${min}`);
 
@@ -54,9 +54,37 @@ test("only #RRGGBB is taken; anything else, also in stored values, falls back to
   assert.equal(C.main, ORIGINAL.main);
 });
 
-test("a chart series colour keeps 3:1 against its background, for any own colour", () => {
+test("a chart series colour keeps 3:1 in dark pages and with own colours; light original stays as 1.1.1", () => {
   const bgs = ["#FFFFFF", "#F1F2F4", "#262627", "#333336", "#1E1E1E"];
   const colours = [ORIGINAL.main, ORIGINAL.second, "#2F4B7C", "#FFB020", "#000000", "#FFFFFF", "#777777"];
-  for (const bg of bgs) for (const colour of colours) assert.ok(contrast(seriesOn(colour, bg), bg) >= 3, `${colour} on ${bg}`);
+  setLook({ dark: true, colours: null });
+  assert.equal(originalLook(), false);
+  for (const bg of bgs) for (const colour of colours) assert.ok(contrast(seriesOn(colour, bg), bg) >= 3, `${colour} on ${bg} (dark)`);
+  for (const own of [{ main: "#FFFFFF", second: "#F0F0F0" }, { main: "#000000", second: "#101010" }, { main: "#808080", second: "#808080" }, { main: "#2F4B7C", second: "#FFB020" }]) {
+    setLook({ dark: false, colours: own });
+    for (const bg of bgs) for (const colour of colours) assert.ok(contrast(seriesOn(colour, bg), bg) >= 3, `${colour} on ${bg} (own ${own.main})`);
+  }
+  // A dimmed mark (drawn at 65%) still reaches 3:1 after the fade.
+  setLook({ dark: true, colours: { main: "#101010", second: "#101010" } });
+  for (const bg of bgs) for (const colour of colours) {
+    const shown = fade(seriesOn(colour, bg, 0.65), bg, 0.65);
+    assert.ok(contrast(shown, bg) >= 3, `${colour} dimmed on ${bg}: ${contrast(shown, bg).toFixed(2)}`);
+  }
+  // Light pages with the original colours: exactly the 1.1.1 colours, even where they are under 3:1.
+  setLook({ dark: false, colours: null });
+  assert.equal(originalLook(), true);
+  assert.equal(seriesOn("#B9B3F8", "#FFFFFF"), "#B9B3F8", "the spinner keeps 1.1.1's lavender");
+  assert.equal(seriesOn("#D4EE5B", "#FFFFFF"), "#D4EE5B", "the lime bars keep 1.1.1's lime");
+  assert.equal(seriesOn("#B9B3F8", "#F1F2F4"), "#B9B3F8");
   assert.equal(seriesOn("#D4EE5B", "#1E1E1E"), "#D4EE5B", "an already readable series keeps its colour");
+});
+
+test("inks and the fade helpers keep their promise", () => {
+  assert.equal(over("#8A8D9355", "#1E1E1E"), "#424345");
+  assert.equal(over("#FFFFFF", "#1E1E1E"), "#FFFFFF");
+  assert.equal(fade("#FFFFFF", "#000000", 0.5), "#808080");
+  assert.equal(inkOnChrome("#D4EE5B"), "#D4EE5B", "the lime reads on the chrome as it is");
+  for (const c of ["#2F4B7C", "#000000", "#808080", "#101010", "#FFB020", "#FFFFFF"]) atLeast(inkOnChrome(c), C.chrome, 4.5);
+  for (const c of [ORIGINAL.main, ORIGINAL.second, "#FFB020", "#000000", "#FFFFFF", "#808080", "#2F4B7C", "#101010", "#F0F0F0"]) atLeast(quietInkOn(c), c, 4.5);
+  assert.equal(quietInkOn(ORIGINAL.main), "#4C522D", "on the original Main the quiet ink is 1.1.1's 75% fade");
 });
