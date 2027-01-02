@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { checking } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
-import { C } from "./palette.js";
+import { C, originalLook } from "./palette.js";
 import { crewRows, everyone, openWorker } from "./crew.js";
 import { Cards, openFile } from "./harness.js";
 import { columns } from "./kanban-model.js";
@@ -16,7 +16,11 @@ import { LEAD, shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
 
 const TITLES = { queued: "Queued", working: "Working", needs: "Needs you", done: "Done" };
-const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], comment: ["To send", C.lime], reply: ["To send", C.lime], done: ["Done", C.soft] };
+const KIND = {
+  get plan() { return ["Plan", C.second]; }, get question() { return ["Question", C.main]; },
+  get comment() { return ["To send", C.main]; }, get reply() { return ["To send", C.main]; },
+  get done() { return ["Done", C.soft]; },
+};
 
 /** Where all work stands. A column says what is true, so nothing here can be dragged. */
 export class KanbanPage {
@@ -32,7 +36,7 @@ export class KanbanPage {
 
   /** `mark`: what stands in the lower right corner. */
   box(entry, title, aside, foot, onClick, on, mark = null, task = "") {
-    return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => s.opacity(0.85))
+    return v_flex().id(entry.key).flex_none().p(12).gap(6).rounded(16).bg(C.card).cursor_pointer().hover((s) => (originalLook() ? s.opacity(0.85) : s.bg(C.soft)))
       .border(2).border_color(on ? C.charcoal : C.card).accessibility_label(title)
       .when(typeof onClick === "function", (el) => el.on_click(onClick))
       .child(h_flex().gap(8).items_start().children(aside)).child(div().text_size(13.5).font_semibold().child(title))
@@ -61,13 +65,13 @@ export class KanbanPage {
     this.photos.changed(photoSignature([...rows.map((r) => photoOf(r.address ?? r.terminal)), photoOf(this.panel.row?.address)]), cx, !checking());
     const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
-      .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
+      .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).cursor_pointer()
         .on_click((_e, cx) => { this.notices.splice(i, 1); cx.notify(); }).child(div().min_w(0).child(text))))
       .child(this.cards.state === "loading" ? waiting() : h_flex().flex_1().min_h(0).gap(12).items_stretch()
         .child(h_flex().id("kanban-columns").flex_1().min_w(0).min_h(0).gap(12).items_stretch().overflow_x_scroll()
           .children(Object.entries(TITLES).map(([key, title]) => v_flex().flex_1().min_w(174).min_h(0).p(8).gap(8).rounded(22).bg(C.column)
             .child(h_flex().flex_none().h(28).px(4).gap(8).items_center().child(div().text_size(14).font_semibold().child(title))
-              .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card })))
+              .child(badge(all[key].length, key === "needs" && all[key].length ? {} : { bg: C.card, fg: C.charcoal })))
             .child(v_flex().id(`column-${key}`).flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover").children(all[key].map((e) => this.entry(e, rows, now)))))))
         .when(open, (el) => el.child(open ? this.panel.render({
           close: (_e, cx) => { this.panel.close(); cx.notify(); },

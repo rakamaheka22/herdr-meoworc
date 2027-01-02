@@ -1,7 +1,8 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
-import { C } from "./palette.js";
+import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
+import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
 import { inboxWaiting } from "./board-todo-model.js";
 import { coordinator, openCoordinator } from "./coordinator.js";
@@ -77,6 +78,20 @@ export class Sidebar {
     cx.notify();
   }
 
+  /** Opens the Colours dialog (part "colours" of this mod). */
+  openColours() {
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+  }
+
+  /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */
+  toggleDark(cx) {
+    cx.spawn(async (cx) => {
+      try { await setDarkPages(!darkPages()); this.lookError = ""; }
+      catch { this.lookError = LOOK_ERROR; }
+      cx.notify();
+    });
+  }
+
   /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
   async newSpace() {
     let folder = null;
@@ -87,7 +102,7 @@ export class Sidebar {
 
   row(r, summary, folded) {
     if (r.kind === "machine") {
-      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.muted).truncate().child(r.name);
+      return div().px(12).pt(12).pb(2).text_size(11).text_color(C.chromeMuted).truncate().child(r.name);
     }
     const menu = (tab, target) => (_e, cx) => {
       cx.stop_propagation();
@@ -104,20 +119,20 @@ export class Sidebar {
         .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
         .on_mouse_down("right", menu("space", { id: r.id }))
         .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
-          .hover((s) => s.bg(C.charcoalRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
           .on_click((_e, cx) => this.toggleSpace(r.id, cx))
-          .child(div().text_size(15).font_semibold().text_color(C.card).child(shut ? "+" : "-")))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.muted).child(r.name))
+          .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-")))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
         .when(shut, (el) => el
-          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.charcoalRaised)
-            .text_size(10.5).font_semibold().text_color(C.muted).child(String(sum.workers)))
-          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(C.lime).accessibility_label("Needs you")))
-          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.card).accessibility_label("Open tab inside"))));
+          .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
+            .text_size(10.5).font_semibold().text_color(C.chromeIdle).child(String(sum.workers)))
+          .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(seriesOn(C.main, C.chrome)).accessibility_label("Needs you")))
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
-    const ink = shown ? C.charcoal : C.card;
-    const quiet = shown ? C.label : C.muted;
+    const ink = shown ? C.chrome : C.onChrome;
+    const quiet = shown ? C.chromeLabel : (originalLook() ? C.chromeMuted : C.chromeIdle); // keeps 4.5:1 on the row's hover too
     const commit = this.commits.of(r);
     const far = this.progress.of(r);
     const meta = facts(r, far ? null : commit); // no room for both; the commit is in the tooltip too
@@ -126,10 +141,10 @@ export class Sidebar {
     const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
     const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
-      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown)] : [])));
+      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown, shown ? C.chrome : null)] : [])));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
-      .when(shown, (el) => el.bg(C.card)).when(!shown, (el) => el.hover((s) => s.bg(C.charcoalRaised)))
+      .when(shown, (el) => el.bg(C.onChrome)).when(!shown, (el) => el.hover((s) => s.bg(C.chromeRaised)))
       .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
       .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
@@ -146,7 +161,7 @@ export class Sidebar {
   list(rows, summary, folded) {
     return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1
       ? this.row(r, summary, folded)
-      : lined([this.row(r, summary, folded), div()], C.charcoalRaised)[0]));
+      : lined([this.row(r, summary, folded), div()], C.chromeRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
@@ -154,9 +169,9 @@ export class Sidebar {
     const agent = coordinator();
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
-    const fg = on ? C.charcoal : C.card;
-    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.card : C.charcoal).text_color(fg)
-      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.card : C.charcoalRaised))
+    const fg = on ? C.chrome : C.onChrome;
+    return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.onChrome : C.chrome).text_color(fg)
+      .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.onChrome : C.chromeRaised))
       .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
       .child(coordinatorPicture(FACE))
@@ -167,7 +182,7 @@ export class Sidebar {
   menu(name, label, waiting) {
     const on = page() === name;
     return pill(`page-${name}`, label, {
-      bg: on ? C.card : C.charcoal, fg: on ? C.charcoal : C.card, hover: on ? C.card : C.charcoalRaised,
+      bg: on ? C.onChrome : C.chrome, fg: on ? C.chrome : C.onChrome, hover: on ? C.onChrome : C.chromeRaised,
       icon: name, badge: waiting, height: 36, onClick: () => showPage(name),
     });
   }
@@ -176,22 +191,26 @@ export class Sidebar {
     const text = count.total === 0 ? "No agents running" : count.needs === 0 ? "All clear"
       : count.needs === 1 ? "1 agent needs you" : `${count.needs} agents need you`;
     const detail = count.total === 0 ? "Start one to see it here." : `${count.working} of ${count.total} working`;
+    // Hover keeps the icon readable for any own Main: a dark circle only when the ink is light, else the idle grey.
+    const hoverBg = originalLook() ? "#1E1E1E1f" : (contrast(C.mainInk, C.chromeRaised) >= 4.5 ? C.chromeRaised : C.chromeIdle);
     const iconButton = (id, label, glyph, onClick) => h_flex().id(id).size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-      .hover((s) => s.bg("#1E1E1E1f")).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.charcoal));
+      .hover((s) => s.bg(hoverBg)).tooltip(label).accessibility_label(label).on_click(onClick).child(icon(glyph, 16, C.mainInk));
     // Both buttons take equal width; the plus and the text sit centred as one group with the same left and
     // right padding. The row lines up with the heading's left edge and the right icon's edge.
     const action = (id, label, onClick) => h_flex().flex_1().min_w(0)
-      .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.charcoal).text_color(C.card)
-        .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.charcoalRaised)).accessibility_label(label)
+      .child(h_flex().id(id).flex_1().min_w(0).h(36).px(6).gap(5).items_center().justify_center().rounded_full().bg(C.chrome).text_color(C.onChrome)
+        .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.bg(C.chromeRaised)).accessibility_label(label)
         .on_mouse_down("left", stop).on_click(onClick)
-        .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.card)))
+        .child(h_flex().flex_none().ml(1).child(icon("plus-tight", 11, C.onChrome)))
         .child(div().flex_none().child(label)));
-    return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.lime).text_color(C.charcoal)
+    // The detail line is quieter; 1.1.1's 75% fade where that reads, else a mixed ink that still reaches 4.5:1.
+    const quietDetail = originalLook() ? div().min_w(0).truncate().text_size(12).opacity(0.75) : div().min_w(0).truncate().text_size(12).text_color(quietInkOn(C.main));
+    return v_flex().flex_none().mx(4).mb(4).p(8).gap(10).rounded(22).bg(C.main).text_color(C.mainInk)
       .on_mouse_down("left", stop)
       .child(h_flex().pt(6).gap(6).items_start()
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(div().min_w(0).truncate().text_size(14.5).font_semibold().child(text))
-          .child(div().min_w(0).truncate().text_size(12).opacity(0.75).child(detail)))
+          .child(quietDetail.child(detail)))
         .child(iconButton("settings", "Settings", "gear", () => run("app.settings")))
         .child(iconButton("setup", "Setup", "setup", openSetup)))
       .child(h_flex().flex_none().gap(8).items_center()
@@ -200,6 +219,8 @@ export class Sidebar {
   }
 
   render(cx) {
+    applyLook(); // the palette reads dark_pages and the own colours now
+    const dark = darkPages();
     const rows = crewRows();
     const shown = withoutLead(rows, coordinator()?.address);
     const summary = spaceCounts(shown);
@@ -216,9 +237,17 @@ export class Sidebar {
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
     return v_flex().size_full().min_h(0)
-      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(10).items_center()
+      .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
-        .child(div().text_size(18).font_semibold().text_color(C.card).child("meoworc.")))
+        .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))
+        .child(h_flex().id("look-colours").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Colours").tooltip("Colours")
+          .on_mouse_down("left", stop).on_click(() => this.openColours()).child(icon("palette", 16, C.onChrome)))
+        .child(h_flex().id("look-dark").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
+          .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)
+          .on_click((_e, cx) => this.toggleDark(cx)).child(icon(dark ? "sun" : "moon", 16, C.onChrome))))
+      .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(inkOnChrome(C.main)).child(this.lookError)))
       .child(v_flex().flex_none().px(4).gap(2)
         .child(this.lead(rows))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))

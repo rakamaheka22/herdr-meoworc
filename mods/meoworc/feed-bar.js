@@ -22,7 +22,7 @@ export function feedBar({ feed, filters, chosen, choose, before }) {
       .when(Boolean(before), (el) => el.child(before ?? div()))
       .children(Object.entries(filters).map(([key, label]) => filterPill(`filter-${key}`, label, count(lists?.[key]), key === chosen, (_e, cx) => choose(key, cx))))
       .child(feedAge(part + age, loading, (_e, cx) => feed.refresh(cx))))
-    .when(Boolean(problem), (el) => el.child(h_flex().px(16).py(10).rounded(22).bg(C.lime).text_size(13).child(div().min_w(0).child(problem ?? ""))));
+    .when(Boolean(problem), (el) => el.child(h_flex().px(16).py(10).rounded(22).bg(C.main).text_color(C.mainInk).text_size(13).child(div().min_w(0).child(problem ?? ""))));
 }
 
 /** Whether a list is still on its way, or will be in a moment. */

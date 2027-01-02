@@ -166,9 +166,9 @@ export class WorkerPanel {
     const key = this.session(), said = conversation(this.said, key);
     if (!said) return [key ? waitingPart() : div().text_color(C.label).child(this.silence())];
     if (said.problem || !said.messages.length) return [div().text_color(C.label).child(said.problem ?? "Nothing was said yet.")];
-    return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.lime : C.soft)
-      .child(div().text_size(11.5).text_color(m.who === "you" ? C.charcoal : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))
-      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000)));
+    return said.messages.toReversed().map((m, i) => v_flex().flex_none().gap(3).px(12).py(9).rounded(14).bg(m.who === "you" ? C.main : C.soft).text_color(m.who === "you" ? C.mainInk : C.charcoal)
+      .child(div().text_size(11.5).text_color(m.who === "you" ? C.mainInk : C.label).child([m.who === "you" ? "You" : row.name, ago(m.at, now), m.cut && "shortened"].filter(Boolean).join(" · ")))
+      .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000, { ink: m.who === "you" ? C.mainInk : C.charcoal })));
   }
 
   render({ openTerminal, openNote, close }, cx) {
@@ -177,7 +177,7 @@ export class WorkerPanel {
     const usage = this.usage.state.lists?.usage, used = usage && !row.machine ? workerLine(usage.data, usage.models, row.address, liveAgents()) : null;
     const branch = git && [git.branch, git.ahead ? `${git.ahead} ahead` : "", git.behind ? `${git.behind} behind` : "", git.ahead === null ? "not pushed yet" : ""].filter(Boolean).join(" · ");
     const id = session?.slice(session.indexOf(":") + 1);
-    const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.lime : C.soft).text_size(12).font_medium().cursor_pointer()
+    const choice = (to, label) => h_flex().id(`to-${to}`).h(26).px(12).items_center().rounded_full().bg(this.to === to ? C.main : C.soft).text_color(this.to === to ? C.mainInk : C.charcoal).text_size(12).font_medium().cursor_pointer()
       .accessibility_label(`Write to ${label}`).on_click((_e, cx) => this.address(to, cx)).child(label);
     return v_flex().w(360).flex_none().min_h(0).p(16).gap(12).rounded(22).bg(C.card)
       .child(h_flex().flex_none().gap(12).items_center().child(face(row.address, row, 48, { name: row.name }))

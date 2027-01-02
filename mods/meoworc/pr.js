@@ -18,8 +18,9 @@ import { Hold } from "./watch.js";
 const FILTERS = { review: "To review", mine: "Mine", drafts: "Drafts" };
 const NONE = { review: "Nobody waits for your review.", mine: "You have no open pull requests.", drafts: "You have no drafts." };
 const TAG = {
-  changes: ["Changes requested", C.lime], failing: ["Checks fail", C.lime], conflict: ["Conflicts", C.lime],
-  approved: ["Approved", C.lavender], waiting: ["Waits for review", C.soft], open: ["Open", C.soft],
+  get changes() { return ["Changes requested", C.main]; }, get failing() { return ["Checks fail", C.main]; },
+  get conflict() { return ["Conflicts", C.main]; }, get approved() { return ["Approved", C.second]; },
+  get waiting() { return ["Waits for review", C.soft]; }, get open() { return ["Open", C.soft]; },
 };
 
 const badgeOf = (item) => (item.draft ? ["Draft", C.soft] : TAG[item.state]);
@@ -60,7 +61,7 @@ export class PullsPage extends Sized {
           .child(h_flex().flex_wrap().gap(6).items_center().child(tag(label, color)).children((more?.labels ?? []).map((l) => tag(l, C.soft))))
           .child(link(`${item.key}-url`, item.url)),
         factLines([["Author", more?.author || item.author], ["Assignees", more?.assignees.join(", ")], ["Branch", more?.branch && `${more.branch} → ${more.base}`], ["Changes", `+${item.added} -${item.removed}`]]),
-        ...(problem ? [h_flex().flex_none().gap(10).items_center().px(14).py(10).rounded(14).bg(C.lime).child(div().flex_1().min_w(0).child(problem))
+        ...(problem ? [h_flex().flex_none().gap(10).items_center().px(14).py(10).rounded(14).bg(C.main).text_color(C.mainInk).child(div().flex_1().min_w(0).child(problem))
           .child(button("pr-again", "Try again", { onClick: (_e, cx) => this.details.again(item, cx) }))] : []),
         ...(more ? [
           section("Description", more.body.trim() ? prose(`${item.key}-text`, more.body, 20_000) : div().text_color(C.label).child("It has no description.")),

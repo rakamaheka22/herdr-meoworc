@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { C } from "./palette.js";
+import { C, isDark, seriesOn } from "./palette.js";
 import { arrivals } from "./arrivals.js";
 import { agentDot, countBars, pillBar, stripedBars } from "./charts.js";
 import { feedAge, feedBlank } from "./feed-bar.js";
@@ -16,7 +16,7 @@ const RANGES = [["today", "Today"], ["7", "7 days"], ["30", "30 days"]];
 const WIDE = 820, BARS = 150; // px
 const ESTIMATE = "Worked out from public API prices. A subscription is billed differently. It can be a little low, as agents do not record every small call.";
 
-const card = (id, { dark } = {}) => v_flex().id(id).min_w(0).p(14).gap(12).rounded(22).bg(dark ? C.charcoal : C.card).text_color(dark ? C.card : C.charcoal);
+const card = (id, { dark } = {}) => v_flex().id(id).min_w(0).p(14).gap(12).rounded(22).bg(dark ? C.chrome : C.surface).text_color(dark ? C.onChrome : C.ink);
 const small = (text, color = C.label) => div().min_w(0).text_size(12).text_color(color).child(text);
 
 export class StatsPage extends Sized {
@@ -44,7 +44,7 @@ export class StatsPage extends Sized {
         const reset = l.over ? "reset since" : l.resets ? `resets ${moment(l.resets, now)}` : "";
         return v_flex().id(`limit-${i}`).px(6).gap(6).accessibility_label(`${l.name}, ${l.label}: ${l.percent}% used`)
           .child(h_flex().gap(8).items_end().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(`${l.name} · ${l.label}`)).child(div().flex_none().text_size(13).font_semibold().child(`${l.percent}%`)))
-          .child(pillBar(l.percent / 100, l.percent >= 80 ? C.charcoal : C.lavender))
+          .child(pillBar(l.percent / 100, l.percent >= 80 ? C.charcoal : C.second))
           .child(small([reset, `as of ${moment(l.at, now)}`].filter(Boolean).join(" · ")));
       }))
       .child(div().px(6).child(small(s.limits.length ? "What each agent saved last. It is only as new as that." : "No agent has saved a limit here. Claude Code and Codex do when you are signed in with a plan.")));
@@ -54,6 +54,7 @@ export class StatsPage extends Sized {
   work(s) {
     const { tasks } = s, n = tasks.length, sum = (key) => (this.range === "today" ? tasks.slice(-1) : tasks).reduce((all, t) => all + t[key], 0);
     const labels = (tip) => tasks.map((t, i) => ({ below: n > 7 && (n - 1 - i) % 5 ? "" : dayLabel(t.day, n), tip: `${dayLabel(t.day)} · ${tip(t)}` }));
+    const plan = seriesOn(C.second, C.surface), done = seriesOn(C.charcoal, C.surface);
     const key = (color, text) => h_flex().flex_none().gap(6).items_center().child(div().size(9).flex_none().rounded_full().bg(color)).child(small(text));
     const chart = (id, title, glyph, legend, series, tip, none) => card(id).flex_1().child(h_flex().gap(10).items_center().child(div().flex_1().min_w(0).child(cardHeader(title, glyph))).children(legend))
       .child(tasks.some((t) => series.some(([, k]) => t[k] > 0)) ? div().px(6).child(countBars({ id, height: 90, labels: labels(tip), series: series.map(([color, k]) => ({ color, values: tasks.map((t) => t[k]) })) })) : div().px(6).child(small(none)));
@@ -61,16 +62,19 @@ export class StatsPage extends Sized {
     const named = [...(svc.slack !== false ? ["Slack mentions"] : []), ...(svc.jira !== false ? ["Jira news"] : [])];
     const counted = named.length ? `cards, ${named.join(" and ")}` : "cards"; // names only the services that are on
     return [
-      chart("tasks", "To do and done per day", "check", [key(C.lavender, `${sum("plans")} to do`), key(C.charcoal, `${sum("done")} done`)], [[C.lavender, "plans"], [C.charcoal, "done"]], (t) => `${t.plans} to do, ${t.done} done`,
+      chart("tasks", "To do and done per day", "check", [key(plan, `${sum("plans")} to do`), key(done, `${sum("done")} done`)], [[plan, "plans"], [done, "done"]], (t) => `${t.plans} to do, ${t.done} done`,
         "Counts plans that reach your Inbox, and those whose workers report that they are finished."),
-      chart("items", "Inbox per day", "inbox", [key(C.lavender, `${sum("items")} ${sum("items") === 1 ? "item" : "items"}`)], [[C.lavender, "items"]], (t) => `${t.items} ${t.items === 1 ? "item" : "items"}`,
+      chart("items", "Inbox per day", "inbox", [key(plan, `${sum("items")} ${sum("items") === 1 ? "item" : "items"}`)], [[plan, "items"]], (t) => `${t.items} ${t.items === 1 ? "item" : "items"}`,
         `Counts ${counted} on the day they reach your Inbox.`),
     ];
   }
 
   agent(a) {
+    // Light pages keep 1.1.1's dark circle; dark pages give it the bars' raised dark surface, so the dot keeps
+    // the chart's exact colour in both.
+    const ring = isDark() ? C.soft : C.charcoal;
     const box = card(`agent-${a.agent}`).flex_1().child(h_flex().gap(10).items_center()
-      .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(C.charcoal).child(agentDot(a.agent)))
+      .child(h_flex().size(32).flex_none().items_center().justify_center().rounded_full().bg(ring).child(agentDot(a.agent)))
       .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(a.name)));
     if (a.state !== "ok" && !a.kept) return box.child(div().px(6).child(small(a.state === "none" ? "No usage records on this computer." : "Its records could not be read.")));
     const [price, est] = amount(a).split(/ (?=est\.$)/), notes = [
@@ -90,7 +94,7 @@ export class StatsPage extends Sized {
       v_flex().id(`${id}-${i}`).px(6).py(5).gap(5).rounded(12).tooltip(r.tip ?? r.name).accessibility_label(`${i + 1}. ${r.name}: ${r.big}, ${r.words}`)
         .when(Boolean(r.onClick), (el) => el.cursor_pointer().hover((s) => s.bg(C.soft)).on_click(r.onClick ?? (() => {})))
         .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(r.name)).child(div().flex_none().text_size(13).font_semibold().child(r.big)))
-        .child(div().h(4).w_full().rounded_full().bg(C.soft).child(div().h(4).min_w(4).w(`${Math.round((r.value / most) * 100)}%`).rounded_full().bg(i === 0 ? C.charcoal : C.lavender)))
+        .child(div().h(4).w_full().rounded_full().bg(C.soft).child(div().h(4).min_w(4).w(`${Math.round((r.value / most) * 100)}%`).rounded_full().bg(seriesOn(i === 0 ? C.charcoal : C.second, C.soft))))
         .child(div().truncate().text_size(11.5).text_color(C.label).child(r.words))))))
       .when(!rows.length, (el) => el.child(div().px(6).child(small(none))));
   }
@@ -134,7 +138,7 @@ export class StatsPage extends Sized {
       .child(h_flex().flex_none().flex_wrap().gap(6).items_center()
         .children(RANGES.map(([key, label]) => filterPill(`range-${key}`, label, null, key === this.range, (_e, cx) => { this.range = key; cx.notify(); })))
         .child(feedAge(state.loading ? "Loading…" : state.asOf?.usage ? `as of ${clock(state.asOf.usage)}` : "", state.loading, (_e, cx) => this.feed.refresh(cx))))
-      .children(says.map((text, i) => h_flex().id(`says-${i}`).flex_none().px(16).py(10).rounded(22).bg(i === 0 && state.problem ? C.lime : C.card).text_size(13).child(div().min_w(0).child(text))))
+      .children(says.map((text, i) => h_flex().id(`says-${i}`).flex_none().px(16).py(10).rounded(22).bg(i === 0 && state.problem ? C.main : C.card).text_color(i === 0 && state.problem ? C.mainInk : C.charcoal).text_size(13).child(div().min_w(0).child(text))))
       .child(!s ? feedBlank(state, "usage", "") : s.agents.some((a) => a.state !== "none" || a.kept) ? this.body(s, now)
         : empty("No usage records yet", "OpenCode, Codex and Claude Code keep them on this computer once you use one."));
   }

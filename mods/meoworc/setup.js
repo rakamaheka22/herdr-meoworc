@@ -511,10 +511,10 @@ export class Setup {
   }
 
   choice(id, text, sub, on, onClick) {
-    return h_flex().id(id).flex_none().h(40).px(12).gap(10).items_center().rounded(14).bg(on ? C.lime : C.soft).cursor_pointer()
+    return h_flex().id(id).flex_none().h(40).px(12).gap(10).items_center().rounded(14).bg(on ? C.main : C.soft).text_color(on ? C.mainInk : C.charcoal).cursor_pointer()
       .accessibility_label(`${text}${on ? ", chosen" : ""}`).on_click(onClick)
       .child(div().flex_none().text_size(13.5).font_medium().child(text))
-      .when(Boolean(sub), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.charcoal : C.label).child(sub)));
+      .when(Boolean(sub), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? C.mainInk : C.label).child(sub)));
   }
 
   link(id, text, url) {
@@ -591,7 +591,7 @@ export class Setup {
   switchRow(service) {
     const state = this.serviceState(service), locked = this.finishing();
     const seg = (text, on, value) => {
-      const el = h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.lime : C.card)
+      const el = h_flex().id(`${service}-${text.toLowerCase()}`).h(28).px(12).items_center().rounded_full().bg(on ? C.main : C.card).text_color(on ? C.mainInk : C.charcoal)
         .text_size(13).font_medium().accessibility_label(text).child(text);
       return locked ? el.opacity(0.45) : el.cursor_pointer().on_click((_e, cx) => this.choose(service, value, cx));
     };
@@ -730,7 +730,7 @@ export class Setup {
         .child(h_flex().flex_none().gap(8)
           .when(this.step > 0, (el) => el.child(pill("setup-back", "Back", { bg: C.soft, fg: C.charcoal, onClick: (_e, cx) => { this.step -= 1; this.error = ""; cx.notify(); } })))
           .child(pill("setup-next", last ? (this.state.activity === "finish" ? "Finishing…" : "Finish") : "Next", {
-            bg: C.charcoal, fg: C.card, hover: C.charcoalRaised,
+            bg: C.charcoal, fg: C.card, hover: C.primaryHover,
             onClick: (_e, cx) => { if (last) cx.spawn(async (cx) => this.finish(cx)); else { this.step += 1; this.error = ""; cx.notify(); } },
           }))));
   }

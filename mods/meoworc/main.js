@@ -16,12 +16,15 @@ import { Setup } from "./setup.js";
 import { Sidebar } from "./sidebar.js";
 import { StatsPage } from "./stats.js";
 import { TopBar } from "./topbar.js";
+import { Colours } from "./colours.js";
+import { applyLook } from "./look.js";
 
 // Each block of the layout shows one part of this mod.
 const PARTS = {
   sidebar: Sidebar, topbar: TopBar, pane: PaneHeader, termhead: TerminalHead,
   agents: AgentsCard, sprint: SprintCard, todo: TodoCard, pulls: MyPullsCard, activity: ActivityCard,
   inbox: InboxPage, pr: PullsPage, issue: IssuesPage, kanban: KanbanPage, stats: StatsPage, setup: Setup, preview: Preview,
+  colours: Colours,
 };
 
 export default class Meoworc extends View {
@@ -37,6 +40,7 @@ export default class Meoworc extends View {
   async close() { await Promise.all(this.parts.map((p) => p.close?.())); }
 
   render(cx) {
+    applyLook(); // dark pages and the own colours, read now for every part
     if (this.parts.length === 1) return this.parts[0].render(cx);
     return v_flex().size_full().children(this.parts.map((p) => p.render(cx)));
   }

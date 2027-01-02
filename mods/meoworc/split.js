@@ -1,7 +1,7 @@
 // A list of short cards beside the one that is open. Pages give the rows and draw the detail.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { C } from "./palette.js";
+import { C, originalLook } from "./palette.js";
 import { button, canOpen, lined, linkBadge, openLink, tag } from "./ui.js";
 
 export const WIDE = 760; // px, below which the list and the detail take turns
@@ -19,13 +19,13 @@ export function turn(box, choice, change) {
 
 /** One short card. `tags`: [[label, color]]. */
 export const row = ({ id, title, facts, tags = [], age, on, onClick }) =>
-  v_flex().id(id).flex_none().p(10).gap(5).rounded(14).cursor_pointer().bg(on ? C.lime : C.card).hover((s) => s.bg(on ? C.lime : C.soft))
+  v_flex().id(id).flex_none().p(10).gap(5).rounded(14).cursor_pointer().bg(on ? C.main : C.card).text_color(on ? C.mainInk : C.charcoal).hover((s) => s.bg(on ? C.main : C.soft))
     .accessibility_label([...tags.map(([label]) => label), title, facts].filter(Boolean).join(", "))
     .when(typeof onClick === "function", (el) => el.on_click(onClick))
-    .when(tags.length > 0 || Boolean(age), (el) => el.child(h_flex().gap(6).items_center().children(tags.map(([label, color]) => tag(label, on && color === C.lime ? C.card : color)))
-      .child(div().flex_1()).child(small(age ?? "", on ? C.charcoal : C.label).flex_none())))
+    .when(tags.length > 0 || Boolean(age), (el) => el.child(h_flex().gap(6).items_center().children(tags.map(([label, color]) => tag(label, on && color === C.main ? C.card : color)))
+      .child(div().flex_1()).child(small(age ?? "", on ? C.mainInk : C.label).flex_none())))
     .child(div().text_size(13.5).font_semibold().child(title))
-    .when(Boolean(facts), (el) => el.child(small(facts ?? "", on ? C.charcoal : C.label)));
+    .when(Boolean(facts), (el) => el.child(small(facts ?? "", on ? C.mainInk : C.label)));
 
 /** A part of a detail under its own small title. */
 export const section = (title, ...parts) => v_flex().flex_none().gap(6).child(div().text_size(11.5).font_semibold().text_color(C.label).child(title)).children(parts);
@@ -36,8 +36,13 @@ export const factLines = (list) => v_flex().flex_none().gap(5).children(list.fil
 
 /** An address, to press where links may lead there. */
 export const link = (id, url, label = url.replace(/^https:\/\//, "")) => (canOpen(url) ? open(id, url, label) : div().text_size(12.5).text_color(C.label).child(url));
-const open = (id, url, label) => h_flex().id(id).min_w(0).cursor_pointer().hover((s) => s.opacity(0.7))
-  .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(linkBadge(label));
+// 1.1.1 dims the link to 70% on hover; that drops it below 4.5:1, so elsewhere the badge takes the card colour instead.
+const open = (id, url, label) => {
+  const hovered = originalLook() ? null : linkBadge(label).hover((s) => s.bg(C.card));
+  return h_flex().id(id).min_w(0).cursor_pointer()
+    .when(originalLook(), (el) => el.hover((s) => s.opacity(0.7))).when(!originalLook(), (el) => el.hover((s) => s.bg(C.card)))
+    .tooltip(url).accessibility_label(`Open ${label}`).on_click((_e, cx) => openLink(url, cx)).child(hovered ?? linkBadge(label));
+};
 
 /** The detail's card: `body` scrolls, `foot` stays below it. */
 export const detail = ({ id, title, body, foot = [] }) =>
