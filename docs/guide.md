@@ -171,6 +171,59 @@ file pickers, downloads and the browser's own tools are missing: the arrow opens
 
 The preview is adapted from [Over9k](https://github.com/herunan/herdr-over9k) (MIT, see `mods/meoworc/LICENSE-over9k.txt`).
 
+## Git panel (reading)
+
+The round **Git** button beside Changes in the top bar of Work opens the third block of the side panel, 368 px wide
+(the layout allows up to 900 px, and dragging its edge stays free). The panel follows the focused pane's folder; when
+the space holds more than one repository or worktree, a chooser under the repository's name picks the one it reads.
+
+What it shows:
+
+- **Head card:** the repository's name (from the remote's address, else the folder), its folder small below it, the
+  current branch as a badge or "Detached at" a short id, ahead/behind, and when the remote's branch last moved (from the
+  reflog; "Not fetched yet" or "No remote" otherwise). Quiet chips say **Upstream gone**, **Worktree**, **Shallow
+  clone**, **No commits yet**, **Bare**, or that a merge, rebase, cherry-pick or revert is under way.
+- **Tabs with counts:** Graph is on. Branches and Stashes show their counts; their views and the buttons that write
+  (Fetch, Pull, Push, Switch, Stash changes, Pop) come in the next step. Nothing in the panel writes today.
+- **Graph:** commits newest first, 40 at a time with **Show more commits**. Lanes are drawn with straight lines and
+  merge curves; the graph has a ring at HEAD and a dashed line to the first row, **Uncommitted changes · N** (with a
+  button to the Changes panel; commits are still made there). Branch, remote and tag labels sit on their commits; the
+  title, the author's initials (their name in the tooltip) and the age follow. Long titles truncate; lanes are capped
+  at five so titles always keep their room, and the tooltip says when more lanes exist.
+- **Detail card:** under the graph, its top edge drags to change its height. It shows the commit's full message, short
+  id with **Copy**, author, date and parents, or for the uncommitted row the Staged and Not staged counts with the
+  button to the Changes panel; below, the changed files: letter (with the word as tooltip and for screen readers),
+  name, folder quieter, added and removed lines and their totals, and renamed-from for a rename. Staged and Not
+  staged are grouped. The first 200 files are listed.
+- **A file's changes:** Back, previous and next file, the file's name and totals, its kind in words (Added, Modified,
+  Deleted, Renamed, binary, empty, mode-only, submodule), hunk headers and old and new line numbers. Added lines have
+  a green ground and a `+`, removed lines a red ground and a `−`, context stays plain: never colour alone. Inside
+  changed line pairs the changed words have a stronger ground and weight. Long lines wrap; **Scroll lines** switches
+  to one line per row with sideways scrolling. **Widen** makes the panel about 760 px and **Narrow** back to 368.
+  Large diffs show the first 300 rows with **Show more lines**, in a virtual list that only lays out the rows on
+  screen. Keyboard: arrows move or step files, Enter opens, Escape goes back.
+- **Empty, odd and broken cases:** no repository, an empty repository, detached HEAD, no remote, upstream gone, bare
+  repositories, worktrees, shallow clones, merge or rebase under way, submodules, and names with spaces, quotes,
+  non-Latin letters or line breaks all read and say what they are. Git not installed, a missing folder, an
+  unreachable space machine, an old git and a folder git does not trust ("dubious ownership") each give one sentence
+  and, under **Details**, git's own words with any sign-in in an address removed. Meoworc never adds a safe-folder
+  exception.
+- **Calm:** nothing is read while the panel is hidden, the window is inactive, or during `herdr-app check`. The shown
+  folder is followed with `watchFolder` and a slow poll (8 seconds; 30 seconds after a failure), one scan at a time.
+  The home folder and another machine's folder are not watched here; they poll.
+
+What reading does, and never does: every git call goes through `exec` with an argument list, on the space's own
+machine, with `--no-optional-locks`, `core.fsmonitor=false`, `core.quotePath=false` and, for diffs, `--no-ext-diff`
+and `--no-textconv`; paths always come after `--` as literal pathspecs, so a name is never read as an option, and
+records are NUL-separated. Reading never changes the repository, runs no script of it and asks for no sign-in. When
+the writing buttons arrive in the next step, switch, pull, push and stash will run your own git hooks as in the
+terminal; nothing does today.
+
+Sizes, measured on a made-up repository with 20,001 commits and 201 branches and a 20,000-line diff: a whole panel
+scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15 seconds; a page
+of 40 commits about 0.08 seconds; reading the 20,000-line diff through git and parsing it about 0.03 seconds, and the
+20,001 diff rows about 0.3 ms.
+
 ## Statistics: tokens and cost
 
 The numbers come from what OpenCode, Codex and Claude Code record on this computer. Nothing is fetched or sent.
