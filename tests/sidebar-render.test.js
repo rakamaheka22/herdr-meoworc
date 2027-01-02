@@ -121,6 +121,7 @@ export const hc = () => Promise.resolve({ code: 1, stdout: "" });
 `);
 
 const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
+const { face } = await import(pathToFileURL(join(temp, "mods/meoworc/avatar.js")));
 const { faceOf } = await import(pathToFileURL(join(temp, "mods/meoworc/names.js")));
 const { setShared, shared } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
@@ -248,6 +249,11 @@ test("a folded space stays folded after a restart, gone ids are cleaned, and an 
   const side2 = new Sidebar(w.ctx.cx);
   tree = draw(side2, w.ctx);
   assert.deepEqual(shared("meoworc.folded"), ["s1"], "a moment's absence keeps the fold");
+  await press(byId(tree, "space-fold-s2"), w.ctx); // toggle another space while s1 is inside its grace
+  assert.deepEqual(shared("meoworc.folded"), ["s1", "s2"], "toggling another space keeps an id inside the grace");
+  await press(byId(draw(side2, w.ctx), "space-fold-s2"), w.ctx);
+  assert.deepEqual(shared("meoworc.folded"), ["s1"]);
+  tree = draw(side2, w.ctx);
   side2.missingSince = { s1: Date.now() - 5000 };
   tree = draw(side2, w.ctx);
   assert.deepEqual(ids(tree).filter((id) => id.startsWith("tab-")), ["tab-t3"]);
@@ -348,6 +354,7 @@ test("the footer heading does not run under its two icons, also with a long head
   const walkT = (n) => { if (!n || typeof n === "string") return; if (n.text === "12 agents need you") textBox = n; for (const k of n.kids ?? []) walkT(k); };
   walkT(tree);
   assert.ok(textBox && "truncate" in textBox.attrs, "the heading text truncates instead of running under the icons");
+  assert.ok("min_w" in textBox.attrs && !("flex_none" in textBox.attrs), "it shrinks instead of running under the icons");
   const parent = (node, target) => { let found = null; const walkP = (n, p) => { if (!n || typeof n === "string") return; if (n.elId === target) found = p; for (const k of n.kids ?? []) walkP(k, n); }; walkP(node, null); return found; };
   assert.ok(textBox, "heading is drawn");
 });
@@ -384,15 +391,42 @@ test("worker faces are their 1.1.0 photo over a drawn initial, C.A.T keeps its p
   const paths = findImg(tree, []);
   assert.ok(paths.some((p) => p.endsWith("/cat.jpg")), "C.A.T still has its picture");
   assert.ok(text(coord).startsWith("C"), "C.A.T's initial stands in behind its picture");
-  let fallbackLabel = false; walk(coord, (n) => { if (n.labels?.includes("C")) fallbackLabel = true; });
+  let fallbackLabel = false; walk(coord, (n) => { if (n.labels?.includes("C.A.T")) fallbackLabel = true; });
   assert.ok(fallbackLabel, "the stand-in is named for screen readers");
   // A picture change (start, a new worker) starts a short redraw burst; the same pictures do not.
   assert.ok(w.sidebar.photos.seen?.includes("logo"), "the pictures shown are tracked");
   const before = w.sidebar.photos.seen;
   draw(w.sidebar, w.ctx);
   assert.equal(w.sidebar.photos.seen, before);
-  w.state.spaces = [...w.state.spaces, { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] }];
-  w.state.panes = [...w.state.panes, pane("t3", "Docs")];
+  // A status or name change keeps the same photos: no new burst.
+  w.state.spaces[0].tabs[0].status = "blocked";
+  w.state.spaces[0].tabs[0].name = "renamed worker";
+  w.state.panes[0].name = "renamed worker";
   draw(w.sidebar, w.ctx);
-  assert.notEqual(w.sidebar.photos.seen, before, "a new worker changes the pictures and starts redraws");
+  assert.equal(w.sidebar.photos.seen, before, "status and name changes start no burst");
+  const shown = new Set(["term-t1", "term-t2"].map((a) => faceOf(a, undefined)));
+  let addr = null; for (let n = 4; n < 60; n++) if (!shown.has(faceOf(`t${n}`, undefined))) { addr = `t${n}`; break; }
+  w.state.spaces = [...w.state.spaces, { id: "s2", name: "api", active: false, machine: null, tabs: [tab("t3", "Docs")] }];
+  w.state.panes = [...w.state.panes, { ...pane("t3", "Docs"), terminal: addr }];
+  draw(w.sidebar, w.ctx);
+  assert.notEqual(w.sidebar.photos.seen, before, "a new photo changes the pictures and starts redraws");
+});
+
+test("C.A.T's face is labelled C.A.T and keeps its 1.1.0 program badge when there is a program", () => {
+  const w = world({ shared: { "meoworc.harness": { folder: "/notes", coordinator: "t1" } } });
+  w.state.agents = [{ address: "t1", program: { name: "claude", icon: "icons/agents.svg", tint: true } }];
+  const program = { name: "claude", icon: "icons/agents.svg", tint: true };
+  const tree = face("t1", program, 40);
+  let label = false, arrow = false, badge = false;
+  walk(tree, (n) => {
+    if (n.labels?.includes("C.A.T")) label = true;
+    if (n.tag === "img" && n.attrs?.path?.endsWith("/cat.jpg")) arrow = true;
+    if (n.tag === "svg" && n.attrs?.path?.endsWith("/agents.svg")) badge = true;
+  });
+  assert.ok(label, "screen readers get C.A.T");
+  assert.ok(arrow, "C.A.T's picture is there");
+  assert.ok(badge, "the program badge comes back");
+  const small = face("t1", program, 26);
+  let smallBadge = false; walk(small, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/agents.svg")) smallBadge = true; });
+  assert.equal(smallBadge, false, "no badge where there is no room");
 });

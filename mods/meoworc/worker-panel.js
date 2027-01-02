@@ -2,8 +2,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, readTextFile, window } from "herdr";
 import { C } from "./palette.js";
-import { face } from "./avatar.js";
-import { Redraws } from "./photos.js";
+import { face, photoOf } from "./avatar.js";
+import { photoSignature, Redraws } from "./photos.js";
 import { crewRows } from "./crew.js";
 import { harness } from "./harness.js";
 import { ask } from "./coordinator.js";
@@ -173,7 +173,7 @@ export class WorkerPanel {
 
   render({ openTerminal, openNote, close }, cx) {
     const { row, git, place } = this, off = this.off(), { sending, result } = this.letters.of(this.letter()), now = Date.now(), session = this.session();
-    this.photos.changed(row?.address ?? "none", cx);
+    this.photos.changed(photoSignature([photoOf(row?.address)]), cx, !checking());
     const usage = this.usage.state.lists?.usage, used = usage && !row.machine ? workerLine(usage.data, usage.models, row.address, liveAgents()) : null;
     const branch = git && [git.branch, git.ahead ? `${git.ahead} ahead` : "", git.behind ? `${git.behind} behind` : "", git.ahead === null ? "not pushed yet" : ""].filter(Boolean).join(" · ");
     const id = session?.slice(session.indexOf(":") + 1);
