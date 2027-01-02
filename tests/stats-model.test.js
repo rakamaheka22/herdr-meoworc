@@ -101,9 +101,17 @@ test("10 000 rows are quick", () => {
   const rows = Array.from({ length: 10_000 }, (_x, i) => row({ session: `s${i % 900}`, input: i, day: `2026-12-${String(1 + (i % 30)).padStart(2, "0")}` }));
   const d = data(rows, { sessions: Object.fromEntries(Array.from({ length: 900 }, (_x, i) => [`codex:s${i}`, { title: `t${i}`, parent: i % 3 ? `s${i - 1}` : null }])) });
   const live = Array.from({ length: 20 }, (_x, i) => ({ agent: "codex", cwd: "/code/web", title: `t${i}`, name: "n" }));
-  // The best of five: other tests run at the same time, and make single runs look slow.
-  const best = Math.min(...Array.from({ length: 5 }, () => { const start = process.cpuUsage(); sum(d, { range: "30", live }); const used = process.cpuUsage(start); return (used.user + used.system) / 1000; }));
-  assert.ok(best < 50, `${best} ms`);
+  // On Windows process.cpuUsage() comes from GetProcessTimes (libuv's uv_getrusage), whose clock counts in
+  // steps of about 15.6 ms: one run of sum() is shorter than a step and a single delta is off by steps
+  // (47, 63 ms...), not by the work it did. One run also pays for warming up. So warm up once, then time a
+  // batch of runs together and divide: the step error is spread over the whole batch.
+  sum(d, { range: "30", live });
+  const RUNS = 20;
+  const start = process.cpuUsage();
+  for (let i = 0; i < RUNS; i++) sum(d, { range: "30", live });
+  const used = process.cpuUsage(start);
+  const each = (used.user + used.system) / 1000 / RUNS;
+  assert.ok(each < 50, `${each.toFixed(1)} ms per run`);
 });
 test("bars: parts add up, small amounts can be seen, nothing gives nothing", () => {
   const day = (byAgent) => ({ day: TODAY, byAgent, dollars: Object.values(byAgent).reduce((a, b) => a + b, 0) });

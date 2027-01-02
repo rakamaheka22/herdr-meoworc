@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, openOverlay, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { checking, openOverlay, run, setShared, settings, shared, spaces, window } from "herdr";
 import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
 import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
@@ -17,6 +17,7 @@ import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
 import { coordinatorPicture, face, photoOf } from "./avatar.js";
+import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT, APPEARANCE_WIDTH, APPEARANCE_SAFE_WIDTH, windowWidthNow } from "./appearance.js";
 import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
@@ -78,9 +79,17 @@ export class Sidebar {
     cx.notify();
   }
 
-  /** Opens the Colours dialog (part "colours" of this mod). */
-  openColours() {
-    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+  /** Opens the Appearance dialog (part "appearance" of this mod): Colours and Sounds. It takes the size its rows
+   *  need; in a smaller window it shrinks to fit (the body scrolls, the buttons stay below) and is never wider
+   *  than the window less the 20 px margin. Sizes come in zoomed px as topbar.resized reads them: divided by
+   *  settings().zoom. The height is the sidebar's own (the window's less the padding); the width is the top
+   *  bar's, shared through the appearance module. When either is unknown, a safe smaller size is used. */
+  openAppearance() {
+    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
+    const fit = (want, room, least) => (room > 0 ? Math.max(Math.min(least, room), Math.min(want, room)) : want);
+    const height = this.height ? fit(APPEARANCE_HEIGHT, this.height / zoom - 20, 260) : APPEARANCE_SAFE_HEIGHT;
+    const width = windowWidthNow() ? fit(APPEARANCE_WIDTH, windowWidthNow() / zoom - 20, 340) : APPEARANCE_SAFE_WIDTH;
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width, height, props: { part: "appearance" } });
   }
 
   /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */
@@ -92,13 +101,8 @@ export class Sidebar {
     });
   }
 
-  /** Herdr's own way to a space with a folder: its folder picker, then space.new on this computer. Cancel makes nothing. */
-  async newSpace() {
-    let folder = null;
-    try { folder = await pickFolder({ prompt: "Use this folder" }); } catch { folder = null; }
-    if (!folder) return;
-    run("space.new", { folder, machine: "" });
-  }
+  /** Herdr's own New space (and cmd-n): just run("space.new"), with no folder picker of ours. */
+  newSpace() { run("space.new"); }
 
   row(r, summary, folded) {
     if (r.kind === "machine") {
@@ -115,19 +119,22 @@ export class Sidebar {
       const label = shut
         ? `Space ${r.name}, folded, ${count}${sum.needs ? ", needs you" : ""}${sum.open ? ", open inside" : ""}. Open it.`
         : `Space ${r.name}. Fold it.`;
-      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(12).pt(10).pb(4).cursor_pointer()
+      // Name first (lined up with the workers' photos below), the folded marks after it, and the - / + button
+      // last at the right edge of every heading; a long name truncates instead of pushing the button out.
+      const fold = h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
+        .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
+        .on_click((_e, cx) => this.toggleSpace(r.id, cx))
+        .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-"));
+      return h_flex().id(`space-${r.id}`).flex_none().items_center().gap(6).px(8).pt(10).pb(4).cursor_pointer()
         .accessibility_label(label).on_click((_e, cx) => this.toggleSpace(r.id, cx))
         .on_mouse_down("right", menu("space", { id: r.id }))
-        .child(h_flex().id(`space-fold-${r.id}`).size(24).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
-          .hover((s) => s.bg(C.chromeRaised)).accessibility_label(shut ? `Open space ${r.name}` : `Fold space ${r.name}`)
-          .on_click((_e, cx) => this.toggleSpace(r.id, cx))
-          .child(div().text_size(15).font_semibold().text_color(C.onChrome).child(shut ? "+" : "-")))
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(C.chromeMuted).child(r.name))
         .when(shut, (el) => el
           .child(div().id(`space-count-${r.id}`).flex_none().px(6).h(16).items_center().justify_center().rounded_full().bg(C.chromeRaised)
             .text_size(10.5).font_semibold().text_color(C.chromeIdle).child(String(sum.workers)))
           .when(sum.needs, (el) => el.child(div().id(`space-needs-${r.id}`).size(8).flex_none().rounded_full().bg(seriesOn(C.main, C.chrome)).accessibility_label("Needs you")))
-          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))));
+          .when(sum.open, (el) => el.child(div().id(`space-open-${r.id}`).size(8).flex_none().rounded_full().bg(C.onChrome).accessibility_label("Open tab inside"))))
+        .child(fold);
     }
     const tab = r.kind === "tab";
     const shown = tab && r.active && page() === "work";
@@ -215,7 +222,7 @@ export class Sidebar {
         .child(iconButton("setup", "Setup", "setup", openSetup)))
       .child(h_flex().flex_none().gap(8).items_center()
         .child(action("new-worker", "New worker", newWorker))
-        .child(action("new-space", "New space", (_e, cx) => cx.spawn(async () => this.newSpace()))));
+        .child(action("new-space", "New space", () => this.newSpace())));
   }
 
   render(cx) {
@@ -236,13 +243,13 @@ export class Sidebar {
       inbox: inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).length,
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
-    return v_flex().size_full().min_h(0)
+    return v_flex().id("sidebar-root").size_full().min_h(0).on_size_change(({ height }) => { this.height = height; })
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
         .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))
-        .child(h_flex().id("look-colours").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Colours").tooltip("Colours")
-          .on_mouse_down("left", stop).on_click(() => this.openColours()).child(icon("palette", 16, C.onChrome)))
+        .child(h_flex().id("look-appearance").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Appearance").tooltip("Appearance")
+          .on_mouse_down("left", stop).on_click(() => this.openAppearance()).child(icon("palette", 16, C.onChrome)))
         .child(h_flex().id("look-dark").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
           .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
           .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)

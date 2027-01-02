@@ -2,6 +2,24 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.0] - 2027-01-02
+
+### Added
+
+- Appearance: the Colours dialog becomes **Appearance**, with Colours (Main, Second and a third own colour **Links** for link buttons and badges: link badges, Setup's links and the example in the dialog) and **Sounds**. Links has six swatches, a hex box, a link in the example and Back to the original (`#6B4FD8` light, `#C9C4FF` dark); its badge background is derived from it, and where it would read under 4.5:1 it is drawn lighter or darker keeping its hue, saving what was typed. Links inside messages keep the original colour; old saved colours without a link stay valid. The dialog takes the size its rows need, shrinks to fit a smaller window and the zoom (never wider than the window less a margin) and scrolls its body with the buttons below.
+- Sounds: Herdr's own attention sounds for **Needs you** and **Done** (`sounds.blocked` and `sounds.done` in settings.json; a setting of all of Herdr), set from Appearance. Choose file… takes one MP3 (checked from its start and the frames that follow: ID3v1/APEv2 tags and zero padding at the end are fine; at most 5 MB; nothing leaves the computer); Play plays the chosen file before it is saved, else the one in use. On Save the file is copied to `<app home>/sounds/` as `meoworc-needs-you-<hash>.mp3` / `meoworc-done-<hash>.mp3` and its relative path written with the same careful settings.json edit as dark pages (copy first, setting second, CRLF and BOM kept, never on a file that is not JSON). A failed Save deletes only the copies it made and leaves the old sound working, and sweeps nothing; old `meoworc-…` copies no longer named are swept only after a successful write, from the settings just written, while a hand-written file is never deleted. Original removes only that key; `sounds.enabled` and unknown keys stay; a missing file is said so and Original offered; sounds off points to Herdr's Settings > Alerts; Cancel and a second Save wait while saving; uninstall leaves the sounds and says where.
+
+### Changed
+
+- Board: with Jira off, the Inbox and Pull requests card draws its items as the pages' list rows (kind or status badge and age, title, then source or repo #number · author), each a card with a line against the card behind it and a visible hover; still the five newest, in a list that scrolls inside the card with See more below.
+- Sidebar: a space heading shows its name at the left, lined up with the workers' photos below, and the `-` / `+` button last at the right edge of every heading; a folded space's count and marks stand between them, and a long name truncates instead of pushing the button out.
+
+### Fixed
+
+- Links in messages on dark pages: the layout accent (#6B4FD8) sat on 1.2.0's dark highlight (#2E2B45) at 2.41:1; the highlight behind links in prose is the light #ECE9FD in dark pages too (4.72:1, as in light). Only the prose highlight changes; link badges keep their dark wash.
+- Appearance: the example no longer cut at the normal window size; it stands beside the colours, the dialog takes the height it needs, and its body shows a scrollbar when the window is too small.
+- Sidebar: **New space** starts a space at once as Herdr's own New space and `cmd-n` do, with no folder picker of its own.
+
 ## [1.2.0] - 2027-01-02
 
 ### Added

@@ -25,6 +25,12 @@ const TAG = {
 
 const badgeOf = (item) => (item.draft ? ["Draft", C.soft] : TAG[item.state]);
 
+/** One pull request, as a list row: on the page and on the Board's card (the same drawing, `card` adds its line).
+ *  Its feed already has `state` and `author` (PULLS, readPulls, the same one the page uses). */
+export function pullRow(item, { id = item.key, on = false, now = Date.now(), onClick, card = false } = {}) {
+  return row({ id, title: item.title, on, facts: [`${item.repo} #${item.number}`, item.author].filter(Boolean).join(" · "), tags: [badgeOf(item)], age: ago(item.updated, now), onClick, card });
+}
+
 export class PullsPage extends Sized {
   constructor(cx) {
     super();
@@ -48,8 +54,7 @@ export class PullsPage extends Sized {
   }
 
   row(item, on, now) {
-    return row({ id: item.key, title: item.title, on, facts: [`${item.repo} #${item.number}`, item.author].filter(Boolean).join(" · "), tags: [badgeOf(item)], age: ago(item.updated, now),
-      onClick: (_e, cx) => { this.choices[this.filter].choose(item); this.look(cx); cx.notify(); } });
+    return pullRow(item, { on, now, onClick: (_e, cx) => { this.choices[this.filter].choose(item); this.look(cx); cx.notify(); } });
   }
 
   detail(item, now) {

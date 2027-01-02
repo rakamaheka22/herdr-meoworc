@@ -168,6 +168,19 @@ test("fails clearly without a Herdr folder, and on an unknown option", () => {
   assert.equal(run(herdrHome(), ["--force"]).status, 1);
 });
 
+test("uninstall leaves the sounds chosen in Appearance in the app's folder and says where they are", () => {
+  const home = herdrHome();
+  run(home);
+  mkdirSync(join(home, "sounds"), { recursive: true });
+  const own = join(home, "sounds", "meoworc-needs-you-0123abcd.mp3");
+  writeFileSync(own, "MP3");
+  const r = run(home, ["--uninstall"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(readFileSync(own, "utf8") === "MP3", "the chosen sounds stay, since settings.json still names them");
+  assert.match(r.stdout, /sounds/);
+  assert.match(r.stdout, /settings\.json/);
+});
+
 test("uninstall says that the saved numbers go too", () => {
   const home = herdrHome();
   run(home);

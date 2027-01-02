@@ -122,8 +122,9 @@ export const progressMark = (p, dark = false, ink = null) => {
     .child(div().flex_none().text_size(11).font_semibold().text_color(ink ?? (dark ? C.onChrome : C.charcoal)).child(progressWords(p)));
 };
 
-/** How a link looks: a light badge. */
-export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkBack).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));
+/** How a link looks: a light badge. Its background is the wash of the own link colour; `linkBack` stays the
+ *  original highlight that links inside messages keep. */
+export const linkBadge = (text, size = 12.5) => h_flex().min_w(0).max_w_full().px(8).py(1).rounded(8).bg(C.linkWash).text_size(size).text_color(C.link).child(div().min_w(0).truncate().underline().child(text));
 
 /** An empty page's sentence. */
 export const empty = (title, text) => v_flex().flex_1().items_center().justify_center().gap(6).rounded(22).bg(C.card)

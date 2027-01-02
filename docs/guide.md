@@ -44,7 +44,11 @@ What to expect:
 
 In the Inbox, Pull requests and Issues you choose from a list and read on the right; in a narrow window they take turns. Texts are shown as
 Markdown. HTML in them is turned into Markdown, and pictures become links, because loading one would tell its server that you looked. Only links to GitHub,
-your Jira site and Slack can be pressed. Links are purple on light purple; their colour is the layout's `accent`.
+your Jira site and Slack can be pressed. Links inside messages keep the colour they had in 1.2.0: the layout's
+`accent` (purple) on the light purple highlight (`#ECE9FD`) in light and in dark pages alike (4.72:1; the accent
+cannot change, so the highlight does not go dark with the pages either). An own **Links** colour does not reach
+them; it colours links drawn as buttons and badges: link badges (on pull requests, tickets and details), Setup's
+links and the example in the Appearance dialog.
 
 - **Below an item** is what was said before: the Slack thread, the newest 20 Jira comments, or what that worker reported in the last 7 days. It
   loads when you open the item.
@@ -206,12 +210,37 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
   menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
-- **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime and Second replaces
-  lavender, with six swatches each, a hex box and a live example; Back to the original colours, Cancel and Save.
+- **Appearance** opens the Appearance dialog (palette button beside the sun / moon, which stays the palette icon). It
+  has two parts, **Colours** and **Sounds**; Cancel and Save stay below them. The dialog takes the size its rows
+  need, follows the window and the zoom (never wider than the window less a margin), and its body scrolls when the
+  window is small.
+  - **Colours:** Main replaces lime, Second replaces lavender and Links sets link buttons and badges (link badges,
+    Setup's links and the dialog's example), with six swatches, a hex box and a live example (a button, a tag and a
+    link) beside them; Back to the original colours, Cancel and Save. Links inside messages keep the original colour.
+    The badge background is derived from the link colour; where that colour would read under 4.5:1 it is drawn
+    lighter or darker keeping its hue, and what you typed is saved. Old saved colours without a link keep the
+    original (`#6B4FD8` light, `#C9C4FF` dark).
+  - **Sounds:** two rows, **Needs you** and **Done**, set Herdr's own attention sounds in `settings.json`
+    (`sounds.blocked` and `sounds.done`); Herdr plays them itself, for the whole app and not only this layout. Each
+    row shows the file's name or **Original**, with **Play**, **Choose file…** and **Original** (when an own file is
+    set). Choose file… takes one MP3 from this computer: an MP3, checked from its start and the frames that follow
+    (ID3v1/APEv2 tags and zero padding at the end are fine), at most 5 MB, and nothing leaves the computer. Play
+    plays the file chosen but not yet saved, else the one in use. Nothing changes before Save: Save copies the file
+    into `<app home>/sounds/` as `meoworc-needs-you-<hash>.mp3` or `meoworc-done-<hash>.mp3` (so moving or deleting
+    your own file breaks nothing) and writes the path relative to the app's folder; Copy first, setting second, so a
+    failed Save leaves the old sound working and deletes only the copies it made in that Save. **Original** removes
+    only that key on Save; `sounds.enabled` and unknown keys are never changed, and when sounds are off a line
+    points to Herdr's Settings > Alerts. An old copy of ours that settings no longer names is swept only after a
+    successful write, from the settings just written; a path you wrote by hand is kept and its file is never
+    deleted. A file that is missing is said so in its row and Original is offered. Cancel and a second Save wait
+    while a Save is under way. Uninstalling leaves the sounds in `<app home>/sounds/` and says where, since
+    settings.json still names them.
+    Choosing and copying sounds uses `python3`, which Jira and Slack also need (Meoworc says so on Setup when it
+    is missing).
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
-  folded state is kept across restarts. **New space** (beside **New worker**) opens Herdr's folder picker and starts a space in
-  that folder on this computer; Cancel makes nothing.
+  folded state is kept across restarts. **New space** (beside **New worker**) starts a space the way Herdr's own New
+  space and `cmd-n` do.
 - Activity is hidden when the window is narrow, to leave room for the terminal.
 - Made and tested on macOS. On Linux and Windows the top bar draws the window's minimize, maximize and close buttons.
 

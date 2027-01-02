@@ -9,6 +9,7 @@ import { Cards, harness, setup } from "./harness.js";
 import { startApproved } from "./investigations.js";
 import { tidyPicked } from "./picked.js";
 import { Watch } from "./watch.js";
+import { rememberWindow } from "./appearance.js";
 import { LEAD_TITLE, PAGES } from "./names.js";
 import { face, photoOf } from "./avatar.js";
 import { photoSignature, Redraws } from "./photos.js";
@@ -108,7 +109,7 @@ export class TopBar {
     this.photos.changed(photoSignature([photoOf(terminal)]), cx, !checking());
     const work = page() === "work";
     return h_flex().id("topbar").size_full().pl(lights ? 62 : 8).pr(8).gap(10).items_center().track_focus(this.watch.hold.handle)
-      .on_size_change(({ width }) => this.resized(width))
+      .on_size_change(({ width, height }) => { rememberWindow({ width, height }); this.resized(width); })
       .when(alone, (el) => el.child(this.round("show-sidebar", "Show sidebar", "sidebar", { onClick: () => run("layout.show", { id: "sidebar" }) })))
       .when(Boolean(terminal), (el) => el.child(face(terminal, program, 48, { name: title, agent: program?.name })))
       .child(v_flex().flex_1().min_w(0)

@@ -12,11 +12,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento contrast "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
-for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".json")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".json") || f.endsWith(".py")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
 // Herdr's fs/promises has `exists` (platform.js uses it): give the copied mods a stand-in as the other render tests do.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
-import { access, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+import { access, mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 export const readFile = (...a) => realReadFile(...a);
+export const mkdir = (...a) => realMkdir(...a);
 export const readdir = (...a) => realReaddir(...a);
 export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => realWriteFile(p, ...rest);
@@ -53,6 +54,7 @@ export function __el(tag) {
       if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
       if (p === "on_mouse_down") return (btn, fn) => { t.handlers.mouseDown = fn; return api; };
       if (p === "on_key_down") return (fn) => { t.handlers.keyDown = fn; return api; };
+      if (p === "highlight_range") return (from, to, colour) => { (t.attrs.highlights ??= []).push([from, to, colour]); return api; };
       if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
       if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
       if (p === "text_color") return (v) => { t.attrs.text_color = v; return api; };
@@ -124,6 +126,8 @@ export const keys = () => s.keys ?? {};
 export const setAgentOrder = () => null;
 export const knownAgents = () => Promise.resolve(s.knownAgents ?? []);
 export const pickFolder = () => Promise.resolve(null);
+export const pickFiles = () => Promise.resolve(null);
+export const playSound = () => null;
 export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
 export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
 export const watchFolder = () => new Promise(() => {});
@@ -139,6 +143,7 @@ globalThis.window = { paint_path: (_path, background) => { const el = kit.div();
 const contrastMod = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const { C, DARK_PAGE, ORIGINAL, contrast, fade, originalLook, over, seriesOn, setLook } = contrastMod;
 const { setShared, shared, __set } = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const { h_flex, v_flex } = await import(pathToFileURL(join(temp, "node_modules/gpui-base/index.js")));
 const { sharedFeed } = await import(pathToFileURL(join(temp, "mods/meoworc/shared-feed.js")));
 const { readPrices } = await import(pathToFileURL(join(temp, "mods/meoworc/stats-model.js")));
 const mods = {
@@ -153,7 +158,7 @@ const mods = {
   pr: await import(pathToFileURL(join(temp, "mods/meoworc/pr.js"))),
   issue: await import(pathToFileURL(join(temp, "mods/meoworc/issue.js"))),
   setup: await import(pathToFileURL(join(temp, "mods/meoworc/setup.js"))),
-  colours: await import(pathToFileURL(join(temp, "mods/meoworc/colours.js"))),
+  appearance: await import(pathToFileURL(join(temp, "mods/meoworc/appearance.js"))),
   split: await import(pathToFileURL(join(temp, "mods/meoworc/split.js"))),
   ui: await import(pathToFileURL(join(temp, "mods/meoworc/ui.js"))),
   sidebar: await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js"))),
@@ -325,21 +330,21 @@ function canvasFor(dark) { return dark ? DARK_PAGE.canvas : "#E8E9EB"; }
 // Original, a dark pair, very light, very dark and mid own colours, in light and in dark pages.
 const COMBOS = [
   ["light original", false, null],
-  ["light own", false, { main: "#2F4B7C", second: "#FFB020" }],
-  ["light very light", false, { main: "#FFFFFF", second: "#F0F0F0" }],
-  ["light very dark", false, { main: "#000000", second: "#101010" }],
-  ["light mid", false, { main: "#808080", second: "#808080" }],
+  ["light own", false, { main: "#2F4B7C", second: "#FFB020", link: "#0EA5E9" }],
+  ["light very light", false, { main: "#FFFFFF", second: "#F0F0F0", link: "#FFFFFF" }],
+  ["light very dark", false, { main: "#000000", second: "#101010", link: "#101010" }],
+  ["light mid", false, { main: "#808080", second: "#808080", link: "#808080" }],
   ["dark original", true, null],
-  ["dark own", true, { main: "#2F4B7C", second: "#FFB020" }],
-  ["dark very light", true, { main: "#FFFFFF", second: "#F0F0F0" }],
-  ["dark very dark", true, { main: "#000000", second: "#101010" }],
-  ["dark mid", true, { main: "#808080", second: "#808080" }],
+  ["dark own", true, { main: "#2F4B7C", second: "#FFB020", link: "#0EA5E9" }],
+  ["dark very light", true, { main: "#FFFFFF", second: "#F0F0F0", link: "#FFFFFF" }],
+  ["dark very dark", true, { main: "#000000", second: "#101010", link: "#101010" }],
+  ["dark mid", true, { main: "#808080", second: "#808080", link: "#808080" }],
 ];
 // Light pages with the original colours are 1.1.1: its text holds 4.5:1, its icons and marks (and hover)
 // are kept exactly as 1.1.1 had them, so only the text is checked there and the parity test covers the rest.
 const optsFor = (name) => (name === "light original" ? { marks: false, icons: false, hover: false } : { marks: true, icons: true, hover: true });
 
-const cardText = (kind, title) => `---\nkind: ${kind}\ntitle: "${title}"\nfrom: "coordinator"\ncreated: ${new Date(NOW - HOUR).toISOString()}\n---\nBody of ${title}\n`;
+const cardText = (kind, title, at = NOW - HOUR) => `---\nkind: ${kind}\ntitle: "${title}"\nfrom: "coordinator"\ncreated: ${new Date(at).toISOString()}\n---\nBody of ${title}\n`;
 const noBad = (problems) => assert.deepEqual([...new Set(problems)], [], [...new Set(problems)].slice(0, 12).join("\n"));
 
 test("TerminalHead text and arrow contrast on the dark terminal card", () => {
@@ -451,7 +456,7 @@ test("Worker panel messages on Main/soft contrast with own colours and dark page
   noBad(problems);
 });
 
-test("Setup steps and the Colours dialog contrast in light and dark, original and own colours", () => {
+test("Setup steps and the Appearance dialog contrast in light and dark, original and own colours", async () => {
   const problems = [];
   for (const [name, dark, colours] of COMBOS) {
     setLook({ dark, colours });
@@ -470,13 +475,26 @@ test("Setup steps and the Colours dialog contrast in light and dark, original an
     // Closing screen.
     setup.after = "start";
     problems.push(...audit(setup.render(w.ctx.cx), C.card, `setup ${name} closing`, optsFor(name)));
-    // The Colours dialog, showing this combination's own colours in the live example.
+    // The Appearance dialog: Colours (own colours in the live example) and Sounds (own file, a missing file, an error, sounds off).
     const own = colours ?? ORIGINAL;
-    const dlg = new mods.colours.Colours(w.ctx.cx);
+    const dlg = new mods.appearance.Appearance(w.ctx.cx);
+    await w.ctx.settle();
     dlg.hex.main.set_value(own.main); dlg.hex.second.set_value(own.second);
+    dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
+    for (const key of ["main", "second", "link"]) for (const cb of dlg.hex[key].listeners.change ?? []) cb({}, w.ctx.cx);
+    dlg.saved = {
+      enabled: false, loaded: true,
+      blocked: { path: "sounds/meoworc-needs-you-0123abcd.mp3", missing: true },
+      done: { path: "C:\\Users\\Mia\\My Sounds\\chime 2.mp3", missing: false },
+    };
+    dlg.sound.done.error = "That file is not an MP3. Choose an MP3 file.";
     const dlgTree = dlg.render(w.ctx.cx);
-    problems.push(...audit(dlgTree, C.surface, `colours ${name}`, optsFor(name)));
-    assert.ok(findById(dlgTree, "colours-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag"));
+    problems.push(...audit(dlgTree, C.surface, `appearance ${name}`, optsFor(name)));
+    assert.ok(findById(dlgTree, "appearance-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
+    assert.ok(findById(dlgTree, "sound-blocked") && findById(dlgTree, "sound-done") && findById(dlgTree, "sounds-note") && findById(dlgTree, "sounds-off"));
+    assert.ok(findById(dlgTree, "sound-done-error") && findById(dlgTree, "sound-blocked-missing"));
+    const body = findById(dlgTree, "appearance-body");
+    assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
@@ -706,24 +724,33 @@ test("Notices, problem banners, empty states and the Board's list rows contrast 
     }
     // The Todo card's Inbox and Pull requests rows, and its empty state.
     {
+      const cardNames = ["c1.md", "c2.md", "c3.md", "c4.md", "c5.md"];
+      const prs = ["open", "approved", "changes", "waiting", "open"].map((state, n) => ({
+        key: `r#${n + 1}`, repo: "me/web", number: n + 1, title: n % 2 ? "Fix the tests" : "Add login", author: n % 2 ? "sam" : "mia", updated: NOW - n * HOUR,
+        state, draft: n === 2, review: "review_requested", mine: true, url: `https://github.com/me/web/pull/${n + 1}`, added: 10, removed: 2,
+      }));
       const w = world({
-        setup: { jira: false, slack: true }, cards: [["c1.md", cardText("plan", "Add login")]],
+        setup: { jira: false, slack: true }, cards: cardNames.map((f, n) => [f, cardText(n % 2 ? "question" : "plan", `Card ${n + 1}`, NOW - n * HOUR)]),
         slack: [{ key: "C1/1.1", at: NOW, who: "Mia", channel: "web", text: "Can you look?", url: "https://team.slack.com/x" }],
-        pulls: [{ key: "r#1", repo: "me/web", number: 1, title: "Add login", author: "mia", updated: NOW, state: "open", draft: false, review: "review_requested", mine: true, url: "https://github.com/me/web/pull/1", added: 10, removed: 2 }],
+        pulls: prs,
         agents: [agent("term-1", { pane: "p-t1" })], panes: [pane("t1", "Fix login")],
       });
       w.state.page = "board";
       const todo = new mods.todo.TodoCard(w.ctx.cx); await w.ctx.tick();
       todo.cards.folder = FOLDER; todo.cards.state = "ready";
-      todo.cards.list = [{ ...mods.cardsModel.parseCard("c1.md", cardText("plan", "Add login"), "claude"), key: "c1", title: "Add login", kind: "plan", created: NOW - HOUR, text: cardText("plan", "Add login") }];
+      todo.cards.list = cardNames.map((f, n) => ({ ...mods.cardsModel.parseCard(f, cardText(n % 2 ? "question" : "plan", `Card ${n + 1}`, NOW - n * HOUR), "claude"), key: `c${n + 1}`, title: `Card ${n + 1}`, kind: n % 2 ? "question" : "plan", created: NOW - n * HOUR, text: cardText("plan", `Card ${n + 1}`) }));
       todo.chooseTab("inbox", w.ctx.cx);
       const inboxTree = todo.render(w.ctx.cx);
       problems.push(...audit(inboxTree, C.surface, `todo rows ${name}`, optsFor(name)), ...marks(inboxTree, C.surface, `todo rows ${name}`, optsFor(name)));
       assert.ok(findById(inboxTree, "todo-inbox-list"), "the Todo card's Inbox rows are drawn");
+      let inboxRows = 0; walk(inboxTree, (n) => { if (typeof n.elId === "string" && n.elId.startsWith("todo-inbox-") && typeof n.handlers.click === "function") inboxRows++; });
+      assert.equal(inboxRows, 5, "five Inbox rows, as cards");
       todo.chooseTab("pulls", w.ctx.cx);
       const pullsTree = todo.render(w.ctx.cx);
       problems.push(...audit(pullsTree, C.surface, `todo pulls ${name}`, optsFor(name)), ...marks(pullsTree, C.surface, `todo pulls ${name}`, optsFor(name)));
       assert.ok(findById(pullsTree, "todo-pulls-list"), "the Todo card's Pull requests rows are drawn");
+      let pullRows = 0; walk(pullsTree, (n) => { if (typeof n.elId === "string" && n.elId.startsWith("todo-pr-") && typeof n.handlers.click === "function") pullRows++; });
+      assert.equal(pullRows, 5, "five Pull requests rows, as cards");
       todo.chooseTab("inbox", w.ctx.cx);
     }
     // The Todo card when nothing waits.
@@ -845,6 +872,132 @@ test("the three agent cards' dots keep the statistics charts' exact colours, wit
   setLook({ dark: false, colours: null });
 });
 
+test("Links: the own link colour is on badges, Setup's links and the Colours example; links in prose keep the original highlight, in every combination", () => {
+  const problems = [];
+  for (const [name, dark, colours] of COMBOS) {
+    setLook({ dark, colours });
+    const w = world({});
+    const setup = new mods.setup.Setup(w.ctx.cx);
+    const linkCard = v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+      .child(mods.ui.linkBadge("https://github.com/me/web/pull/1", 12.5))
+      .child(mods.split.link("own-link", "https://github.com/me/web/pull/1"))
+      .child(setup.link("setup-own-link", "Where Atlassian makes API tokens", "https://id.atlassian.com/manage-profile/security/api-tokens"));
+    problems.push(...audit(linkCard, C.surface, `links ${name}`, optsFor(name)));
+    // Badges take the own link ink and the wash derived from it.
+    let badges = 0; walk(linkCard, (n) => { if (n.attrs?.bg === C.linkWash && n.attrs?.text_color === C.link) badges++; });
+    assert.ok(badges >= 2, `links ${name}: linkBadge and split link take the own link ink and its wash`);
+    const setupText = findById(linkCard, "setup-own-link")?.kids?.[0];
+    assert.equal(setupText?.attrs?.text_color, C.link, `links ${name}: Setup's link takes the own link ink`);
+    // Links in prose stay Herdr's own TextView, selectable, with the original highlight behind the layout's accent.
+    const card = v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+      .child(mods.ui.prose("links-a", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) and <https://github.com/me/web> and https://github.com/me/web/pull/2.", 500));
+    problems.push(...audit(card, C.surface, `links prose ${name}`, optsFor(name)));
+    const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+    assert.equal(views.length, 1, `links ${name}: prose is one TextView`);
+    assert.ok((views[0].attrs.highlights ?? []).length >= 2, `links ${name}: the addresses() highlight is drawn`);
+    for (const [, , colour] of views[0].attrs.highlights) {
+      assert.equal(colour, C.linkBack, `links ${name}: the prose highlight stays the original`);
+      assert.equal(colour, "#ECE9FD", "the light purple in light and dark pages");
+    }
+    let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a") && n.handlers?.click) ours++; });
+    assert.equal(ours, 0, `links ${name}: no link is drawn by our own prose parser`);
+    const dlgCx = world({}).ctx.cx;
+    const dlg = new mods.appearance.Appearance(dlgCx);
+    dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
+    for (const cb of dlg.hex.link.listeners.change ?? []) cb({}, dlgCx);
+    const ex = findById(dlg.render(dlgCx), "example-link");
+    assert.equal(ex.attrs.text_color, C.link); assert.equal(ex.attrs.bg, C.linkWash);
+  }
+  setLook({ dark: false, colours: null });
+  noBad(problems);
+});
+
+test("Prose is Herdr's TextView for every text, with and without an own link colour: the probes reach it unchanged", () => {
+  // `shown` is what 1.2.0's own Markdown preparation hands TextView: bare URLs become autolinks, nothing else changes.
+  const probes = [
+    { text: "Set XDG_CONFIG_HOME and HERDR_APP_HOME before starting" },
+    { text: "Rename file_name_here and snake_case_name; keep a__b__c as it is" },
+    { text: "See www.example.com and mail mia@example.com or <mailto:mia@example.com>" },
+    { text: "A reference [the guide][ref] and [ref]: https://example.com", shown: "A reference [the guide][ref] and [ref]: <https://example.com>" },
+    { text: "Plain https://github.com/me/web/pull/1 and <https://github.com/me/web> and [a link](https://github.com/x) stay Markdown", shown: "Plain <https://github.com/me/web/pull/1> and <https://github.com/me/web> and a link (<https://github.com/x>) stay Markdown" },
+    { text: "Maths 2*3*4 and globs *.js and `code_name __x__` stay as written" },
+  ];
+  for (const colours of [null, { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" }]) {
+    for (const dark of [false, true]) {
+      setLook({ dark, colours });
+      for (const { text, shown = text } of probes) {
+        const card = v_flex().bg(C.surface).text_color(C.ink).child(mods.ui.prose("probe", text, 500));
+        const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+        assert.equal(views.length, 1, `one TextView for: ${text}`);
+        const tv = views[0];
+        assert.equal(tv.text, shown, `the text reaches TextView unchanged: ${text}`);
+        const expected = mods.cardsModel.addresses(tv.text).map(([from, to]) => [from, to, "#ECE9FD"]);
+        assert.deepEqual(tv.attrs.highlights ?? [], expected, `addresses() picks the highlights and the original light/dark highlight colour: ${text}`);
+        assert.equal(tv.attrs.selectable, true, "the text stays selectable");
+        let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a")) ours++; });
+        assert.equal(ours, 0, "nothing of ours is drawn for a link in prose");
+      }
+    }
+  }
+  setLook({ dark: false, colours: null });
+});
+
+test("A long address stays inside its badge: the badge's text truncates and the row shrinks around it", () => {
+  setLook({ dark: false, colours: { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" } });
+  const longUrl = `https://github.com/rakamaheka22/herdr-meoworc/pull/123/files?diff=split&${"param=long".repeat(30)}`;
+  const row = h_flex().w(300).child(mods.split.link("long-link", longUrl));
+  const wrapper = findById(row, "long-link");
+  assert.ok(wrapper, "the link button is drawn");
+  assert.equal(wrapper.attrs.min_w, 0, "the button can shrink inside its row");
+  const badge = wrapper.kids.find((k) => k.attrs?.bg === C.linkWash);
+  assert.ok(badge, "the badge sits inside the button");
+  assert.equal(badge.attrs.min_w, 0);
+  assert.ok("max_w_full" in badge.attrs, "the badge never asks for more than the room it has");
+  const inner = badge.kids[0];
+  assert.equal(inner.attrs.min_w, 0);
+  assert.ok("truncate" in inner.attrs, "the address is cut with an ellipsis, not wrapped over the card");
+  assert.equal(inner.text, longUrl.replace(/^https:\/\//, ""));
+  setLook({ dark: false, colours: null });
+});
+
+test("Links in prose on dark pages: the layout accent reads on the highlight (4.5:1), and every kind of link gets it", () => {
+  const accent = JSON.parse(readFileSync(fileURLToPath(new URL("../layouts/meoworc.json", import.meta.url)), "utf8")).colors.accent;
+  const ownColours = { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" };
+  for (const dark of [false, true]) {
+    for (const colours of [null, ownColours]) {
+      setLook({ dark, colours });
+      assert.equal(C.linkBack, "#ECE9FD", "the prose highlight is the light purple, in light and dark pages");
+      const ratio = contrast(accent, C.linkBack);
+      assert.ok(ratio >= 4.5, `the layout accent ${accent} on the prose highlight ${C.linkBack} is ${ratio.toFixed(2)}:1 (${dark ? "dark" : "light"} pages)`);
+    }
+  }
+  // Every kind of link prose() draws gets a highlight in dark pages, in that light purple.
+  const kinds = [
+    ["cleaned [text](url)", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) now"],
+    ["<url>", "See <https://github.com/me/web> now"],
+    ["bare http", "See https://github.com/me/web/pull/1 now"],
+    ["www", "See www.example.com now"],
+    ["email", "Write mia@example.com now"],
+    ["reference link", "See [the guide][ref] now\n\n[ref]: https://github.com/rakamaheka22/herdr-meoworc"],
+    ["mailto", "Write <mailto:mia@example.com> now"],
+    ["picture turned into a link", "Look ![Chart](https://github.com/me/web/chart.png) now"],
+    ["Jira link (jira: true)", "See [the guide|https://github.com/me/web] now", true],
+  ];
+  for (const colours of [null, ownColours]) {
+    setLook({ dark: true, colours });
+    for (const [label, text, jira = false] of kinds) {
+      const card = v_flex().bg(C.surface).text_color(C.ink).child(mods.ui.prose("kind-" + label, text, 500, { jira }));
+      const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+      assert.ok(views.length >= 1, `${label}: prose is drawn`);
+      const hits = views.flatMap((v) => v.attrs.highlights ?? []);
+      assert.ok(hits.length >= 1, `${label}: gets a highlight in dark pages (texts: ${JSON.stringify(views.map((v) => v.text))})`);
+      for (const [, , colour] of hits) assert.equal(colour, "#ECE9FD", `${label}: the highlight is the light purple`);
+      assert.ok(views.every((v) => v.attrs.text_color === C.ink), `${label}: the words keep the page ink`);
+    }
+  }
+  setLook({ dark: false, colours: null });
+});
+
 // The 15 colours of 1.1.1 (palette.js at v1.1.1) and the two alpha forms it drew.
 const V111 = [
   "#1E1E1E", "#333336", "#E8E9EB", "#D9DBDF", "#FFFFFF", "#F1F2F4", "#DADCE0", "#6B4FD8", "#ECE9FD",
@@ -916,6 +1069,10 @@ test("light pages with the original colours: the palette and every drawn colour 
       collect(setup.render(w.ctx.cx));
     }
     setup.after = "start"; collect(setup.render(w.ctx.cx)); }
+  // Links: a badge and links in Markdown, in the original light colours.
+  collect(v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+    .child(mods.ui.linkBadge("https://github.com/me/web/pull/1", 12.5))
+    .child(mods.ui.prose("parity-links", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) here.", 400)));
   // Sidebar (chosen row, progress, needs dot, error) and the Board cards' status pills.
   { const w = sidebarWorld({}, false, null); const side = new mods.sidebar.Sidebar(w.ctx.cx);
     side.progress.known.set("term-1", { done: 1, total: 4, percent: 25 });
@@ -933,6 +1090,23 @@ test("light pages with the original colours: the palette and every drawn colour 
   for (const c of ["#B9B3F8", "#D4EE5B", "#1E1E1E", "#333336", "#FFFFFF", "#F1F2F4", "#8A8D93"]) assert.ok(colours.has(c), `v1.1.1 colour ${c} is drawn`);
   for (const c of ["#8B86BA", "#8A9B3B", "#7F8F37"]) assert.ok(!colours.has(c), `the toned colour ${c} is not drawn on a light original page`);
   setLook({ dark: false, colours: null });
+});
+
+test("TopBar shares the window width with the Appearance dialog (the same size it uses for the Activity card)", async () => {
+  setLook({ dark: false, colours: null });
+  const { rememberWindow, windowWidthNow } = mods.appearance;
+  rememberWindow(null);
+  const w = world({ setup: { jira: true, slack: true } });
+  w.state.page = "board"; w.state.keys = [];
+  const top = new mods.topbar.TopBar(w.ctx.cx);
+  await w.ctx.settle();
+  const tree = top.render(w.ctx.cx);
+  let size = null;
+  walk(tree, (n) => { if (n.elId === "topbar" && typeof n.attrs?.on_size_change === "function") size = n.attrs.on_size_change; });
+  assert.equal(typeof size, "function", "the top bar reports its size");
+  size({ width: 1000, height: 64 });
+  assert.equal(windowWidthNow(), 1000, "the Appearance dialog can bound its width by the window's width");
+  rememberWindow(null);
 });
 
 test("the Kanban page only tracks the photos it draws", () => {
