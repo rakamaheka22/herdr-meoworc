@@ -5,15 +5,19 @@ import { C } from "./palette.js";
 import { crewRows } from "./crew.js";
 import { inkOn, paneName, shortFolder } from "./model.js";
 import { face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { icon, programIcon } from "./ui.js";
 
 const STATUS = { working: ["Working", C.lavender], blocked: ["Needs you", C.lime], done: ["Finished", C.lime] };
 
 /** The line above each terminal on the Work page. */
 export class PaneHeader {
-  render() {
+  constructor() { this.photos = new Redraws(); }
+
+  render(cx) {
     const p = panes().find((x) => x.pane === props()?.pane);
     if (!p) return div();
+    this.photos.changed(p.terminal ?? "none", cx);
     const row = p.status && p.terminal ? crewRows().find((r) => r.address === p.terminal) : null;
     const behind = p.program_background;
     const dark = behind && inkOn(behind) === "dark"; // dark text, on a program with a light background

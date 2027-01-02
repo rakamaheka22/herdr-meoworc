@@ -9,6 +9,7 @@ import { Progress } from "./progress.js";
 import { badge, openInbox, page, progressMark, statusBadge, tag, waiting } from "./ui.js";
 import { Hold } from "./watch.js";
 import { face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { coordinator } from "./coordinator.js";
 import { LEAD, shownFrom } from "./names.js";
 import { WorkerPanel } from "./worker-panel.js";
@@ -19,6 +20,7 @@ const KIND = { plan: ["Plan", C.lavender], question: ["Question", C.lime], comme
 /** Where all work stands. A column says what is true, so nothing here can be dragged. */
 export class KanbanPage {
   constructor(cx) {
+    this.photos = new Redraws();
     this.cards = new Cards(cx);
     this.progress = new Progress(cx);
     this.notices = []; // each stays until it is clicked: it may hold the only copy of a text
@@ -55,6 +57,7 @@ export class KanbanPage {
     this.panel.box.typing.begin();
     this.cards.watch(cx);
     const rows = crewRows(), now = Date.now(), all = columns(this.cards.list, everyone());
+    this.photos.changed([...rows.filter((r) => r.address || r.terminal).map((r) => `${r.address ?? r.terminal}:${r.name}`), this.panel.row?.address ?? ""].join("|"), cx);
     const open = this.panel.row !== null;
     return v_flex().size_full().min_h(0).gap(12).text_color(C.charcoal).track_focus(this.hold.handle)
       .children(this.notices.map((text, i) => h_flex().id(`kanban-notice-${i}`).flex_none().px(16).py(10).rounded(22).bg(C.lime).text_size(13).cursor_pointer()
@@ -69,6 +72,6 @@ export class KanbanPage {
           close: (_e, cx) => { this.panel.close(); cx.notify(); },
           openTerminal: () => openWorker(this.panel.row.kind === "tab" ? { ...this.panel.row, kind: "agent" } : this.panel.row),
           openNote: openFile,
-        }) : div())));
+        }, cx) : div())));
   }
 }

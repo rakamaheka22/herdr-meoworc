@@ -3,6 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, readTextFile, window } from "herdr";
 import { C } from "./palette.js";
 import { face } from "./avatar.js";
+import { Redraws } from "./photos.js";
 import { crewRows } from "./crew.js";
 import { harness } from "./harness.js";
 import { ask } from "./coordinator.js";
@@ -23,6 +24,7 @@ const LOOK_EVERY = 5000;
 /** One worker beside the columns: what it does, where, what was said last, and a box to write to it or about it. */
 export class WorkerPanel {
   constructor(cx, say) {
+    this.photos = new Redraws();
     this.row = null; // the worker it shows
     this.say = say; // tells the page a sentence
     this.letters = new Letters();
@@ -169,8 +171,9 @@ export class WorkerPanel {
       .child(prose(`talk-${said.key}-${m.at}-${i}`, m.text, 4000)));
   }
 
-  render({ openTerminal, openNote, close }) {
+  render({ openTerminal, openNote, close }, cx) {
     const { row, git, place } = this, off = this.off(), { sending, result } = this.letters.of(this.letter()), now = Date.now(), session = this.session();
+    this.photos.changed(row?.address ?? "none", cx);
     const usage = this.usage.state.lists?.usage, used = usage && !row.machine ? workerLine(usage.data, usage.models, row.address, liveAgents()) : null;
     const branch = git && [git.branch, git.ahead ? `${git.ahead} ahead` : "", git.behind ? `${git.behind} behind` : "", git.ahead === null ? "not pushed yet" : ""].filter(Boolean).join(" · ");
     const id = session?.slice(session.indexOf(":") + 1);
