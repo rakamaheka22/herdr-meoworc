@@ -117,7 +117,7 @@ export class TopBar {
         .when(Boolean(task || branch), (el) => el.child(h_flex().gap(5).items_center().text_size(12).text_color(C.label)
           .when(Boolean(task), (el) => el.child(div().min_w(0).truncate().text_color(C.charcoal).child(task ?? "")))
           .when(Boolean(branch), (el) => el.child(icon("branch", 13, C.label)).child(div().min_w(0).truncate().child(branch ?? ""))))))
-      .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")).child(this.panelButton("git", "Git")))
+      .when(work, (el) => el.child(this.panelButton("files", "Files")).child(this.panelButton("changes", "Changes")).when(Boolean(terminal), (el2) => el2.child(this.panelButton("git", "Git"))))
       .child(this.search()).child(this.preview())
       // Where the system draws no window buttons (Windows, Linux), the top bar draws them.
       .children(windowButtons(w).map((b) => this.round(b.id, b.label, b.icon, { onClick: () => run(b.action) })));

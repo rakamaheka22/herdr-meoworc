@@ -37,6 +37,26 @@ test("every part the layout asks for is one the mod has", () => {
   for (const part of used) assert.ok(parts.includes(part), part);
 });
 
+test("the side panel has no black frame: Files and Changes keep their dark card, Git draws its cards on the canvas", () => {
+  const all = nodes(layout());
+  const panel = all.find((n) => n.id === "panel"), files = all.find((n) => n.id === "files"), changes = all.find((n) => n.id === "changes"), git = all.find((n) => n.id === "git");
+  assert.deepEqual([panel.background, panel.padding, panel.radius], [undefined, undefined, undefined], "the column itself paints nothing");
+  for (const block of [files, changes]) {
+    assert.deepEqual([block.background, block.radius, block.padding], ["#1E1E1E", 22, [8, 8]], `${block.id} keeps the dark panel it had`);
+  }
+  assert.deepEqual([git.background, git.radius, git.padding], [undefined, undefined, undefined], "the Git block sits on the canvas");
+  assert.equal(git.content.props.part, "git");
+  assert.deepEqual(panel.children[0].children.map((c) => c.id), ["files", "changes", "git"]);
+});
+
+test("the Git button has its own icon: a commit graph with three dots, unlike Changes", () => {
+  const git = read("mods/meoworc/icons/git.svg"), changes = read("mods/meoworc/icons/changes.svg");
+  assert.notEqual(git, changes);
+  assert.equal((git.match(/<circle\b/g) ?? []).length, 3, "three dots");
+  assert.ok(changes.includes('<circle cx="7" cy="6"'), "Changes keeps its icon");
+  for (const name of ["chevron-left", "chevron-right", "wide", "narrow", "wrap", "scroll"]) assert.ok(read(`mods/meoworc/icons/${name}.svg`).includes("<svg"), name);
+});
+
 test("no terminal of this machine is named in the layout", () =>
   assert.ok(nodes(layout()).every((n) => !n.content?.terminal)));
 

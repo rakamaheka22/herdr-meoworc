@@ -1220,3 +1220,24 @@ test("Windows parts follow the look: platform.js's sentences and links contrast 
   setLook({ dark: false, colours: null });
   noBad(problems);
 });
+
+
+test("the Git button shows whenever a worker's terminal is open, agent or plain shell, and not for a mod pane", async () => {
+  const w = world({ setup: { jira: true, slack: true } });
+  w.state.page = "work";
+  w.state.keys = [];
+  w.state.spaces[0].tabs[0].active = true;
+  // A plain shell: a terminal, not an agent.
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: "term-plain", title: "zsh", cwd: "/code/web", focused: true, program: { name: "zsh", key: "shell", shell: true, icon: "icons/terminal.svg", tint: true } }];
+  const top = new mods.topbar.TopBar(w.ctx.cx);
+  await w.ctx.settle();
+  assert.ok(findById(top.render(w.ctx.cx), "panel-git"), "a plain shell has the Git button");
+  // An agent (Claude Code).
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: "term-agent", title: "claude", cwd: "/code/web", focused: true, program: { name: "claude", key: "claude", agent: true, icon: "icons/agents.svg", tint: true, name: "Claude Code" } }];
+  w.state.agents = [agent("term-agent", { pane: "p1", status: "working" })];
+  assert.ok(findById(top.render(w.ctx.cx), "panel-git"), "an agent has the Git button");
+  // A mod pane: no terminal to belong to a worker.
+  w.state.agents = [];
+  w.state.panes = [{ tab: "t1", pane: "p1", terminal: null, mod: "meoworc", title: "Meoworc", cwd: null, focused: true }];
+  assert.equal(findById(top.render(w.ctx.cx), "panel-git"), null, "no worker terminal, no Git button");
+});

@@ -15,6 +15,25 @@ const temp = mkdtempSync(join(tmpdir(), "bento git view "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
 writeFileSync(join(temp, "package.json"), JSON.stringify({ type: "module" }));
 for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+// Herdr's fs/promises has `exists` (used by platform.js); give the copied mods a stand-in and point them at it.
+writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
+import { access, mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+const norm = (p) => String(p).replaceAll("\\\\", "/");
+const root = () => norm(globalThis.__herdrAppHome ?? "/app");
+const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
+const deny = (p) => { const e = new Error(p + " is outside every granted write root"); e.code = "EACCES"; throw e; };
+export const readFile = (...a) => realReadFile(...a);
+export const mkdir = (...a) => realMkdir(...a);
+export const readdir = (...a) => realReaddir(...a);
+export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
+export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
+export const unlink = async (p) => { if (!allowed(p)) deny(p); return realUnlink(p); };
+`);
+for (const f of readdirSync(join(temp, "mods/meoworc"))) {
+  if (!f.endsWith(".js") || f === "fs-standin.js") continue;
+  const file = join(temp, "mods/meoworc", f), code = readFileSync(file, "utf8");
+  if (code.includes('from "fs/promises"')) writeFileSync(file, code.replaceAll('from "fs/promises"', 'from "./fs-standin.js"'));
+}
 const pkg = (name, src) => {
   mkdirSync(join(temp, "node_modules", name), { recursive: true });
   writeFileSync(join(temp, "node_modules", name, "package.json"), JSON.stringify({ name, type: "module", main: "index.js" }));
@@ -104,15 +123,20 @@ export const __set = (next) => { s = next; };
 export const __get = () => s;
 export const appHome = () => "/app";
 export const checking = () => s.checking === true;
+export const __state = { cutDiff: 0 };
 export const exec = (command, args, options = {}) => {
   (s.execCalls ??= []).push([command, args, options]);
-  return new Promise((resolve, reject) => {
+  const run = () => new Promise((resolve, reject) => {
     if (s.execThrow) { reject(new Error(s.execThrow)); return; }
     execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 15000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env: process.env }, (err, stdout, stderr) => {
       if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
-      resolve({ code: err ? (err.code ?? 1) : 0, stdout: stdout ?? "", stderr: stderr ?? "" });
+      let out = stdout ?? "";
+      if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
+      resolve({ code: err ? (err.code ?? 1) : 0, stdout: out, stderr: stderr ?? "" });
     });
   });
+  const delay = s.execDelay ? Number(s.execDelay(command, args, options) || 0) : 0;
+  return delay > 0 ? new Promise((resolve, reject) => setTimeout(() => run().then(resolve, reject), delay)) : run();
 };
 export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
 export const writeTextFile = async () => null;
@@ -152,10 +176,11 @@ export const knownAgents = () => Promise.resolve([]);
 const kit = await import(pathToFileURL(join(temp, "node_modules/gpui-kit/index.js")));
 globalThis.window = { paint_path: (path, colour) => { const el = kit.__el("path"); el.attrs.path = path; el.attrs.colour = colour; return el; } };
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
+const __herdrState = herdr.__state;
 const palette = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const model = await import(pathToFileURL(join(temp, "mods/meoworc/git-model.js")));
 const panelMod = await import(pathToFileURL(join(temp, "mods/meoworc/git-panel.js")));
-const { GitPanel, LINES, PAGE, LANE_COLOURS, laneColour, diffColours } = panelMod;
+const { GitPanel, LINES, PAGE, LANE_COLOURS, laneColour, diffColours, ROW_NARROW, ROW_WIDE, WIDE_AT, graphRowsAt } = panelMod;
 const { C, contrast, setLook } = palette;
 
 function context() {
@@ -213,6 +238,7 @@ const commit = (dir, files, message, { date = "@1700000000 +0000" } = {}) => {
 
 const walk = (node, fn, depth = 0) => { if (!node || depth > 80) return; fn(node); for (const k of node.kids ?? []) walk(k, fn, depth + 1); };
 const byId = (node, id) => { let found = null; walk(node, (n) => { if (!found && n.elId === id) found = n; }); return found; };
+const byList = (node) => { let found = null; walk(node, (n) => { if (!found && n.tag === "list") found = n; }); return found; };
 const texts = (node) => { const out = []; walk(node, (n) => { if (n.text) out.push(n.text); }); return out.join(" "); };
 const hasClass = (node, attr) => node.attrs && attr in node.attrs;
 
@@ -221,13 +247,21 @@ function world({ repo, repos = null, shown = true, active = true, checking = fal
   const panes = dirs.map((cwd, i) => ({ pane: `p${i + 1}`, tab: `t${i + 1}`, terminal: `term${i + 1}`, cwd, focused: i === 0 }));
   const state = {
     checking, panelShown: shown, window: { platform: "macos", visible: true, active },
-    spaces: [{ id: "s1", name: "work", active: true, machine: null, folder: dirs[0] ?? "/nowhere", tabs: dirs.map((_, i) => ({ id: `t${i + 1}`, active: i === 0 })) }],
+    spaces: [{ id: "s1", name: "work", active: true, machine: null, folder: dirs[0] ?? "/nowhere",
+      tabs: dirs.map((_, i) => ({ id: `t${i + 1}`, active: i === 0, named: true, name: ["Checkout", "Delivery", `Worker ${i + 1}`][i] ?? `Worker ${i + 1}`, status: null })) }],
     panes, focused: panes[0] ? { pane: "p1", terminal: "term1" } : null,
     runs: [], execCalls: [], settings: {},
   };
   herdr.__set(state);
   return { state, ctx: context() };
 }
+
+/** Makes pane i the focused one in this space (the panel follows the focused pane's worker). */
+const focusPane = (state, i) => {
+  state.focused = { pane: `p${i + 1}`, terminal: `term${i + 1}` };
+  state.panes = state.panes.map((p, j) => ({ ...p, focused: j === i }));
+  state.spaces[0].tabs = state.spaces[0].tabs.map((t, j) => ({ ...t, active: j === i }));
+};
 
 const light = () => setLook({ dark: false, colours: null });
 const dark = () => setLook({ dark: true, colours: null });
@@ -253,6 +287,17 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   assert.match(texts(byId(tree, "git-repo-folder")), /demo$/);
   assert.equal(texts(byId(tree, "git-branch")), "main");
   assert.match(texts(byId(tree, "git-fetch-at")), /Not fetched yet/, "no fetch happened yet");
+  // The head card is two lines at most: name with the branch badge beside it; folder and fetch below.
+  const head = byId(tree, "git-head");
+  assert.equal(head.kids.length, 2, "two lines at most");
+  assert.equal(head.kids[0].kids[0].elId, "git-repo-name");
+  assert.equal(head.kids[0].kids[1].elId, "git-branch", "the branch badge stands beside the name");
+  assert.ok(byId(head.kids[1], "git-repo-folder"));
+  assert.ok(byId(head.kids[1], "git-fetch-at"));
+  assert.equal(texts(byId(head.kids[1], "git-worker")), "Checkout's folder", "the head names the worker");
+  assert.equal(byId(tree, "git-panel").attrs.bg, undefined, "the panel has no background of its own: cards sit on the canvas");
+  assert.equal(head.attrs.bg, C.surface);
+  assert.equal(byId(tree, "git-graph-card").attrs.bg, C.surface, "graph rows sit in their own white card");
   assert.equal(texts(byId(tree, "git-tab-graph")), "Graph 2");
   assert.equal(texts(byId(tree, "git-tab-branches")), "Branches 1");
   assert.equal(texts(byId(tree, "git-tab-stashes")), "Stashes 0");
@@ -264,17 +309,33 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   const row0 = byId(tree, "git-row-0"), row1 = byId(tree, "git-row-1");
   assert.equal(texts(byId(row0, "git-title-0")), "raise the count");
   assert.equal(texts(byId(row1, "git-title-1")), "first commit");
-  assert.match(texts(byId(row0, "git-labels")), /main/, "the branch label is on HEAD");
-  assert.match(texts(byId(row1, "git-labels")), /v1\.0/, "the tag label is on the tagged commit");
+  assert.match(texts(byId(row0, "git-labels-0")), /main/, "the branch label is on HEAD");
+  assert.match(texts(byId(row1, "git-labels-1")), /v1\.0/, "the tag label is on the tagged commit");
   assert.ok(byId(row0, "git-head-ring"), "a ring marks HEAD");
   assert.ok(byId(row1, "git-head-ring") === null);
-  let paths = 0, strokes = [];
-  walk(row0, (x) => { if (x.tag === "path") { paths++; strokes.push([x.attrs.path?.width, x.attrs.colour]); } });
+  // Compact, equal-height one-line rows at 368 px: labels and title are side by side, not stacked.
+  assert.deepEqual([un.attrs.h, row0.attrs.h, row1.attrs.h], [ROW_NARROW, ROW_NARROW, ROW_NARROW]);
+  assert.ok(row0.kids.some((k) => k.elId === "git-labels-0") && row0.kids.some((k) => k.elId === "git-title-0"), "labels stand beside the title on the one line");
+  assert.equal(row0.kids.some((k) => k.tag === "v_flex"), false, "no second line at 368 px");
+  assert.ok(row0.kids.some((k) => k.attrs?.tooltip === "Mia Example"), "the author's initials carry the name in the tooltip");
+  assert.ok(row0.kids.some((k) => k.text === "ME"), "the initials stand at the right of the line");
+  assert.match(texts(row0), /days ago|h ago|min ago|now/);
+  assert.ok(row0.labels.some((s) => s.includes("raise the count") && s.includes("Mia Example")), "the row has a screen-reader label");
+  let paths = 0, strokes = [], dash = [];
+  walk(row0, (x) => { if (x.tag === "path") { paths++; strokes.push([x.attrs.path?.width, x.attrs.colour]); if (x.attrs.path?.dash) dash.push(x.attrs.path); } });
   assert.ok(paths >= 1, "the lanes are painted with paths");
   assert.equal(strokes.some(([w]) => w === 2), true);
-  assert.ok(row0.labels.some((s) => s.includes("raise the count") && s.includes("Mia Example")), "the row has a screen-reader label");
-  assert.match(texts(row0), /Mia Example/);
-  assert.match(texts(row0), /days ago|h ago|min ago|now/);
+  // Nothing is drawn above the uncommitted row's ring; the dashed line starts at its ring and reaches HEAD.
+  let unDash = null;
+  walk(un, (x) => { if (x.tag === "path" && x.attrs.path?.dash) unDash = x.attrs.path; });
+  assert.ok(unDash, "the uncommitted row carries the dashed line");
+  assert.equal(unDash.ops[0][0], "M");
+  assert.equal(unDash.ops[0][2], ROW_NARROW / 2, "starts at the ring, not above it");
+  assert.equal(unDash.ops[1][2], ROW_NARROW, "runs to the bottom of its row");
+  assert.equal(dash.length, 1, "the HEAD row takes the dashed line in from its top");
+  assert.deepEqual([dash[0].ops[0][2], dash[0].ops[1][2]], [0, ROW_NARROW / 2]);
+  // Nine commits fit at a 1024 px window with the detail card open.
+  assert.ok(graphRowsAt(1024) >= 10, `rows at 1024 px: ${graphRowsAt(1024)}`);
   // Keyboard: down picks the first row here (the clean uncommitted row is skipped), Enter opens the commit.
   const rootEl = panel.render(ctx.cx);
   rootEl.handlers.keyDown({ key: "down" }, ctx.cx);
@@ -282,6 +343,21 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   rootEl.handlers.keyDown({ key: "enter" }, ctx.cx);
   assert.ok(await until(() => panel.selected?.hash === two && !panel.filesLoading));
   const d = panel.render(ctx.cx);
+  assert.equal(byId(d, "git-row-0").attrs.bg, C.linkWash, "the chosen row is distinct from the hover row");
+  assert.equal(byId(d, "git-row-1").attrs.hoverBg, C.soft, "the row under the mouse is soft grey");
+  assert.equal(byId(d, "git-row-0").attrs.hoverBg, C.linkWash, "hovering the chosen row keeps it chosen");
+  // A wide panel gives rows a quiet second line with the author and age.
+  panel.width = 760;
+  const wideTree = panel.render(ctx.cx);
+  const wrow = byId(wideTree, "git-row-0");
+  assert.equal(wrow.attrs.h, ROW_WIDE);
+  const lines = wrow.kids.find((k) => k.tag === "v_flex");
+  assert.ok(lines, "wide rows have a content column");
+  assert.equal(lines.kids.length, 2, "title line and quiet second line");
+  assert.match(texts(lines.kids[0]), /main/);
+  assert.match(texts(lines.kids[1]), /Mia Example/);
+  assert.ok(byId(wideTree, "git-row-0").kids.every((k) => k.attrs?.h !== ROW_NARROW));
+  panel.width = null;
   assert.equal(texts(byId(d, "git-detail-subject")), "raise the count");
   assert.equal(texts(byId(d, "git-detail-id")), two.slice(0, 7));
   assert.match(texts(byId(d, "git-detail-meta")), /Mia Example <mia@example.com>/);
@@ -302,10 +378,30 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   fileRow.handlers.click({}, ctx.cx);
   assert.ok(await until(() => panel.file && panel.fileState && !panel.fileState.loading));
   const ch = panel.render(ctx.cx);
+  assert.equal(byId(ch, "git-head"), null, "the full head card steps aside for the code");
+  const comp = byId(ch, "git-head-compact");
+  assert.match(texts(comp), /demo-project/);
+  assert.match(texts(comp), /·/);
+  assert.match(texts(comp), /main/);
+  assert.ok(comp.kids.length === 3, "one line: repository, dot, branch");
+  assert.equal(byId(ch, "git-tabs"), null, "no tabs in the file view");
+  assert.equal(byId(ch, "git-changes").attrs.bg, C.surface);
   assert.equal(texts(byId(ch, "git-file-title")), "app.ts");
+  assert.equal(texts(byId(ch, "git-file-count")), "1 / 1");
+  assert.match(byId(ch, "git-head-compact").attrs.tooltip, /Checkout's folder/);
+  const iconPath = (id) => byId(ch, id).kids[0].attrs.path;
+  assert.ok(iconPath("git-back").endsWith("/back.svg"));
+  assert.ok(iconPath("git-prev-file").endsWith("/chevron-left.svg"), "previous is a chevron, not the back arrow");
+  assert.ok(iconPath("git-next-file").endsWith("/chevron-right.svg"), "next is a chevron");
+  assert.equal(byId(ch, "git-wide-panel").attrs.tooltip, "Widen the panel for the diff");
+  assert.ok(byId(ch, "git-wide-panel").kids[0].attrs.path.endsWith("/wide.svg"));
+  assert.equal(byId(ch, "git-wrap").attrs.tooltip, "Scroll long lines sideways");
+  assert.ok(byId(ch, "git-wrap").kids[0].attrs.path.endsWith("/scroll.svg"));
+  const toolIds = byId(ch, "git-file-tools").kids.map((k) => k.elId);
+  for (const id of ["git-file-kind", "git-diff-add", "git-diff-remove", "git-wide-panel", "git-wrap"]) assert.ok(toolIds.includes(id), `tools in one line: ${id}`);
   assert.match(texts(byId(ch, "git-diff-add")), /\+1/);
   assert.match(texts(byId(ch, "git-diff-remove")), /−1/);
-  const diffList = byId(ch, "git-diff-rows");
+  const diffList = byList(ch);
   assert.ok(diffList && diffList.attrs.count === 4, "hunk header, context and the changed pair");
   const rowTexts = texts(diffList);
   assert.match(rowTexts, /@@ -1,2 \+1,2 @@/);
@@ -379,19 +475,21 @@ test("the uncommitted row: staged and not staged groups, untracked files, the Ch
   assert.ok(await until(() => panel.file && panel.fileState && !panel.fileState.loading));
   let ch = panel.render(ctx.cx);
   assert.match(texts(byId(ch, "git-file-tools")), /Staged/);
-  assert.match(texts(byId(ch, "git-diff-rows")), /TWO/);
+  assert.equal(texts(byId(ch, "git-file-count")), "1 / 3");
+  assert.match(texts(byList(ch)), /TWO/);
   // Next file (the unstaged one) with the arrow key, then the untracked one.
   ch.handlers.keyDown({ key: "right" }, ctx.cx);
   assert.ok(await until(() => panel.fileIndex === 1 && panel.fileState && !panel.fileState.loading));
   ch = panel.render(ctx.cx);
   assert.equal(texts(byId(ch, "git-file-title")), "other.txt");
+  assert.equal(texts(byId(ch, "git-file-count")), "2 / 3");
   ch.handlers.keyDown({ key: "right" }, ctx.cx);
   assert.ok(await until(() => panel.fileIndex === 2 && panel.fileState && !panel.fileState.loading));
   ch = panel.render(ctx.cx);
   assert.equal(texts(byId(ch, "git-file-title")), "new file ü.txt");
   assert.match(texts(byId(ch, "git-file-tools")), /Untracked/);
   assert.equal(texts(byId(ch, "git-diff-headline")), "A new file");
-  assert.match(texts(byId(ch, "git-diff-rows")), /fresh/);
+  assert.match(texts(byList(ch)), /fresh/);
   // The last file has no next; the first has no previous (disabled buttons rest).
   ch.handlers.keyDown({ key: "right" }, ctx.cx);
   assert.equal(panel.fileIndex, 2);
@@ -409,14 +507,14 @@ test("large diffs: the first part and Show more, a virtual list, and the wrap / 
   await panel.openCommit(panel.graph[0], ctx.cx);
   await panel.openFileAt(0, ctx.cx);
   let tree = panel.render(ctx.cx);
-  let listEl = byId(tree, "git-diff-rows");
+  let listEl = byList(tree);
   assert.equal(listEl.tag, "list", "the diff uses a virtual list");
   assert.equal(listEl.attrs.count, LINES, "only the first part is shown at first");
   assert.ok(byId(tree, "git-diff-more"), "Show more is offered");
   assert.match(texts(byId(tree, "git-diff-more")), /41 more/);
   byId(tree, "git-diff-more").handlers.click({}, ctx.cx);
   tree = panel.render(ctx.cx);
-  listEl = byId(tree, "git-diff-rows");
+  listEl = byList(tree);
   assert.equal(listEl.attrs.count, LINES + 41);
   assert.equal(byId(tree, "git-diff-more"), null, "all lines are shown now");
   // Wrap is the default: lines wrap (whitespace normal).
@@ -453,7 +551,7 @@ test("the wide button widens the panel to 760 px and back, and the detail card's
   grip.handlers.mouseDown({ position: { y: 600 }, local_position: { y: 0 } }, ctx.cx);
   assert.equal(ctx.cx.stopped >= 1, true, "the grip's press does not drag the window");
   rootEl.handlers.windowMove({ position: { y: 550 } }, ctx.cx);
-  assert.equal(panel.detailHeight, 320, "50 px more");
+  assert.equal(panel.detailHeight, 380, "50 px more");
   rootEl.handlers.windowMove({ position: { y: -9000 } }, ctx.cx);
   assert.equal(panel.detailHeight, panel.detailMax(), "clamped to the most");
   assert.equal(panel.detailMax(), 590, "the panel is 800 px tall here");
@@ -470,11 +568,20 @@ test("the wide button widens the panel to 760 px and back, and the detail card's
   assert.deepEqual(state.runs.at(-1), ["layout.resize", { id: "panel", px: 760 }]);
   assert.equal(panel.wide, true);
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-wide-panel")), "Narrow");
+  assert.equal(byId(tree, "git-wide-panel").attrs.tooltip, "Make the panel narrow again");
+  assert.ok(byId(tree, "git-wide-panel").kids[0].attrs.path.endsWith("/narrow.svg"));
+  assert.equal(byId(tree, "git-file-count").attrs.text, undefined);
   byId(tree, "git-wide-panel").handlers.click({}, ctx.cx);
   assert.deepEqual(state.runs.at(-1), ["layout.resize", { id: "panel", px: 368 }]);
   assert.equal(panel.wide, false);
-  assert.equal(texts(byId(panel.render(ctx.cx), "git-wide-panel")), "Widen");
+  const backTree = panel.render(ctx.cx);
+  assert.equal(byId(backTree, "git-wide-panel").attrs.tooltip, "Widen the panel for the diff");
+  assert.ok(byId(backTree, "git-wide-panel").kids[0].attrs.path.endsWith("/wide.svg"));
+  // The wrap button switches both its icon and its words.
+  byId(tree, "git-wrap").handlers.click({}, ctx.cx);
+  const scrolled = panel.render(ctx.cx);
+  assert.equal(byId(scrolled, "git-wrap").attrs.tooltip, "Wrap long lines");
+  assert.ok(byId(scrolled, "git-wrap").kids[0].attrs.path.endsWith("/wrap.svg"));
 });
 
 test("two repositories in one space: a chooser; picking one follows it", async () => {
@@ -525,18 +632,25 @@ test("empty repository, bare, detached, states and missing pieces say so in the 
   assert.match(texts(tree), /Merging/);
   assert.match(texts(tree), /Revert/);
   assert.match(texts(byId(tree, "git-fetch-at")), /Fetched /);
-  // A plain folder that is no repository: a sentence and Details with git's words; no git work while hidden.
+  // A plain folder that is no repository: one friendly sentence, no error; no git work while hidden.
   const plain = mkdtempSync(join(root, "not a repo "));
   const w2 = world({ repo: plain });
   const p2 = new GitPanel(w2.ctx.cx);
   await p2.scan(w2.ctx.cx);
   const t2 = p2.render(w2.ctx.cx);
-  assert.match(texts(byId(t2, "git-problem")), /No repository here/);
-  assert.ok(byId(t2, "git-error-detail") === null, "details stay folded at first");
-  byId(t2, "git-error-details").handlers.click({}, w2.ctx.cx);
+  assert.equal(texts(byId(t2, "git-problem")), "No git repository in Checkout's folder.");
+  assert.equal(byId(t2, "git-error-details"), null, "no error details for no repository");
+  assert.equal(byId(t2, "git-panel").attrs.bg, undefined, "no black frame: the card sits on the canvas");
+  assert.equal(byId(t2, "git-waiting").attrs.bg, C.surface);
+  // An error with git's words keeps Details folded at first.
+  p2.problem = { kind: "untrusted", sentence: "Git does not trust this folder's owner (dubious ownership). Ask your administrator about the folder's owner; Meoworc adds no exception.", detail: "fatal: detected dubious ownership in repository at '/x'", folder: plain };
   const t3 = p2.render(w2.ctx.cx);
-  assert.match(texts(byId(t3, "git-error-detail")), /not a git repository/i);
-  assert.equal(byId(t3, "git-panel").attrs.bg, C.surface);
+  assert.ok(byId(t3, "git-problem-view"));
+  assert.ok(byId(t3, "git-error-detail") === null, "details stay folded at first");
+  assert.equal(texts(byId(t3, "git-worker-problem")), "Checkout's folder");
+  byId(t3, "git-error-details").handlers.click({}, w2.ctx.cx);
+  const t4 = p2.render(w2.ctx.cx);
+  assert.match(texts(byId(t4, "git-error-detail")), /dubious ownership/i);
 });
 
 test("calm: nothing is read while the panel is hidden or the window inactive; one scan at a time; watchFolder follows", async () => {
@@ -630,7 +744,7 @@ test("contrast: text on cards and on the green and red grounds is 4.5:1 or more 
       }
       for (const k of node.kids ?? []) visit(k, curBg, curInk, off);
     };
-    visit(tree, C.surface, C.ink, false);
+    visit(tree, C.canvas, C.ink, false);
     return problems;
   };
   for (const [name, set] of [["light", light], ["dark", dark]]) {
@@ -644,10 +758,15 @@ test("contrast: text on cards and on the green and red grounds is 4.5:1 or more 
       [C.label, cols.addGround, 4.5, "line numbers on the added ground"], [C.label, cols.delGround, 4.5, "line numbers on the removed ground"],
       [C.ink, cols.wordAddGround, 4.5, "changed words, added"], [C.ink, cols.wordDelGround, 4.5, "changed words, removed"],
       [cols.addInk, C.surface, 4.5, "+ count on the card"], [cols.delInk, C.surface, 4.5, "− count on the card"],
+      [C.ink, C.linkWash, 4.5, "ink on a chosen row"], [C.label, C.linkWash, 4.5, "quiet text on a chosen row"],
+      [C.label, C.soft, 4.5, "quiet text on a hovered row"],
     ]) assert.ok(contrast(a, b) >= least, `${name}: ${what} ${contrast(a, b).toFixed(2)}`);
     // Graph with the detail card and files.
     const browse = panel.render(w.ctx.cx);
     assert.deepEqual(audit(browse, `${name} graph`), []);
+    panel.width = 760;
+    assert.deepEqual(audit(panel.render(w.ctx.cx), `${name} wide graph`), []);
+    panel.width = null;
     // Uncommitted detail.
     await panel.openUncommitted(w.ctx.cx);
     assert.deepEqual(audit(panel.render(w.ctx.cx), `${name} uncommitted`), []);
@@ -664,4 +783,193 @@ test("contrast: text on cards and on the green and red grounds is 4.5:1 or more 
     await panel.scan(w.ctx.cx);
   }
   light();
+});
+
+
+test("switching workers: the other repository at once, never the old rows; each keeps its own place", async () => {
+  light();
+  const a = newRepo("alpha", { remote: "git@github.com:example/alpha-repo.git" });
+  commit(a, [["a.txt", "a one\n"]], "alpha one");
+  commit(a, [["a.txt", "a two\n"]], "alpha two");
+  const b = newRepo("beta", { remote: "git@github.com:example/beta-repo.git" });
+  commit(b, [["b.txt", "b one\n"]], "beta one");
+  const { state, ctx } = world({ repos: [a, b] });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  assert.equal(panel.repo.repoName, "alpha-repo");
+  await panel.openCommit(panel.graph[0], ctx.cx);
+  await panel.openFileAt(0, ctx.cx);
+  assert.equal(panel.file?.name, "a.txt");
+  // A slow beta so the moment of switching can be looked at.
+  state.execDelay = (_cmd, args, options) => (options?.cwd === b && args.includes("rev-parse") ? 70 : 0);
+  focusPane(state, 1);
+  let tree = panel.render(ctx.cx);
+  assert.equal(panel.repo, null, "the old repository is gone at once");
+  assert.equal(texts(tree).includes("alpha-repo"), false, "never the old repository's rows under the new name");
+  assert.equal(texts(tree).includes("alpha two"), false);
+  assert.match(texts(byId(tree, "git-problem")), /Delivery's folder|Looking in Delivery's folder/);
+  assert.ok(await until(() => panel.repo?.repoName === "beta-repo" && panel.commits[0]?.subject === "beta one" && !panel.scanning));
+  state.execDelay = null;
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-repo-name")), "beta-repo");
+  assert.equal(texts(byId(tree, "git-worker")), "Delivery's folder");
+  assert.equal(texts(byId(tree, "git-branch")), "main");
+  assert.equal(panel.selected, null, "the new worker starts without the old worker's selection");
+  assert.equal(panel.file, null);
+  // Back to alpha: its own place (commit, file) is there again, without a new scan.
+  const calls = state.execCalls.length;
+  focusPane(state, 0);
+  tree = panel.render(ctx.cx);
+  await ctx.settle();
+  assert.equal(state.execCalls.length, calls, "alpha's scan is shared and already fresh, so no new git call");
+  assert.equal(panel.repo.repoName, "alpha-repo");
+  assert.equal(panel.selected?.kind, "commit");
+  assert.equal(panel.selected?.hash, panel.graph[0].commit.hash);
+  assert.equal(panel.file?.name, "a.txt");
+  assert.match(texts(byId(tree, "git-head-compact")), /alpha-repo/);
+  assert.match(byId(tree, "git-head-compact").attrs.tooltip, /Checkout's folder/);
+  assert.equal(texts(byId(tree, "git-file-title")), "a.txt");
+  panel.backToFiles(ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-worker")), "Checkout's folder");
+});
+
+test("a late answer of the old worker is thrown away", async () => {
+  light();
+  const a = newRepo("late-alpha", { remote: "git@github.com:example/alpha-repo.git" });
+  commit(a, [["a.txt", "a\n"]], "alpha late commit");
+  const b = newRepo("late-beta", { remote: "git@github.com:example/beta-repo.git" });
+  commit(b, [["b.txt", "b\n"]], "beta fast commit");
+  const { state, ctx } = world({ repos: [a, b] });
+  state.execDelay = (_cmd, _args, options) => (options?.cwd === a ? 140 : 0);
+  const panel = new GitPanel(ctx.cx);
+  const slow = panel.scan(ctx.cx); // starts alpha's scan; it will answer long after we moved on
+  await new Promise((r) => setTimeout(r, 15));
+  focusPane(state, 1);
+  state.execDelay = null;
+  panel.render(ctx.cx);
+  assert.ok(await until(() => panel.repo?.repoName === "beta-repo" && panel.commits[0]?.subject === "beta fast commit" && !panel.scanning));
+  await slow.catch(() => {});
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(panel.repo.repoName, "beta-repo", "alpha's late answer never lands on beta");
+  assert.equal(panel.commits[0].subject, "beta fast commit");
+  const lateTree = texts(panel.render(ctx.cx));
+  assert.equal(lateTree.includes("alpha late commit"), false, "no row of the old repository under the new name");
+  assert.equal(texts(byId(panel.render(ctx.cx), "git-repo-name")), "beta-repo");
+});
+
+test("two workers in one folder share the scan, not the place", async () => {
+  light();
+  const repo = newRepo("shared", { remote: "git@github.com:example/shared-repo.git" });
+  const first = commit(repo, [["a.txt", "a\n"]], "first commit");
+  const second = commit(repo, [["a.txt", "a2\n"]], "second commit");
+  const { state, ctx } = world({ repos: [repo, repo] });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  await panel.openCommit(panel.graph.find((r) => r.commit.hash === second), ctx.cx);
+  assert.equal(panel.selected?.hash, second);
+  const calls = state.execCalls.length;
+  focusPane(state, 1);
+  let tree = panel.render(ctx.cx);
+  await ctx.settle();
+  assert.equal(state.execCalls.length, calls, "the second worker reuses the shared scan, reading nothing again");
+  assert.equal(panel.repo.repoName, "shared-repo");
+  assert.ok(byId(tree, "git-row-0"), "the second worker sees the same rows");
+  assert.equal(panel.selected, null, "but not the first worker's chosen commit");
+  await panel.openCommit(panel.graph.find((r) => r.commit.hash === first), ctx.cx);
+  assert.equal(panel.selected?.hash, first);
+  focusPane(state, 0);
+  panel.render(ctx.cx);
+  assert.equal(panel.selected?.hash, second, "the first worker keeps its own chosen commit");
+  focusPane(state, 1);
+  panel.render(ctx.cx);
+  assert.equal(panel.selected?.hash, first, "and the second keeps its own");
+});
+
+test("two worktrees of one repository: each worker reads its own branch and folder", async () => {
+  light();
+  const repo = newRepo("wtmain", { remote: "git@github.com:example/shared-repo.git" });
+  commit(repo, [["a.txt", "a\n"]], "main commit");
+  const wt = join(root, "wt-side");
+  git(repo, ["worktree", "add", "-q", "-b", "feature/wt", wt]);
+  const { state, ctx } = world({ repos: [repo, wt] });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  assert.equal(texts(byId(panel.render(ctx.cx), "git-branch")), "main");
+  focusPane(state, 1);
+  panel.render(ctx.cx);
+  assert.ok(await until(() => panel.repo?.branch === "feature/wt" && panel.commits.length === 1 && !panel.scanning));
+  const tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-repo-name")), "shared-repo");
+  assert.equal(texts(byId(tree, "git-branch")), "feature/wt");
+  assert.equal(texts(byId(tree, "git-worker")), "Delivery's folder");
+  assert.match(texts(byId(tree, "git-repo-folder")), /wt-side/);
+  assert.equal(panel.repo.worktree, true);
+  focusPane(state, 0);
+  panel.render(ctx.cx);
+  assert.equal(texts(byId(panel.render(ctx.cx), "git-branch")), "main");
+});
+
+test("the folder is the pane's live cwd: a moved agent starts anew; an unknown folder is said plainly", async () => {
+  light();
+  const a = newRepo("old-folder", { remote: "git@github.com:example/alpha-repo.git" });
+  commit(a, [["a.txt", "a\n"]], "old commit");
+  const b = newRepo("new-folder", { remote: "git@github.com:example/beta-repo.git" });
+  commit(b, [["b.txt", "b\n"]], "new commit");
+  const { state, ctx } = world({ repo: a });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  await panel.openCommit(panel.graph[0], ctx.cx);
+  assert.ok(panel.selected);
+  // Herdr's cwd of the pane moves: the panel follows it, never keeping the old rows.
+  state.panes = state.panes.map((p) => (p.pane === "p1" ? { ...p, cwd: b } : p));
+  let tree = panel.render(ctx.cx);
+  assert.equal(panel.selected, null, "the old place does not carry to another folder");
+  assert.equal(texts(tree).includes("alpha-repo"), false);
+  assert.ok(await until(() => panel.repo?.repoName === "beta-repo" && panel.commits[0]?.subject === "new commit" && !panel.scanning));
+  tree = panel.render(ctx.cx);
+  assert.match(byId(tree, "git-repo-folder").attrs.tooltip, /Herdr's cwd of this pane/);
+  assert.match(texts(byId(tree, "git-repo-folder")), /new-folder/);
+  // An unknown folder: a plain sentence, and no git read.
+  const w3 = world({ repo: a });
+  w3.state.panes = w3.state.panes.map((p) => ({ ...p, cwd: null }));
+  w3.state.focused = { pane: "p1", terminal: "term1" };
+  const p3 = new GitPanel(w3.ctx.cx);
+  await p3.scan(w3.ctx.cx);
+  const t3 = p3.render(w3.ctx.cx);
+  assert.equal(texts(byId(t3, "git-problem")), "Checkout's folder is not known yet.");
+  assert.equal((w3.state.execCalls ?? []).length, 0, "no git call when the folder is not known");
+});
+
+test("a filtered file, a cut diff, and untracked files past the limit say so in words", async () => {
+  light();
+  const repo = newRepo("words");
+  commit(repo, [[".gitattributes", "*.bin filter=lfs\n"], ["big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:1111\nsize 3\n"]], null, "base");
+  writeFileSync(join(repo, "big.bin"), "version https://git-lfs.github.com/spec/v1\noid sha256:2222\nsize 9\n");
+  for (let i = 1; i <= 42; i++) writeFileSync(join(repo, `u${i}.txt`), `${i}\n`);
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  await panel.openUncommitted(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-untracked-more")), "2 more untracked files are not listed.", "untracked files past the limit are counted in words");
+  // The filtered file: its pointer text is shown, and the panel says why.
+  const at = panel.entries.findIndex((e) => e.file.name === "big.bin");
+  assert.ok(at >= 0);
+  await panel.openFileAt(at, ctx.cx);
+  assert.equal(panel.fileState.filter, "lfs");
+  tree = panel.render(ctx.cx);
+  const note = byId(tree, "git-diff-filter");
+  assert.ok(note, "a filtered file gets a note");
+  assert.match(texts(note), /Git LFS filtered file/);
+  assert.match(texts(note), /does not run the filter/);
+  // A cut diff says it is too large and shows no cut piece as the whole.
+  __herdrState.cutDiff = 120;
+  await panel.openFileAt(at, ctx.cx);
+  __herdrState.cutDiff = 0;
+  assert.equal(panel.fileState.cut, true);
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-diff-cut")), /too large to show/);
+  assert.match(texts(byId(tree, "git-diff-cut")), /8 MB/);
+  assert.equal(byList(tree), null, "no cut rows are shown");
 });
