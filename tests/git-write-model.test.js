@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pathInside, pullCommand, pushCommand, pushQuestion, safeName, sshArgs,
-  stashPopCommand, stashPushCommand, switchLocalCommand, switchRemoteCommand, writeArgumentSamples, writeFailure, writePrefix,
-  writeTimeout,
+  stashApplyCommand, stashDropCommand, stashPushCommand, stashStoreCommand, switchLocalCommand, switchRemoteCommand,
+  writeArgumentSamples, writeBlocker, writeFailure, writePrefix, writeTimeout,
 } from "../mods/meoworc/git-write-model.js";
 
 test("safe names and hashes: a name from git is checked, never read as an option", () => {
@@ -70,10 +70,15 @@ test("the commands: exactly fetch, pull --ff-only, push with a full refspec, swi
   assert.deepEqual(stashPushCommand({ message: "before switch", untracked: true }), ["stash", "push", "--include-untracked", "--message=before switch"]);
   assert.deepEqual(stashPushCommand({ message: "--force --mirror\nline", untracked: true }), ["stash", "push", "--include-untracked", "--message=--force --mirror line"], "a message is one argument after --message=, never an option");
   const hash = "a".repeat(40);
-  assert.deepEqual(stashPopCommand({ hash, number: 2 }), ["stash", "pop", "stash@{2}"], "the fresh number, found from the commit id");
-  assert.equal(stashPopCommand({ hash: "--force", number: 0 }), null);
-  assert.equal(stashPopCommand({ hash, number: -1 }), null);
-  assert.equal(stashPopCommand({ hash, number: "0" }), null);
+  assert.deepEqual(stashApplyCommand(hash), ["stash", "apply", hash], "apply by the stash's own commit id");
+  assert.equal(stashApplyCommand("--force"), null);
+  assert.deepEqual(stashDropCommand({ hash, number: 2 }), ["stash", "drop", "stash@{2}"], "the fresh number, found from the commit id");
+  assert.equal(stashDropCommand({ hash: "--force", number: 0 }), null);
+  assert.equal(stashDropCommand({ hash, number: -1 }), null);
+  assert.equal(stashDropCommand({ hash, number: "0" }), null);
+  assert.deepEqual(stashStoreCommand({ hash, message: "On main: saved" }), ["stash", "store", "-m", "On main: saved", hash]);
+  assert.deepEqual(stashStoreCommand({ hash }), ["stash", "store", hash]);
+  assert.equal(stashStoreCommand({ hash: "--force", message: "x" }), null);
 });
 
 test("allow-list: every write argument list the panel can build is one of the six commands, with no force, drop, reset, clean, checkout, merge, rebase, amend or delete", () => {
@@ -90,14 +95,20 @@ test("allow-list: every write argument list the panel can build is one of the si
       const prefix = writePrefix({ sshCommand, mirrorRemote });
       for (const sample of writeArgumentSamples()) lists.push({ label: `${sample.label} (ssh=${sshCommand}, mirror=${mirrorRemote})`, prefix, args: sample.args });
       // A plain pair for each command too, as the panel builds them at run time.
-      for (const args of [fetchCommand("origin"), pullCommand(), pushCommand({ remote: "origin", local: "main" }), switchLocalCommand("main"), stashPushCommand({ message: "x" }), stashPopCommand({ hash: "b".repeat(40), number: 0 })]) {
+      for (const args of [fetchCommand("origin"), pullCommand(), pushCommand({ remote: "origin", local: "main" }), switchLocalCommand("main"), stashPushCommand({ message: "x" }), stashApplyCommand("b".repeat(40)), stashDropCommand({ hash: "b".repeat(40), number: 0 }), stashStoreCommand({ hash: "b".repeat(40), message: "x" })]) {
         lists.push({ label: "plain", prefix, args });
       }
     }
   }
-  let checked = 0;
+  let checked = 0, drops = 0, stores = 0, applies = 0;
   for (const { label, prefix, args } of lists) {
     checked++;
+    const isDrop = args[0] === "stash" && args[1] === "drop";
+    const isStore = args[0] === "stash" && args[1] === "store";
+    const isApply = args[0] === "stash" && args[1] === "apply";
+    if (isDrop) drops++;
+    if (isStore) stores++;
+    if (isApply) applies++;
     // Global options before the command: --no-pager and -c pairs only, with the allowed keys only.
     let i = 0;
     while (i < prefix.length && prefix[i] !== undefined) {
@@ -109,10 +120,27 @@ test("allow-list: every write argument list the panel can build is one of the si
     }
     const cmd = args[0];
     assert.ok(ALLOWED_COMMANDS.has(cmd), `${label}: command ${cmd}`);
-    for (const a of args) {
+    for (let at = 0; at < args.length; at++) {
+      const a = args[at];
       assert.equal(FORBIDDEN_FLAGS.has(a), false, `${label}: forbidden flag ${a}`);
       assert.ok(!/^--force\b/.test(a) || a.startsWith("--message="), `${label}: no force: ${a}`);
+      const stashSub = at === 1 && args[0] === "stash" && a === "apply";
+      const dropSub = at === 1 && args[0] === "stash" && a === "drop";
+      const storeSub = at === 1 && args[0] === "stash" && a === "store";
+      if (stashSub || dropSub || storeSub) {
+        assert.ok(isApply || isDrop || isStore, `${label}: only the stash subcommands`);
+        continue;
+      }
       assert.equal(FORBIDDEN_WORDS.test(a), false, `${label}: forbidden word ${a}`);
+    }
+    if (isDrop) {
+      assert.ok(label.startsWith("stash drop") || label === "plain", `${label}: drop is built in the one stash drop builder only`);
+      assert.match(args[2], /^stash@\{\d+\}$/, `${label}: drop is by the freshly checked number`);
+    }
+    if (isStore) {
+      assert.ok(label.startsWith("stash store") || label === "plain", `${label}: store is built in the one stash store builder only`);
+      const tail = args[args.length - 1];
+      assert.match(tail, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, `${label}: store names the commit id`);
     }
     if (cmd === "push") {
       assert.ok(args.includes("--no-follow-tags"), `${label}: no tags`);
@@ -129,38 +157,62 @@ test("allow-list: every write argument list the panel can build is one of the si
       assert.ok(okLocal || okRemote, `${label}: switch is a local branch or a new tracking branch`);
     }
     if (cmd === "stash") {
-      assert.ok(["push", "pop"].includes(args[1]), `${label}: only stash push or pop`);
+      assert.ok(["push", "apply", "drop", "store"].includes(args[1]), `${label}: only stash push, apply, drop or store`);
       if (args[1] === "push") {
         for (const a of args.slice(2)) assert.ok(a === "--include-untracked" || a.startsWith("--message="), `${label}: stash push options only --include-untracked and --message= (never --all/ignored): ${a}`);
+      } else if (args[1] === "apply") {
+        assert.match(args[2], /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, `${label}: apply by commit id`);
+      } else if (args[1] === "drop") {
+        assert.match(args[2], /^stash@\{\d+\}$/, `${label}: drop by the freshly checked number`);
       } else {
-        assert.match(args[2], /^stash@\{\d+\}$/, `${label}: pop by the fresh reflog number of the commit id`);
+        assert.ok(args[2] === "-m" || /^[0-9a-f]{40}/.test(args[2]), `${label}: store restores with -m message and id`);
       }
     }
   }
   assert.ok(checked > 100, "many samples checked");
+  assert.ok(drops > 0 && stores > 0 && applies > 0, "apply, drop and store are exercised");
+  assert.equal(drops, 18, "drop is built only by stashDropCommand (2 sample cases + 1 plain, over 3 ssh x 2 mirror)");
+  assert.equal(stores, 18, "store is built only by stashStoreCommand (2 sample cases + 1 plain, over 3 ssh x 2 mirror)");
   assert.deepEqual(writeArgumentSamples().filter((s) => s.args == null), [], "unsafe samples build nothing");
 });
 
-test("time limits: every write has one, and the sentence says what may be left (index.lock, working tree)", () => {
+test("time limits: generous last resorts, and honest timeout words saying git may still be working", () => {
+  assert.deepEqual([WRITE_TIMEOUTS.fetch, WRITE_TIMEOUTS.push], [300_000, 300_000], "fetch and push about 5 minutes");
+  for (const what of ["pull", "switch", "stashPush", "stashPop"]) assert.equal(WRITE_TIMEOUTS[what], 600_000, `${what}: Herdr's 10-minute maximum, because it changes the folder`);
   for (const what of ["fetch", "pull", "push", "switch", "stashPush", "stashPop"]) {
-    assert.ok(WRITE_TIMEOUTS[what] > 0 && WRITE_TIMEOUTS[what] <= 120_000, what);
     const s = writeTimeout(what);
-    assert.match(s, /took too long and was stopped/i, what);
+    assert.match(s, /Meoworc stopped waiting/i, what);
+    assert.match(s, /may still be finishing/i, what);
+    assert.match(s, /check git status/i, what);
+    assert.equal(/was stopped/i.test(s), false, `${what}: never claims git itself stopped`);
   }
-  assert.match(writeTimeout("fetch"), /untouched/i);
+  assert.match(writeTimeout("fetch"), /A fetch does not write the working tree or index/);
   assert.equal(/index\.lock/.test(writeTimeout("fetch")), false);
-  assert.match(writeTimeout("push"), /remote may or may not/i);
+  assert.match(writeTimeout("push"), /remote check says what arrived/i);
   assert.equal(/index\.lock/.test(writeTimeout("push")), false);
   for (const what of ["pull", "switch", "stashPush", "stashPop"]) assert.match(writeTimeout(what), /index\.lock/, what);
-  assert.match(writeTimeout("pull"), /run git status in the terminal/);
-  assert.match(writeTimeout("stashPop"), /stash is kept/i);
+  assert.match(writeTimeout("stashPop"), /stash stays in the list/i);
   assert.match(writeTimeout("unknown"), /run git status/i);
 });
 
 test("failed writes: one plain sentence per kind, no words of force or discard", () => {
   const kind = (text, what = "switch") => writeFailure(text, { what });
-  assert.equal(kind("fatal: Unable to create '/r/.git/index.lock': File exists.").kind, "locked");
-  assert.match(kind("fatal: Unable to create '/r/.git/index.lock': File exists.").sentence, /index\.lock/);
+  const locked = kind("fatal: Unable to create '/r/.git/index.lock': File exists.");
+  assert.equal(locked.kind, "locked");
+  assert.match(locked.sentence, /\/r\/\.git\/index\.lock/, "names the lock file path from git's words");
+  const headLock = kind("error: Unable to create '/r/.git/HEAD.lock': File exists.");
+  assert.equal(headLock.kind, "locked");
+  assert.match(headLock.sentence, /HEAD\.lock/);
+  const refLock = kind("fatal: Unable to create '/r/.git/refs/heads/main.lock': File exists.");
+  assert.equal(refLock.kind, "locked");
+  assert.match(refLock.sentence, /refs\/heads\/main\.lock/);
+  const diverged = kind("fatal: Not possible to fast-forward, aborting.", "pull");
+  assert.equal(diverged.kind, "diverged");
+  assert.match(diverged.sentence, /diverged/i);
+  assert.match(diverged.sentence, /pull --ff-only cannot join them/);
+  assert.match(diverged.sentence, /merge or rebase in the terminal/i);
+  // "Aborting" alone is not a dirty tree (that was the diverged pull misread).
+  assert.equal(kind("fatal: something went wrong\nAborting", "pull").kind, "git");
   assert.equal(kind("error: You are in the middle of a merge").kind, "in-progress");
   assert.equal(kind("error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt").kind, "dirty");
   assert.match(kind("error: Your local changes to the following files would be overwritten by checkout:", "switch").sentence, /Stash changes/);
@@ -216,4 +268,23 @@ test("pathInside: a folder in this repository or one of its worktrees, never a l
   assert.equal(pathInside("/src", "/"), true);
   assert.equal(pathInside("", "/x"), false);
   assert.equal(pathInside("/x", ""), false);
+});
+
+
+test("writeBlocker names what is under way and counts conflicted files", () => {
+  assert.equal(writeBlocker({}), null);
+  assert.equal(writeBlocker({ merge: false, rebase: false, cherryPick: false, revert: false, bisect: false, am: false, conflicted: 0 }), null);
+  const cp = writeBlocker({ cherryPick: true, conflicted: 2 });
+  assert.equal(cp.ok, false); assert.equal(cp.kind, "in-progress");
+  assert.match(cp.sentence, /A cherry-pick is under way/);
+  assert.match(cp.sentence, /with 2 conflicted files/);
+  const rv = writeBlocker({ revert: true, conflicted: 1 });
+  assert.match(rv.sentence, /A revert is under way/); assert.match(rv.sentence, /with 1 conflicted file\b/);
+  assert.match(writeBlocker({ bisect: true }).sentence, /A bisect is under way/);
+  assert.match(writeBlocker({ am: true }).sentence, /A git am is under way/);
+  const both = writeBlocker({ merge: true, rebase: true, conflicted: 3 });
+  assert.match(both.sentence, /A merge and a rebase are under way/); assert.match(both.sentence, /3 conflicted files/);
+  const onlyConflicts = writeBlocker({ conflicted: 2 });
+  assert.equal(onlyConflicts.kind, "conflicted");
+  assert.match(onlyConflicts.sentence, /2 conflicted files/);
 });

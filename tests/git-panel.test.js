@@ -4,7 +4,7 @@
 // the detail card's drag, the wide and wrap switches, and contrast in light and dark pages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -181,6 +181,7 @@ const __herdrState = herdr.__state;
 const palette = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const model = await import(pathToFileURL(join(temp, "mods/meoworc/git-model.js")));
 const panelMod = await import(pathToFileURL(join(temp, "mods/meoworc/git-panel.js")));
+const gitMod = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { GitPanel, LINES, PAGE, LANE_COLOURS, laneColour, diffColours, ROW_NARROW, ROW_WIDE, WIDE_AT, graphRowsAt } = panelMod;
 const { C, contrast, setLook } = palette;
 
@@ -642,7 +643,7 @@ test("empty repository, bare, detached, states and missing pieces say so in the 
   // Inject the other head-card states to check their words and that they render calmly.
   panel.repo = {
     ...panel.repo, ahead: 2, behind: 1, branch: null, detached: true, headShort: "abc1234",
-    state: { merge: true, rebase: false, cherryPick: false, revert: true }, worktree: true, shallow: true, upstream: "origin/main", upstreamGone: true, fetchAt: 1_700_000_000_000,
+    state: { merge: true, rebase: false, cherryPick: false, revert: true, bisect: true, am: true }, worktree: true, shallow: true, upstream: "origin/main", upstreamGone: true, fetchAt: 1_700_000_000_000,
   };
   panel.repos = [{ folder: panel.repo.folder, machine: null, probe: panel.repo }];
   tree = panel.render(ctx.cx);
@@ -653,6 +654,8 @@ test("empty repository, bare, detached, states and missing pieces say so in the 
   assert.match(texts(tree), /Shallow clone/);
   assert.match(texts(tree), /Merging/);
   assert.match(texts(tree), /Revert/);
+  assert.match(texts(tree), /Bisecting/);
+  assert.match(texts(tree), /Applying patches/);
   assert.match(texts(byId(tree, "git-fetch-at")), /Fetched /);
   // States and flags sit on a line of their own that wraps, so a long name or branch never cuts them off at 368 px.
   const headEl = byId(tree, "git-head");
@@ -1181,15 +1184,16 @@ test("Fetch, Pull and Push: fetch rescans and locks the buttons, pull --ff-only 
   assert.ok(byId(tree, "git-write-busy"), "the panel says a git action is running");
   assert.ok(await until(() => panel.writeDone && !panel.busy));
   state.execDelay = null;
-  assert.equal(panel.writeDone.sentence, "Fetched from origin.");
+  assert.ok(panel.writeDone.sentence.endsWith(": Fetched from origin."), panel.writeDone.sentence);
+  assert.match(panel.writeDone.sentence, /^25 actions \(.+\): Fetched from origin\.$/, "the result names the repository and folder");
   assert.ok(await until(() => panel.repo?.behind === 1));
   tree = panel.render(ctx.cx);
   assert.equal(texts(byId(tree, "git-fetch")), "Fetch", "unlocked again");
   assert.equal(texts(byId(tree, "git-pull")), "Pull 1", "pull shows how many commits are behind");
-  assert.equal(texts(byId(tree, "git-write-done-text")), "Fetched from origin.");
+  assert.match(texts(byId(tree, "git-write-done-text")), /: Fetched from origin\.$/);
   // Pull --ff-only brings the other commit, no question needed when no worker is there.
   byId(tree, "git-pull").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence?.startsWith("Pulled with a fast-forward") && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Pulled with a fast-forward") && !panel.busy));
   assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "from other\n");
   assert.ok(await until(() => panel.repo?.behind === 0));
   // Push: a question first, naming the remote, both branches and the commit count.
@@ -1201,7 +1205,7 @@ test("Fetch, Pull and Push: fetch rescans and locks the buttons, pull --ff-only 
   byId(tree, "git-push").handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-confirm-question")), "Push branch main to remote origin's branch main? 1 commit will be pushed.");
+  assert.match(texts(byId(tree, "git-confirm-question")), /^25 actions \(.+\): Push branch main to remote origin's branch main\? 1 commit will be pushed\.$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Push main");
   assert.equal(texts(byId(tree, "git-confirm-no")), "Cancel");
   // Cancel: nothing is pushed.
@@ -1216,7 +1220,7 @@ test("Fetch, Pull and Push: fetch rescans and locks the buttons, pull --ff-only 
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Pushed main to origin/main." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Pushed main to origin/main.") && !panel.busy));
   assert.equal(git(bare, ["rev-parse", "main"]).trim(), git(repo, ["rev-parse", "HEAD"]).trim());
   const pushCall = state.execCalls.map(([, args]) => args).find((args) => args.includes("push"));
   assert.ok(pushCall, "a push ran");
@@ -1258,7 +1262,7 @@ test("Push without upstream says it will create one; a changed HEAD after the qu
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy));
-  assert.equal(panel.writeError.sentence, "HEAD changed since you looked. Nothing was pushed; look again and push.");
+  assert.ok(panel.writeError.sentence.endsWith(": HEAD changed since you looked. Nothing was pushed; look again and push."), panel.writeError.sentence);
   assert.equal(git(bare, ["rev-parse", "main"]).trim(), before, "nothing was pushed");
   tree = panel.render(ctx.cx);
   assert.match(texts(byId(tree, "git-write-error")), /HEAD changed since you looked/);
@@ -1306,7 +1310,7 @@ test("Pull asks before touching a repository where a worker is at work (in any o
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   const q = texts(byId(tree, "git-confirm-question"));
-  assert.match(q, /Delivery is working in this repository or one of its worktrees\. Pull --ff-only anyway\?/);
+  assert.match(q, /: Delivery is working in this repository or one of its worktrees\. Pull --ff-only anyway\?$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Pull anyway");
   assert.equal(texts(byId(tree, "git-confirm-no")), "Cancel");
   // Cancel: nothing is pulled.
@@ -1319,7 +1323,7 @@ test("Pull asks before touching a repository where a worker is at work (in any o
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence?.startsWith("Pulled") && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Pulled with a fast-forward") && !panel.busy));
   assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "from other\n");
 });
 
@@ -1335,7 +1339,8 @@ test("Pull with no upstream says so plainly in the panel and runs no git write",
   byId(tree, "git-pull").handlers.click({}, ctx.cx);
   await ctx.settle();
   const after = panel.render(ctx.cx);
-  assert.equal(panel.writeError.sentence, "This branch has no upstream branch yet. Push it first, then pull.");
+  assert.ok(panel.writeError.sentence.endsWith(": This branch has no upstream branch yet. Push it first, then pull."), panel.writeError.sentence);
+  assert.match(panel.writeError.sentence, /^34 no upstream \(.+\): /, "the result names the repository and folder");
   assert.match(texts(byId(after, "git-write-error-text")), /no upstream branch yet/);
   assert.equal(state.execCalls.some(([, args]) => args.includes("pull")), false, "no pull was run");
 });
@@ -1388,7 +1393,7 @@ test("Branches tab: current first with last commit and ahead/behind, search, a l
   tree = panel.render(ctx.cx);
   // Switch to feat/x: no worker about, so no question.
   byId(tree, "git-branch-switch-local-1").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Switched to feat/x." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Switched to feat/x.") && !panel.busy));
   assert.ok(await until(() => panel.repo?.branch === "feat/x"));
   // The list reloads after the scan: feat/x is now first and current.
   tree = panel.render(ctx.cx);
@@ -1431,7 +1436,7 @@ test("Branches: remote switch asks first, a branch in another worktree says wher
   rsw.handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-confirm-question")), "Switch to a new local branch remote-only, tracking origin/remote-only?");
+  assert.match(texts(byId(tree, "git-confirm-question")), /: Switch to a new local branch remote-only, tracking origin\/remote-only\?$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Create and switch");
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
   assert.ok(await until(() => panel.writeDone?.sentence?.includes("tracking origin/remote-only") && !panel.busy));
@@ -1457,7 +1462,7 @@ test("Branches: remote switch asks first, a branch in another worktree says wher
   byId(tree, `git-branch-switch-local-${mainIndex}`).handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Switch to main anyway?");
+  assert.match(texts(byId(tree, "git-confirm-question")), /: Delivery is working in this repository or one of its worktrees\. Switch to main anyway\?$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Switch anyway");
   byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
   assert.equal(panel.repo.branch, "remote-only", "cancel switches nothing");
@@ -1501,7 +1506,7 @@ test("Stashes tab: Stash changes with message and untracked, the list, a stash's
   // Stash with a message, untracked included.
   panel.stashMessage.set_value("before switch");
   byId(tree, "git-stash-push").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Stashed your changes, untracked files included." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Stashed your changes, untracked files included.") && !panel.busy));
   assert.equal(existsSync(join(repo, "untracked.txt")), false, "untracked file went into the stash");
   tree = panel.render(ctx.cx);
   assert.ok(await until(() => panel.stashes?.length === 1));
@@ -1541,7 +1546,7 @@ test("Stashes tab: Stash changes with message and untracked, the list, a stash's
   assert.ok(byId(tree, "git-stash-0"));
   // Pop from the list: the changes come back and the list empties.
   byId(tree, "git-stash-pop-0").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Popped the stash." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Popped the stash.") && !panel.busy));
   assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "one\nchange\n");
   assert.equal(readFileSync(join(repo, "untracked.txt"), "utf8"), "new file\n");
   tree = panel.render(ctx.cx);
@@ -1578,7 +1583,7 @@ test("Stashes: untracked off, a worker named and asked before stashing and poppi
   byId(tree, "git-stash-push").handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Stash changes anyway?");
+  assert.match(texts(byId(tree, "git-confirm-question")), /: Delivery is working in this repository or one of its worktrees\. Stash changes anyway\?$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Stash anyway");
   byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
   assert.equal(panel.confirm, null);
@@ -1587,7 +1592,7 @@ test("Stashes: untracked off, a worker named and asked before stashing and poppi
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Stashed your changes." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Stashed your changes.") && !panel.busy));
   assert.equal(existsSync(join(repo, "left.txt")), true, "the untracked file was not stashed when the box was off");
   tree = panel.render(ctx.cx);
   assert.ok(await until(() => panel.stashes?.length === 1));
@@ -1597,10 +1602,10 @@ test("Stashes: untracked off, a worker named and asked before stashing and poppi
   byId(tree, "git-stash-pop-0").handlers.click({}, ctx.cx);
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
-  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Pop the stash anyway?");
+  assert.match(texts(byId(tree, "git-confirm-question")), /: Delivery is working in this repository or one of its worktrees\. Pop the stash anyway\?$/);
   assert.equal(texts(byId(tree, "git-confirm-yes")), "Pop anyway");
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => panel.writeDone?.sentence === "Popped the stash." && !panel.busy));
+  assert.ok(await until(() => panel.writeDone?.sentence?.endsWith(": Popped the stash.") && !panel.busy));
   assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "changed\n");
   // Conflict: the stash is kept and the conflicted file is named in the sentence.
   const repo2 = newRepo("stash conflict ui");
@@ -1625,4 +1630,183 @@ test("Stashes: untracked off, a worker named and asked before stashing and poppi
   assert.match(texts(byId(t2, "git-write-error-text")), /Conflicts in a\.txt/);
   assert.equal(p2.stashes?.[0]?.hash?.length > 0, true, "the stash is still listed");
   assert.equal(git(repo2, ["stash", "list"]).trim().split("\n").length, 1, "the stash was kept in git");
+});
+
+// ------------------------------------------------------------------------------------------------ review fixes M2, M5, nits
+test("a question belongs to one repository: cleared on repo, worker, branch and tab changes, named with repo and folder, identity checked at yes", async () => {
+  light();
+  const bareA = bareRemote("alpha remote");
+  const a = newRepo("alpha", { remote: "git@github.com:example/alpha-repo.git" });
+  commit(a, [["a.txt", "a\n"]], "alpha one");
+  git(a, ["config", "remote.origin.pushurl", bareA]);
+  git(a, ["push", "-q", "-u", "origin", "main"]);
+  commit(a, [["b.txt", "b\n"]], "alpha two");
+  const bareB = bareRemote("beta remote");
+  const b = newRepo("beta", { remote: "git@github.com:example/beta-repo.git" });
+  commit(b, [["c.txt", "c\n"]], "beta one");
+  git(b, ["config", "remote.origin.pushurl", bareB]);
+  git(b, ["push", "-q", "-u", "origin", "main"]);
+  commit(b, [["d.txt", "d\n"]], "beta two");
+  const { state, ctx } = world({ repos: [a, b] });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  // Push question for alpha: names the repository and its folder.
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-confirm-question")), /^alpha-repo \(.*alpha\): Push branch main to remote origin's branch main\? 1 commit will be pushed\.$/);
+  // Picking beta in the chooser clears the question and any result for alpha.
+  panel.writeDone = { sentence: "alpha result" };
+  byId(tree, "git-repo-choice-1").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.repo?.repoName === "beta-repo" && !panel.scanning));
+  assert.equal(panel.confirm, null, "the alpha question does not follow to beta");
+  assert.equal(panel.writeError, null); assert.equal(panel.writeDone, null, "old results are cleared too");
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-confirm"), null);
+  // Beta push question: names beta and its folder; changing the branch clears it.
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-confirm-question")), /^beta-repo \(.*beta\): Push branch main/);
+  git(b, ["checkout", "-q", "-b", "other"]);
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  assert.equal(panel.confirm, null, "a branch change clears the question");
+  // Tab change clears a question too.
+  commit(b, [["e.txt", "e\n"]], "beta three");
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-branches").handlers.click({}, ctx.cx);
+  assert.equal(panel.confirm, null, "changing the tab clears the question");
+  // Worker switch clears a question.
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-graph").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  focusPane(state, 1);
+  tree = panel.render(ctx.cx);
+  assert.equal(panel.confirm, null, "changing worker clears the question");
+  // The identity is compared again at yes: if the shown repository changed behind the question, nothing is done.
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  const before = git(bareA, ["rev-parse", "main"]).trim();
+  panel.repo = { ...panel.repo, folder: a, repoName: "alpha-repo", branch: "main" };
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  await ctx.settle();
+  assert.equal(panel.confirm, null);
+  assert.match(panel.writeError.sentence, /That question was for another repository or branch; nothing was done/);
+  assert.equal(git(bareA, ["rev-parse", "main"]).trim(), before, "alpha was not pushed from beta's screen");
+  assert.equal(panel.busy, null);
+});
+
+test("after a time limit the panel says Still running with the time, has no Stop button, and keeps a timeout card with Check again", async () => {
+  light();
+  const repo = newRepo("timeout card");
+  commit(repo, [["a.txt", "a\n"]], "one");
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  // Busy for 12 s: the Still running card shows the time; the panel stays readable; no Stop button anywhere.
+  panel.busy = { what: "switch", worker: panel.workerKey, folder: panel.repo.folder, since: Date.now() - 12_000 };
+  let tree = panel.render(ctx.cx);
+  const still = byId(tree, "git-write-still-text");
+  assert.ok(still, "a Still running card after 10 s");
+  assert.match(texts(still), /Still running: Switch — 1[0-9] s\./, "names what and the time");
+  assert.match(texts(still), /keep reading the panel/i);
+  assert.equal(byId(tree, "git-row-0") !== null, true, "the graph stays readable");
+  const stopNode = []; walk(tree, (n) => { if (/\bstop\b/i.test(n.text ?? "") || /\bstop\b/i.test(n.attrs?.accessibility_label ?? "")) stopNode.push(n.elId ?? n.text); });
+  assert.deepEqual(stopNode, [], "no Stop button for a folder-changing write");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "writes stay locked");
+  // At 9 s it is not shown yet.
+  panel.busy.since = Date.now() - 9_000;
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-still"), null);
+  panel.busy = null;
+  // Make a real timeout record in this repository (runWrite with a timeout result).
+  const folder = panel.repo.folder;
+  const timed = await gitMod.runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "host words" }));
+  assert.equal(timed.kind, "timeout");
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-write-timeout"), "the timeout card is shown");
+  let txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.match(txt, /^\d+ timeout card \(.+\): Git took too long; Meoworc stopped waiting/);
+  assert.match(txt, /No lock file is left/);
+  assert.match(txt, /Check again/);
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "writes locked after the timeout");
+  // Details shows the host's words.
+  byId(tree, "git-write-timeout-details").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-write-timeout-detail")), "host words");
+  // A lock left behind is named with its path, keeps the panel locked and is never removed by Meoworc.
+  const lock = join(folder, ".git", "index.lock");
+  writeFileSync(lock, "");
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  tree = panel.render(ctx.cx);
+  txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.match(txt, /Lock file still left:/);
+  assert.ok(txt.includes(lock), "names the lock path");
+  assert.equal(existsSync(lock), true, "never removes a lock itself");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "still locked");
+  // Removing the lock in the terminal and pressing Check again unlocks, with a result naming repo and folder.
+  rmSync(lock);
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Git looks finished") && !panel.busy));
+  await ctx.settle();
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-timeout"), null, "the timeout card goes when the check clears it");
+  assert.match(texts(byId(tree, "git-write-done-text")), /^\d+ timeout card \(.+\): Git looks finished/);
+  assert.equal(typeof byId(tree, "git-fetch").handlers.click, "function", "writes unlock after the check");
+});
+
+test("bare repositories offer no Fetch/Pull/Push; an agent whose folder is not known is named, another machine's is not", async () => {
+  light();
+  // A bare repository: no working tree, so no write buttons.
+  const bare = join(root, `${++n} real bare.git`);
+  git(root, ["init", "-q", "--bare", "-b", "main", bare]);
+  const wb = world({ repo: bare });
+  const pb = new GitPanel(wb.ctx.cx);
+  await pb.scan(wb.ctx.cx);
+  const tb = pb.render(wb.ctx.cx);
+  assert.equal(byId(tb, "git-fetch"), null);
+  assert.equal(byId(tb, "git-pull"), null);
+  assert.equal(byId(tb, "git-push"), null);
+  assert.ok(byId(tb, "git-bare-note"), "the bare note is there");
+  // A worker in a pane whose folder is not known yet is named and asked before pulling.
+  const bareRemoteDir = bareRemote("unknown agent remote");
+  const repo = newRepo("unknown agent");
+  commit(repo, [["a.txt", "a\n"]], "base");
+  git(repo, ["remote", "add", "origin", bareRemoteDir]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bareRemoteDir, "unknown agent other");
+  commit(other, [["b.txt", "b\n"]], "remote work");
+  git(other, ["push", "-q"]);
+  const { state, ctx } = world({ repo });
+  state.spaces[0].tabs.push({ id: "t2", active: false, named: true, name: "Delivery", status: null });
+  state.panes.push({ pane: "p2", tab: "t2", terminal: "term2", cwd: null, focused: false });
+  // Another machine's agent with the same path spelling must not be asked.
+  state.spaces.push({ id: "s2", name: "remote", active: false, machine: "vps", folder: repo, tabs: [{ id: "t3", active: true, named: true, name: "Remote", status: null }] });
+  state.panes.push({ pane: "p3", tab: "t3", terminal: "term3", cwd: repo, focused: false });
+  state.agents = [
+    { pane: "p2", address: "term2", tab: "t2", tab_name: "Delivery", space: "s1", space_name: "web-shop" },
+    { pane: "p3", address: "term3", tab: "t3", tab_name: "Remote", space: "s2", space_name: "remote" },
+  ];
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-pull").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  const q = texts(byId(tree, "git-confirm-question"));
+  assert.match(q, /^.+unknown agent remote \(.+\): Delivery has no folder known yet and may be working in this repository\. Pull --ff-only anyway\?$/);
+  assert.equal(q.includes("Remote"), false, "an agent on another machine with the same path is not taken for one here");
+  byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
 });

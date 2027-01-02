@@ -244,8 +244,10 @@ What it shows:
   sentence with git's own localised words under Details.
 - **Fetch, Pull and Push:** Fetch reads the chosen remote and refreshes the counts. Pull runs `pull --ff-only` on the
   current branch only (never a merge commit and never a rebase, whatever `pull.rebase` or `pull.ff` say), and says
-  plainly when there is no upstream, a detached HEAD, a merge or rebase under way, or the branch or HEAD changed
-  since you looked. Push asks first in a card naming the remote, both branches and the number of commits, and
+  plainly when there is no upstream or it is gone, a detached HEAD, a merge, rebase, cherry-pick, revert, bisect or
+  git am under way (with conflicted files counted), when the branch and its upstream have diverged (both sides have
+  new commits; merge or rebase in the terminal or let the worker do it), or when the branch or HEAD changed since
+  you looked. A bare repository hides Fetch, Pull and Push (it has no working tree). Push asks first in a card naming the remote, both branches and the number of commits, and
   whether it will create the upstream or recreate a gone remote branch; Cancel does nothing. After you press Push
   it reads HEAD, the branch and the recorded remote target again; if any changed, nothing is pushed and it says so.
   It pushes only the branch shown, with the full refspec `refs/heads/a:refs/heads/b`: never force, never tags,
@@ -255,15 +257,23 @@ What it shows:
   ahead/behind) and remote branches, with a search box. **Switch** switches to a local branch, or to a remote
   branch as a new local tracking branch after a question saying so; never to a commit or a detached HEAD. A branch
   open in another worktree says which folder and cannot be switched to from here. With uncommitted changes git
-  decides: its refusal comes back in plain words with a **Stash changes** button that opens the Stashes tab.
+  decides: its refusal comes back in plain words with a **Stash changes** button that opens the Stashes tab. Every
+  question and every result names the repository and its folder; a question belongs to one repository and branch
+  and is cleared when the repository, worker, branch or tab changes, with its identity compared again when you
+  press yes.
 - **Stashes:** each stash with its message, branch, age and file count, a **Stash changes** form (optional message;
   **Include untracked files**, a visible checkbox, on at first — ignored files are never taken) and **Pop** per
   stash. Choosing a stash shows its files as for a commit (tracked changes and untracked files), and a file's
-  changes with the same view. Pop uses the stash's commit id, its number looked up again right before; on a conflict
-  the stash is kept and the files in conflict are named; an untracked file that would be overwritten is git's
-  refusal in plain words and the stash is kept.
+  changes with the same view. Pop applies the stash by its commit id (`git stash apply <id>`), then reads the list
+  again and drops only the entry with exactly that id; if another git command shifted the numbers in between and
+  git dropped a different entry, that one is put back at once with `git stash store` and its message, and the panel
+  says so; if nothing with the id is left, nothing is dropped. On a conflict or a doubt the stash is kept, the
+  files in conflict are named, and an untracked file that would be overwritten is git's refusal in plain words with
+  the stash kept. Only conflicted files with no stash to make is refused as "resolve the conflicts first", never
+  "nothing to stash".
 - **Before switch, pull, stash and pop:** if a worker (C.A.T or an agent) is working in this repository or any of
-  its worktrees, the question names them and asks first.
+  its worktrees, the question names them and asks first; a worker whose folder is not known yet is named as such,
+  and one on another machine is not taken for one here.
 - **Calm:** nothing is read while the panel is hidden, the window is inactive, or during `herdr-app check`. The shown
   folder is followed with `watchFolder` and a slow poll (8 seconds; 30 seconds after a failure), one scan at a time.
   The home folder and another machine's folder are not watched here; they poll.
@@ -283,9 +293,11 @@ What writing does, and never does: one write runs at a time (the buttons rest wh
 read again right before; a branch, HEAD, target branch, stash or recorded remote target that changed meanwhile
 means nothing runs and one sentence says so. Only these commands: **fetch**, **pull --ff-only**, **push** (with the
 full refspec of the branch shown), **switch** (a local branch, or a remote branch as a new local tracking branch)
-and **stash push** / **stash pop**. Nothing else: no `--force`, `--force-with-lease`, drop, clear, reset, clean,
-checkout of paths, merge, rebase, amend, delete, tags or mirror (a mirror remote is turned off for that push).
-Names from git are checked and never read as options; every call goes through `exec` with an argument list.
+and **stash push** / **stash pop** (apply by commit id, then a drop of only a freshly listed id, with a store only
+to put back an entry dropped by mistake). Nothing else: no `--force`, `--force-with-lease`, clear, reset, clean,
+checkout of paths, merge, rebase, amend, delete, tags or mirror (a mirror remote is turned off for that push), and
+drop and store are built in that one place only. Names from git are checked and never read as options; every call
+goes through `exec` with an argument list.
 For writes **your own configuration counts**: your git hooks run as in the terminal (pre-push, post-checkout,
 post-merge and so on), your filters run (Git LFS works), and your signing settings apply — unlike reading, which
 runs none of them. Your own credential helpers (macOS keychain, `gh`, Git Credential Manager) are kept and only
@@ -295,18 +307,24 @@ and does not already set it (an environment command still wins), or used for the
 a wrapper or other program is left exactly as it is. A made-up helper that signs in succeeds and its secret is
 never read, shown or logged; a helper that hangs ends at the time limit; no helper fails at once.
 
-Time limits: 60 s for fetch and push, 120 s for pull, 45 s for switch, 30 s for stash push and pop; a hook, filter
-or signer that asks for input ends at the limit. What a stopped write leaves: **fetch** leaves the working tree and
-index untouched; **push** leaves the local repository unchanged and the remote may or may not have taken the branch
-(fetch before pushing again); **pull** stopped during its local fast-forward may leave `.git/index.lock` and files
-part updated (run `git status` in the terminal); **switch**, **stash push** and **stash pop** stopped while updating
-files may leave `.git/index.lock` (run `git status`); a stopped **stash pop** keeps the stash until a pop finishes.
-A lock left behind is named in the message with what to do. A failure gives one plain sentence — lock file, merge
-or rebase under way, uncommitted changes or an untracked file that would be overwritten, a stash pop conflict with
-the conflicted files named and the stash kept, a missing stash or branch, no upstream, a rejected non-fast-forward
-push, a branch open in another worktree, a hook that stopped it, a signing failure, no sign-in or a refused one, an
+Time limits are a last resort, not the normal answer to slowness: about 5 minutes for fetch and push, and 10
+minutes (Herdr's maximum) for the commands that change the folder (pull, switch, stash push and pop), because
+Herdr ends git hard and a limit hit during a folder change can leave a half-changed folder and a lock. After about
+10 s the panel says **Still running: …** with the time and stays readable; there is no Stop button for the
+commands that change the folder. When the limit is reached Meoworc only knows it stopped waiting: Herdr kills git
+itself, not its children, so a hook, filter, helper, ssh or signer may still be finishing. The panel then reads
+the state and says what it finds — any lock file left, with its path; the changed files now; whether the stash is
+still listed; and after a timed-out push, what the remote has (read with `ls-remote`) — and what to do. A lock
+left behind is named and never removed by Meoworc. Writes in that repository stay locked until **Check again**
+finds no lock file and the repository readable (and, for a push, updates the remote answer); a timeout card says
+what was found and carries the button. Other failures give one plain sentence — lock file (any `.lock`, with its
+path), merge/rebase/cherry-pick/revert/bisect/git am under way with conflicted files counted, uncommitted changes
+or an untracked file that would be overwritten, a diverged pull, a stash pop conflict with the conflicted files
+named and the stash kept, a missing stash or branch, no upstream or a gone one, a rejected non-fast-forward push,
+a branch open in another worktree, a hook that stopped it, a signing failure, no sign-in or a refused one, an
 unreachable remote, old git, not a repository, dubious ownership, a missing folder, an unreachable machine — with
-git's own words under **Details**, sign-ins in addresses removed.
+git's own words under **Details**, sign-ins in addresses removed. Only a missing program says **Git is not
+installed**; any other refusal to start says **Git could not finish** with the host's words under Details.
 
 Sizes, measured on a made-up repository with 20,001 commits and 201 branches and a 20,000-line diff: a whole panel
 scan (probe, first page of 40 commits, commit count, branch and stash counts, lanes) takes about 0.15–0.2 seconds; a

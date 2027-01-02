@@ -13,7 +13,7 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { branches, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
+import { branches, checkTimedOut, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, stashFileDiff, stashFiles, stashPop, stashPush, stashes, switchBranch, timedOutWrite, uncommittedFiles, worktrees, writeRunning } from "./git.js";
 import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
@@ -25,6 +25,7 @@ export const ROW_NARROW = 32; // one-line graph rows at a narrow panel
 export const ROW_WIDE = 46; // graph rows at a wide panel: title on the first line, author and age below
 export const WIDE_AT = 520; // panel width from which graph rows show the author's name on a quiet second line
 export const POLL_MS = 8000; // slow poll while the panel shows
+export const STILL_AFTER = 10_000; // after about 10 s the panel says Still running with the time
 export const DETAIL_MIN = 150;
 export const DETAIL_MAX = 620;
 /** The chrome around the graph at a narrow panel, for the room left at a window height (tests use it). */
@@ -153,20 +154,65 @@ export class GitPanel {
 
   workerLabel() { return folderLabel(this.context?.name); }
 
-  /** A write is running (this panel's or another's): the write buttons rest and cannot be pressed. */
-  locked() { return Boolean(this.busy) || Boolean(writeRunning()); }
-
-  agentConfirm(workers, what, verb, yesLabel, run) {
-    const names = workers.length === 1 ? workers[0] : `${workers.slice(0, -1).join(", ")} and ${workers.at(-1)}`;
-    const isAre = workers.length === 1 ? "is" : "are";
-    return {
-      kind: "agent", what, yesLabel,
-      question: `${names} ${isAre} working in this repository or one of its worktrees. ${verb} anyway?`,
-      run,
-    };
+  /** Names the repository and its folder in every question and result. */
+  repoTag(folder = this.repo?.folder) {
+    const r = this.repo && this.repo.folder === folder ? this.repo : null;
+    const base = String(folder ?? "").replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() ?? "";
+    const name = r?.repoName || base || "repository";
+    const short = folder ? (shortFolder(folder, home()) || folder) : "";
+    return short ? `${name} (${short})` : name;
   }
 
-  /** The workers (agents) whose live folder lies in this repository or any of its worktrees. */
+  /** The repository's identity a question belongs to: compared again when the person presses yes. */
+  repoIdentity() {
+    return JSON.stringify([this.repo?.folder ?? null, this.repo?.repoName ?? null, this.repo?.branch ?? null, this.machine ?? null]);
+  }
+
+  /** Sets a waiting question, carrying the repository's identity and naming the repository and folder. */
+  confirmFor({ kind, what, yesLabel, question, run }) {
+    this.confirm = {
+      kind, what, yesLabel, run,
+      question: `${this.repoTag()}: ${question}`,
+      repoId: this.repoIdentity(),
+    };
+    return this.confirm;
+  }
+
+  /** A plain error result for this repository, naming it, kept in this worker's place. */
+  setWriteError(sentence, kind = "git", detail = "") {
+    this.writeError = { sentence: `${this.repoTag()}: ${sentence}`, detail, kind };
+    this.writeDone = null; this.writeShowDetails = false;
+    this.savePlace();
+  }
+
+  /** A write is running (this panel's or another's), or this repository is locked after a timeout: the write
+   *  buttons rest and cannot be pressed. */
+  locked() {
+    if (this.busy || writeRunning()) return true;
+    return Boolean(this.repo && timedOutWrite(this.repo.folder, this.machine));
+  }
+
+  agentPhrase(w) {
+    const join = (xs) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+    const bits = [];
+    if (w?.inside?.length) bits.push(`${join(w.inside)} ${w.inside.length === 1 ? "is" : "are"} working in this repository or one of its worktrees.`);
+    if (w?.unknown?.length) bits.push(`${join(w.unknown)} ${w.unknown.length === 1 ? "has" : "have"} no folder known yet and may be working in this repository.`);
+    return bits.join(" ");
+  }
+
+  hasAgents(w) { return Boolean(w && ((w.inside?.length ?? 0) > 0 || (w.unknown?.length ?? 0) > 0)); }
+
+  agentConfirm(w, what, verb, yesLabel, run) {
+    return this.confirmFor({
+      kind: "agent", what, yesLabel,
+      question: `${this.agentPhrase(w)} ${verb} anyway?`,
+      run,
+    });
+  }
+
+  /** Workers (agents) on this machine whose live folder lies in this repository or any of its worktrees, plus
+   *  those whose folder is not known yet (said rather than staying silent). Agents on another machine are skipped
+   *  even when their path reads the same. */
   async workingAgents(folder) {
     let roots = [folder];
     try {
@@ -174,31 +220,43 @@ export class GitPanel {
       if (wt.ok && wt.worktrees.length) roots = wt.worktrees.map((w) => w.path);
     } catch { /* keep the shown folder */ }
     const common = this.repo?.commonDir ?? await commonDirOf(folder, { on: this.machine });
-    const found = [];
+    const inside = [], unknown = [];
     for (const a of agents()) {
+      const space = spaces().find((sp) => sp.id === a.space) ?? this.context?.space ?? null;
+      const machine = space?.machine ?? null;
+      if (machine !== (this.machine ?? null)) continue; // another machine: its paths can read the same
       const pane = panes().find((p) => p.pane === a.pane) || panes().find((p) => p.terminal && a.address && p.terminal === a.address);
-      const cwd = pane?.cwd;
-      if (!cwd) continue;
+      const cwd = pane?.cwd || null;
+      const tab = pane ? (this.context?.space?.tabs?.find((t) => t.id === pane.tab) ?? null) : null;
+      let name = "";
+      try { if (pane) name = this.workerNameFor(pane, tab); } catch { name = ""; }
+      if (!name) name = tab?.name || a.tab_name || "A worker";
+      if (!pane || !cwd) { unknown.push(name); continue; }
       // Inside one of the worktree folders, or (when a path is a link to another spelling) the same common git folder.
       let here = roots.some((root) => pathInside(cwd, root));
       if (!here && common) here = (await commonDirOf(cwd, { on: this.machine })) === common;
-      if (!here) continue;
-      const tab = this.context?.space?.tabs?.find((t) => t.id === pane.tab) ?? null;
-      let name = "";
-      try { name = this.workerNameFor(pane, tab); } catch { name = ""; }
-      if (!name) name = tab?.name || a.tab_name || "A worker";
-      found.push(name);
+      if (here) inside.push(name);
     }
-    return [...new Set(found.filter(Boolean))];
+    return { inside: [...new Set(inside.filter(Boolean))], unknown: [...new Set(unknown.filter(Boolean))] };
   }
 
-  /** Keeps a write's answer in the place it belongs to (and redraws), or in that worker's resting place. */
-  finishWrite(result, { worker, epoch, folder, cx }) {
+  /** Keeps a write's answer in the place it belongs to (and redraws), or in that worker's resting place. Every
+   *  result names the repository and folder. A timeout is shown by the repository's timeout card instead. */
+  finishWrite(result, { worker, epoch, folder, cx, tag = null }) {
     this.busy = null;
     if (this.closed) return;
+    if (result.kind === "timeout") {
+      if (this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
+        this.writeError = null; this.writeDone = null; this.writeShowDetails = false;
+        this.savePlace(); this.notify(cx);
+      }
+      return;
+    }
+    const label = tag ?? this.repoTag(folder);
+    const sentence = `${label}: ${result.sentence || (result.ok ? "Done." : "Git could not do that.")}`;
     const patch = result.ok
-      ? { writeDone: { sentence: result.sentence || "Done." }, writeError: null, writeShowDetails: false }
-      : { writeError: { sentence: result.sentence || "Git could not do that.", detail: result.detail ?? "", kind: result.kind ?? "git" }, writeDone: null, writeShowDetails: false };
+      ? { writeDone: { sentence }, writeError: null, writeShowDetails: false }
+      : { writeError: { sentence, detail: result.detail ?? "", kind: result.kind ?? "git" }, writeDone: null, writeShowDetails: false };
     if (this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
       Object.assign(this, patch);
       this.savePlace();
@@ -210,15 +268,32 @@ export class GitPanel {
     }
   }
 
+  /** Checks a repository locked after a timeout; unlocks when the repository reads and no lock is left. */
+  async recheckTimeout(cx) {
+    if (!this.repo || this.closed) return;
+    if (this.busy || writeRunning()) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    let r;
+    try { r = await checkTimedOut(folder, { on }); } catch { r = { ok: false, blocked: true }; }
+    if (this.closed) return;
+    if (this.workerKey !== worker || this.epoch !== epoch || this.repo?.folder !== folder) return;
+    if (!r.blocked) {
+      this.writeError = null;
+      this.writeDone = { sentence: `${this.repoTag()}: Git looks finished — no lock is left and the repository reads normally. Writes are unlocked.` };
+      this.savePlace();
+    }
+    this.notify(cx);
+  }
+
   async doFetch(cx) {
     if (this.locked() || !this.repo) return;
-    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
-    this.busy = { what: "fetch", worker };
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch, tag = this.repoTag();
+    this.busy = { what: "fetch", worker, since: Date.now(), folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     let r;
     try { r = await fetchRemote(folder, { on }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
-    this.finishWrite(r, { worker, epoch, folder, cx });
+    this.finishWrite(r, { worker, epoch, folder, cx, tag });
   }
 
   async askPull(cx) {
@@ -226,19 +301,14 @@ export class GitPanel {
     const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
     const expected = { branch: this.repo.branch, head: this.repo.head };
     this.confirm = null; this.writeDone = null;
-    if (!this.repo.branch) {
-      this.writeError = { sentence: "You are not on a branch. Switch to a branch before pulling.", detail: "" };
-      this.savePlace(); this.notify(cx); return;
-    }
-    if (!this.repo.upstream) {
-      this.writeError = { sentence: "This branch has no upstream branch yet. Push it first, then pull.", detail: "" };
-      this.savePlace(); this.notify(cx); return;
-    }
+    if (!this.repo.branch) { this.setWriteError("You are not on a branch. Switch to a branch before pulling."); this.notify(cx); return; }
+    if (this.repo.upstreamGone) { this.setWriteError(`The upstream branch ${this.repo.upstream} is gone; push to create it again, or set another upstream in the terminal.`, "upstream-gone"); this.notify(cx); return; }
+    if (!this.repo.upstream) { this.setWriteError("This branch has no upstream branch yet. Push it first, then pull.", "no-upstream"); this.notify(cx); return; }
     this.writeError = null; this.notify(cx);
     const workers = await this.workingAgents(folder);
-    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
-    if (workers.length) {
-      this.confirm = this.agentConfirm(workers, "pull", "Pull --ff-only", "Pull anyway", (c) => this.doPull(folder, on, expected, worker, epoch, c));
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked() || this.confirm) return;
+    if (this.hasAgents(workers)) {
+      this.agentConfirm(workers, "pull", "Pull --ff-only", "Pull anyway", (c) => this.doPull(folder, on, expected, worker, epoch, c));
       this.notify(cx);
       return;
     }
@@ -246,14 +316,14 @@ export class GitPanel {
   }
 
   async doPull(folder, on, expected, worker, epoch, cx) {
-    if (this.closed) return;
-    if (this.locked()) return;
-    this.busy = { what: "pull", worker };
+    if (this.closed || this.locked()) return;
+    const tag = this.repoTag();
+    this.busy = { what: "pull", worker, since: Date.now(), folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     let r;
     try { r = await pullFastForward(folder, { on, expected }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
-    this.finishWrite(r, { worker, epoch, folder, cx });
+    this.finishWrite(r, { worker, epoch, folder, cx, tag });
   }
 
   async askPush(cx) {
@@ -263,27 +333,28 @@ export class GitPanel {
     this.notify(cx);
     let plan;
     try { plan = await planPush(folder, { on }); } catch (e) { plan = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
-    if (this.closed || this.workerKey !== worker || this.epoch !== epoch) return;
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked() || this.confirm) return;
     if (!plan.ok) {
-      this.writeError = { sentence: plan.sentence, detail: plan.detail ?? "" };
-      this.savePlace(); this.notify(cx); return;
+      if (this.repo?.folder === folder) { this.writeError = { sentence: `${this.repoTag()}: ${plan.sentence}`, detail: plan.detail ?? "", kind: plan.kind ?? "git" }; this.writeDone = null; this.savePlace(); this.notify(cx); }
+      return;
     }
-    this.confirm = {
+    this.confirmFor({
       kind: "push", what: "push", yesLabel: `Push ${plan.branch}`,
       question: pushQuestion(plan),
       run: (c) => this.doPush(plan, on, worker, epoch, c),
-    };
+    });
     this.notify(cx);
   }
 
   async doPush(plan, on, worker, epoch, cx) {
     if (this.closed || this.locked()) return;
-    this.busy = { what: "push", worker };
+    const tag = this.repoTag();
+    this.busy = { what: "push", worker, since: Date.now(), folder: plan.folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     let r;
     try { r = await pushBranch(plan, { on }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
-    this.finishWrite(r, { worker, epoch, folder: plan.folder, cx });
+    this.finishWrite(r, { worker, epoch, folder: plan.folder, cx, tag });
   }
 
   loadPlace(place) {
@@ -302,6 +373,8 @@ export class GitPanel {
   applyScan(scan) {
     for (const k of SCAN_FIELDS) this[k] = scan[k];
     this.machine = scan.machine;
+    // A waiting question belongs to one repository and branch: another repository or branch clears it.
+    if (this.confirm && this.confirm.repoId !== this.repoIdentity()) this.confirm = null;
   }
 
   scanFor(folder, machine) {
@@ -376,6 +449,7 @@ export class GitPanel {
     if (!this.shown()) { this.stopWatch(); return; }
     this.ensureWorker();
     this.maybeScan(cx);
+    if (this.busy) this.notify(cx); // the Still running time counts up each second
   }
 
   stopWatch() {
@@ -502,6 +576,8 @@ export class GitPanel {
   async pickRepo(folder, cx) {
     this.ensureWorker();
     if (this.chosenFolder === folder) return;
+    // The shown repository changes: any question and result for the old one go.
+    this.confirm = null; this.writeError = null; this.writeDone = null; this.writeShowDetails = false;
     this.chosenFolder = folder;
     this.savePlace();
     this.resetSelection();
@@ -749,11 +825,56 @@ export class GitPanel {
   confirmCard() {
     const c = this.confirm;
     const locked = this.locked();
+    const yes = (_e, cx) => {
+      const run = c.run, id = c.repoId;
+      this.confirm = null;
+      // The question belongs to one repository and branch: compare its identity again at yes.
+      if (id !== this.repoIdentity()) {
+        this.writeError = { sentence: `${this.repoTag()}: That question was for another repository or branch; nothing was done.`, detail: "", kind: "changed" };
+        this.writeDone = null; this.writeShowDetails = false; this.savePlace(); this.notify(cx);
+        return;
+      }
+      anyway(cx, (cc) => run(cc));
+    };
     return v_flex().id("git-confirm").flex_none().gap(8).rounded(16).bg(C.surface).p(10)
       .child(div().id("git-confirm-question").text_size(12.5).text_color(C.ink).whitespace_normal().child(c.question))
       .child(h_flex().id("git-confirm-buttons").flex_none().gap(6).items_center()
-        .child(this.actionButton("git-confirm-yes", c.yesLabel ?? "Continue", c.yesLabel ?? "Continue", locked ? undefined : (_e, cx) => { const run = c.run; this.confirm = null; anyway(cx, (cc) => run(cc)); }, { disabled: locked }))
+        .child(this.actionButton("git-confirm-yes", c.yesLabel ?? "Continue", c.yesLabel ?? "Continue", locked ? undefined : yes, { disabled: locked }))
         .child(this.actionButton("git-confirm-no", "Cancel", "Cancel: nothing is done", locked ? undefined : (_e, cx) => { this.confirm = null; this.notify(cx); })));
+  }
+
+  /** After a time limit: what was found and what the person can do; writes stay locked until Check again. */
+  timeoutCard(entry) {
+    const r = entry.report;
+    return v_flex().id("git-write-timeout").flex_none().gap(6).rounded(14).bg(C.card).border(1).border_color(C.line).p(10)
+      .child(div().id("git-write-timeout-text").text_size(12.5).text_color(C.ink).whitespace_normal().child(`${this.repoTag()}: ${r.sentence}`))
+      .child(h_flex().id("git-write-timeout-buttons").flex_none().gap(8).items_center().flex_wrap()
+        .child(this.actionButton("git-write-recheck", "Check again", "Check whether git has finished and any lock is gone", (_e, cx) => anyway(cx, (c) => this.recheckTimeout(c))))
+        .when(Boolean(r.detail), (el) => el.child(pill("git-write-timeout-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } })))
+        .when(this.writeShowDetails && Boolean(r.detail), (el) => el.child(div().id("git-write-timeout-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(r.detail))));
+  }
+
+  /** A write still running after about 10 s: says so with the time; no Stop button for folder-changing writes. */
+  stillCard(busy, secs) {
+    const verb = { fetch: "Fetch", pull: "Pull --ff-only", push: "Push", switch: "Switch", stashPush: "Stash changes", stashPop: "Pop the stash" }[busy.what] ?? "Git action";
+    return h_flex().id("git-write-still").flex_none().gap(8).items_center().rounded(14).bg(C.surface).p(10)
+      .child(icon("refresh", 14, C.label))
+      .child(div().id("git-write-still-text").flex_1().min_w(0).text_size(12).text_color(C.ink).whitespace_normal()
+        .child(`Still running: ${verb} — ${secs} s. You can keep reading the panel; writes wait until it finishes.`));
+  }
+
+  /** The status cards under the head: a timeout report, the Still running note after 10 s, and the last result. */
+  writeCards() {
+    const out = [];
+    const to = this.repo ? timedOutWrite(this.repo.folder, this.machine) : null;
+    if (to) out.push(this.timeoutCard(to));
+    if (this.busy) {
+      const secs = Math.max(0, Math.floor((Date.now() - (this.busy.since ?? Date.now())) / 1000));
+      if (secs >= Math.round(STILL_AFTER / 1000)) out.push(this.stillCard(this.busy, secs));
+    }
+    const msg = this.writeMessageCard();
+    if (msg) out.push(msg);
+    return out;
   }
 
   /** The last write's plain sentence (with git's words under Details) or the done note. */
@@ -793,6 +914,8 @@ export class GitPanel {
     if (r.state.rebase) states.push("Rebasing");
     if (r.state.cherryPick) states.push("Cherry-pick");
     if (r.state.revert) states.push("Revert");
+    if (r.state.bisect) states.push("Bisecting");
+    if (r.state.am) states.push("Applying patches");
     const flags = [];
     if (r.bare) flags.push(["git-bare", "Bare"]);
     if (r.upstreamGone) flags.push(["git-upstream-gone", "Upstream gone"]);
@@ -816,8 +939,9 @@ export class GitPanel {
           .child(icon("refresh", 11, C.label))
           .child(div().id("git-fetch-at").flex_none().text_size(11.5).text_color(C.label)
             .when(Boolean(r.fetchAt), (el) => el.tooltip(stamp(r.fetchAt, now))).child(fetch))))
-      // Fetch, Pull --ff-only and Push, with the behind and ahead counts. Rest while a write runs.
-      .child(h_flex().id("git-actions").flex_none().w_full().gap(6).items_center().flex_wrap()
+      // Fetch, Pull --ff-only and Push, with the behind and ahead counts. Rest while a write runs; none in a bare
+      // repository (there is no working tree to pull or switch).
+      .when(!r.bare, (el) => el.child(h_flex().id("git-actions").flex_none().w_full().gap(6).items_center().flex_wrap()
         .child(this.actionButton("git-fetch", this.busyOn("fetch") ? "Fetching…" : "Fetch",
           r.remote ? `Fetch from ${r.remote}` : "No remote to fetch from",
           this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.doFetch(c)), { disabled: this.locked() }))
@@ -827,7 +951,7 @@ export class GitPanel {
         .child(this.actionButton("git-push", this.busyOn("push") ? "Pushing…" : (r.ahead > 0 ? `Push ${r.ahead}` : "Push"),
           r.upstream ? `Push ${r.branch ?? "this branch"} to ${r.upstream}` : `Push ${r.branch ?? "this branch"} (a new upstream will be made)`,
           this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.askPush(c)), { disabled: this.locked() }))
-        .when(this.locked(), (el) => el.child(div().id("git-write-busy").text_size(11).text_color(C.label).child("A git action is running…"))))
+        .when(Boolean(this.busy) || Boolean(writeRunning()), (el) => el.child(div().id("git-write-busy").text_size(11).text_color(C.label).child("A git action is running…")))))
       .when(this.repos.length > 1, (el) => el.child(h_flex().id("git-repo-chooser").flex_none().w_full().flex_wrap().gap(6).items_center()
         .child(div().text_size(11.5).text_color(C.label).child("Repositories"))
         .children(this.repos.map((repo, i) => pill(`git-repo-choice-${i}`, this.repoChoiceLabel(repo), {
@@ -896,9 +1020,6 @@ export class GitPanel {
         : { branchesLoading: false, branchesError: { sentence: res.sentence, detail: res.detail ?? "" }, branchesKey: key };
       if (this.workerKey === worker && this.epoch === epoch) {
         Object.assign(this, patch); this.savePlace(); this.notify(c);
-      } else {
-        const place = this.places.get(worker);
-        if (place && place.placeFolder === folder) Object.assign(place, patch);
       }
     });
   }
@@ -968,17 +1089,16 @@ export class GitPanel {
       ? { kind: "remote", remote: item.remote, branch: item.branch, local: item.local }
       : { kind: "local", name: item.name };
     const workers = await this.workingAgents(folder);
-    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked() || this.confirm) return;
     const go = (cc) => this.doSwitch(folder, on, target, expected, worker, epoch, cc);
     if (item.kind === "remote") {
-      const names = workers.length === 1 ? workers[0] : workers.length ? `${workers.slice(0, -1).join(", ")} and ${workers.at(-1)}` : null;
+      const clause = this.agentPhrase(workers);
       const base = `Switch to a new local branch ${item.local}, tracking ${item.name}?`;
-      const q = names ? `${base} ${names} ${workers.length === 1 ? "is" : "are"} working in this repository or one of its worktrees.` : base;
-      this.confirm = { kind: "switch", what: "switch", yesLabel: "Create and switch", question: q, run: go };
+      this.confirmFor({ kind: "switch", what: "switch", yesLabel: "Create and switch", question: clause ? `${base} ${clause}` : base, run: go });
       this.notify(cx); return;
     }
-    if (workers.length) {
-      this.confirm = this.agentConfirm(workers, "switch", `Switch to ${item.name}`, "Switch anyway", go);
+    if (this.hasAgents(workers)) {
+      this.agentConfirm(workers, "switch", `Switch to ${item.name}`, "Switch anyway", go);
       this.notify(cx); return;
     }
     await this.doSwitch(folder, on, target, expected, worker, epoch, cx);
@@ -986,7 +1106,8 @@ export class GitPanel {
 
   async doSwitch(folder, on, target, expected, worker, epoch, cx) {
     if (this.closed || this.locked()) return;
-    this.busy = { what: "switch", worker };
+    const tag = this.repoTag(folder);
+    this.busy = { what: "switch", worker, since: Date.now(), folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     let r;
@@ -995,7 +1116,7 @@ export class GitPanel {
       this.resetSelection();
       this.branches = null; this.branchesKey = null;
     }
-    this.finishWrite(r, { worker, epoch, folder, cx });
+    this.finishWrite(r, { worker, epoch, folder, cx, tag });
   }
 
   /** The Stashes tab: the list and the Stash changes form, one stash's files, or one file's changes. */
@@ -1197,15 +1318,16 @@ export class GitPanel {
     const expected = { branch: this.repo.branch, head: this.repo.head };
     this.confirm = null; this.writeError = null; this.writeDone = null; this.notify(cx);
     const workers = await this.workingAgents(folder);
-    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked() || this.confirm) return;
     const go = (cc) => this.doStash(folder, on, expected, worker, epoch, cc);
-    if (workers.length) { this.confirm = this.agentConfirm(workers, "stashPush", "Stash changes", "Stash anyway", go); this.notify(cx); return; }
+    if (this.hasAgents(workers)) { this.agentConfirm(workers, "stashPush", "Stash changes", "Stash anyway", go); this.notify(cx); return; }
     await this.doStash(folder, on, expected, worker, epoch, cx);
   }
 
   async doStash(folder, on, expected, worker, epoch, cx) {
     if (this.closed || this.locked()) return;
-    this.busy = { what: "stashPush", worker };
+    const tag = this.repoTag(folder);
+    this.busy = { what: "stashPush", worker, since: Date.now(), folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     const message = String(this.stashMessage?.value?.() ?? "");
@@ -1218,7 +1340,7 @@ export class GitPanel {
       this.stashes = null; this.stashesKey = null; this.stashSelected = null; this.stashFiles = null;
       this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null;
     }
-    this.finishWrite(r, { worker, epoch, folder, cx });
+    this.finishWrite(r, { worker, epoch, folder, cx, tag });
   }
 
   async askPop(st, cx) {
@@ -1227,15 +1349,16 @@ export class GitPanel {
     const expected = { branch: this.repo.branch, head: this.repo.head };
     this.confirm = null; this.writeError = null; this.writeDone = null; this.notify(cx);
     const workers = await this.workingAgents(folder);
-    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked() || this.confirm) return;
     const go = (cc) => this.doPop(folder, on, st, expected, worker, epoch, cc);
-    if (workers.length) { this.confirm = this.agentConfirm(workers, "stashPop", "Pop the stash", "Pop anyway", go); this.notify(cx); return; }
+    if (this.hasAgents(workers)) { this.agentConfirm(workers, "stashPop", "Pop the stash", "Pop anyway", go); this.notify(cx); return; }
     await this.doPop(folder, on, st, expected, worker, epoch, cx);
   }
 
   async doPop(folder, on, st, expected, worker, epoch, cx) {
     if (this.closed || this.locked()) return;
-    this.busy = { what: "stashPop", worker };
+    const tag = this.repoTag(folder);
+    this.busy = { what: "stashPop", worker, since: Date.now(), folder };
     this.writeError = null; this.writeDone = null; this.confirm = null;
     this.notify(cx);
     let r;
@@ -1245,7 +1368,7 @@ export class GitPanel {
       this.stashFile = null; this.stashFileState = null; this.stashFileIndex = -1; this.stashFileCursor = null;
       this.stashes = null; this.stashesKey = null;
     }
-    this.finishWrite(r, { worker, epoch, folder, cx });
+    this.finishWrite(r, { worker, epoch, folder, cx, tag });
   }
 
   avatar(c, size = 20) {
@@ -1683,14 +1806,12 @@ export class GitPanel {
     if (!this.repo) body.push(this.noRepoView());
     else if (this.file) {
       body.push(this.compactHead());
-      const msg = this.writeMessageCard();
-      if (msg) body.push(msg);
+      for (const c of this.writeCards()) body.push(c);
       body.push(this.changesView());
     } else {
       body.push(this.headCard());
       if (this.confirm) body.push(this.confirmCard());
-      const msg = this.writeMessageCard();
-      if (msg) body.push(msg);
+      for (const c of this.writeCards()) body.push(c);
       body.push(this.tabs());
       if (this.tab === "branches") body.push(this.branchesView(cx));
       else if (this.tab === "stashes") body.push(this.stashesView(cx));

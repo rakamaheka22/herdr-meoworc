@@ -6,14 +6,15 @@
 // a remote one as a new tracking branch), stash push and stash pop. Never force, drop, delete, reset, clean,
 // checkout of paths, merge, rebase or amend.
 
-/** Time limits for writes, in milliseconds. A hook, a filter or a signer that asks for input ends at the limit. */
+/** Time limits for writes, in milliseconds: a last resort, not the normal answer to slowness (Herdr caps exec at
+ *  10 minutes and stops the limit hard, so the commands that change the folder get the most Herdr allows). */
 export const WRITE_TIMEOUTS = Object.freeze({
-  fetch: 60_000,
-  pull: 120_000,
-  push: 60_000,
-  switch: 45_000,
-  stashPush: 30_000,
-  stashPop: 30_000,
+  fetch: 300_000,
+  push: 300_000,
+  pull: 600_000,
+  switch: 600_000,
+  stashPush: 600_000,
+  stashPop: 600_000,
 });
 
 /** A name git gave us (a remote or a branch), checked and never read as an option: no leading dash, no spaces,
@@ -101,12 +102,28 @@ export function stashPushCommand({ message = "", untracked = true } = {}) {
   return out;
 }
 
-/** `git stash pop stash@{<n>}`: the number is looked up again right before from the stash's own commit id (git
- *  refuses a plain commit id for pop, which also drops the entry) — the hash is checked and the fresh number used. */
-export function stashPopCommand({ hash, number } = {}) {
+/** `git stash apply <commit>`: pop is apply by the stash's own commit id, then a separate drop only after a fresh
+ *  listing shows that id (never a plain number taken before another stash could shift it). */
+export function stashApplyCommand(hash) {
+  const h = isHash(hash);
+  return h ? ["stash", "apply", h] : null;
+}
+
+/** `git stash drop stash@{<n>}`: the ONE place a drop may be built; the fresh number comes from a listing checked
+ *  again right before, and the id git prints is verified against the expected hash. */
+export function stashDropCommand({ hash, number } = {}) {
   if (!isHash(hash)) return null;
   if (!Number.isInteger(number) || number < 0 || number > 100000) return null;
-  return ["stash", "pop", `stash@{${number}}`];
+  return ["stash", "drop", `stash@{${number}}`];
+}
+
+/** `git stash store [-m <message>] <commit>`: the ONE place a store may be built, to put back a stash that was
+ *  dropped by mistake when another git command shifted the numbers between our listing and the drop. */
+export function stashStoreCommand({ hash, message = "" } = {}) {
+  const h = isHash(hash);
+  if (!h) return null;
+  const text = String(message ?? "").replace(/[\r\n]+/g, " ").trim();
+  return ["stash", "store", ...(text ? ["-m", text] : []), h];
 }
 
 /** The push question, shown before anything is pushed: names the remote, both branches and how many commits. */
@@ -134,25 +151,51 @@ export function pathInside(child, root) {
   return cc === rr || cc.startsWith(rr === "/" ? "/" : `${rr}/`);
 }
 
-/** What a write says when the time limit stopped git: for each command, what may be left behind (index.lock and
- *  the working tree) and what to do. */
+/** What a write says when the time limit ran out. Honest: Herdr stops git hard (SIGKILL to git itself, not its
+ *  children), so Meoworc only knows it stopped waiting; a hook, filter, helper, ssh or even git itself may still
+ *  be finishing. Per command: what may be left behind (index.lock and the working tree) and what to do. */
 export function writeTimeout(what = "") {
+  const base = "Git took too long; Meoworc stopped waiting. Git, a hook, a filter or SSH may still be finishing — check git status (and the remote after a push) before trying again.";
   switch (what) {
     case "fetch":
-      return "Git took too long and was stopped. Your working tree and index are untouched; try the fetch again.";
+      return `${base} A fetch does not write the working tree or index; it may finish later or leave a .lock file under .git.`;
     case "push":
-      return "Git took too long and was stopped. Your local repository is unchanged; the remote may or may not have received the branch, so fetch before pushing again.";
+      return `${base} Your local repository is not changed by a push; the remote check says what arrived.`;
     case "pull":
-      return "Git took too long and was stopped. If it stopped during the local update, .git/index.lock may be left and files may be part updated; run git status in the terminal to see where things stand.";
+      return `${base} If it was updating files, .git/index.lock and part-updated files may be left; run git status in the terminal to see where things stand.`;
     case "switch":
-      return "Git took too long and was stopped. If it stopped while updating files, .git/index.lock may be left; run git status in the terminal.";
+      return `${base} If it was updating files, .git/index.lock may be left; run git status in the terminal.`;
     case "stashPush":
-      return "Git took too long and was stopped. If it stopped while saving or resetting files, .git/index.lock may be left; run git status in the terminal.";
+      return `${base} If it was saving or resetting files, .git/index.lock may be left; run git status in the terminal.`;
     case "stashPop":
-      return "Git took too long and was stopped. The stash is kept until a pop finishes; if it stopped while applying files, .git/index.lock may be left; run git status in the terminal.";
+      return `${base} The stash stays in the list until a drop succeeds; if apply or drop was running, .git/index.lock may be left; run git status in the terminal.`;
     default:
-      return "Git took too long and was stopped. Run git status in the terminal to see where things stand.";
+      return `${base} Run git status in the terminal to see where things stand.`;
   }
+}
+
+/** Whether a repository state locks writes: a merge, rebase, cherry-pick, revert, bisect or git am under way, or
+ *  conflicted files on their own. Names what is under way and counts conflicted files, or null when clear. */
+export function writeBlocker(state) {
+  const s = state ?? {};
+  const names = [];
+  if (s.merge) names.push("merge");
+  if (s.rebase) names.push("rebase");
+  if (s.cherryPick) names.push("cherry-pick");
+  if (s.revert) names.push("revert");
+  if (s.bisect) names.push("bisect");
+  if (s.am) names.push("git am");
+  const conflicts = Number(s.conflicted) || 0;
+  if (names.length) {
+    const parts = names.map((n) => (n === "git am" ? "a git am" : `a ${n}`));
+    const joined = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+    const cap = `${joined[0].toUpperCase()}${joined.slice(1)}`;
+    const verb = names.length === 1 ? "is" : "are";
+    const conflictText = conflicts ? `, with ${conflicts} conflicted file${conflicts === 1 ? "" : "s"}` : "";
+    return { ok: false, kind: "in-progress", names, sentence: `${cap} ${verb} under way in this folder${conflictText}. Finish or stop it in the terminal first.` };
+  }
+  if (conflicts > 0) return { ok: false, kind: "conflicted", sentence: `This folder has ${conflicts} conflicted file${conflicts === 1 ? "" : "s"}. Resolve them in the terminal first.` };
+  return null;
 }
 
 /** The sentence for a stash pop that conflicted: the stash is kept and the files are named. */
@@ -168,8 +211,23 @@ export function conflictSentence(files) {
  *  stashPush, stashPop. Git's own words go under Details (see safeDetail in git.js); nothing here builds them. */
 export function writeFailure(stderr, { what = "", code = null } = {}) {
   const s = String(stderr ?? "");
-  if (/Unable to create '.*index\.lock'|index\.lock.*File exists|Another git process seems to be running/i.test(s)) {
-    return { kind: "locked", sentence: "Another git command is running in this folder, or it stopped and left .git/index.lock. Close it or run git status in the terminal, then try again." };
+  const lock = /Unable to create '([^']+)'|Unable to create "([^"]+)"|([^\s']+\.lock)[^\n]*File exists|Another git process seems to be running/i.exec(s);
+  if (lock) {
+    const path = lock[1] || lock[2] || lock[3] || null;
+    const where = path ? `${path}` : ".git/index.lock";
+    return { kind: "locked", sentence: `Another git command is running in this folder, or it stopped and left ${where}. Close it or run git status in the terminal, then try again.` };
+  }
+  if (/You are currently cherry-picking|a cherry-pick is in progress|CHERRY_PICK_HEAD/i.test(s)) {
+    return { kind: "in-progress", sentence: "A cherry-pick is under way in this folder. Finish or stop it in the terminal first." };
+  }
+  if (/You are currently reverting|REVERT_HEAD/i.test(s)) {
+    return { kind: "in-progress", sentence: "A revert is under way in this folder. Finish or stop it in the terminal first." };
+  }
+  if (/You are currently bisecting|bisect.*in progress|BISECT_LOG/i.test(s)) {
+    return { kind: "in-progress", sentence: "A bisect is under way in this folder. Finish or stop it in the terminal first." };
+  }
+  if (/You are in the middle of an am session|rebase-apply\/applying|git am/i.test(s)) {
+    return { kind: "in-progress", sentence: "A git am is under way in this folder. Finish or stop it in the terminal first." };
   }
   if (/You are in the middle of a merge|MERGE_HEAD exists|You are in the middle of a rebase|rebase in progress|You have unmerged files|resolve your current index first|cannot switch branch while merging|Cannot switch branch while rebasing|cannot pull with rebase/i.test(s)) {
     return { kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
@@ -182,7 +240,10 @@ export function writeFailure(stderr, { what = "", code = null } = {}) {
         : "Git did not switch: an untracked file would be overwritten. Move or add it first, then try again.",
     };
   }
-  if (/Your local changes to the following files would be overwritten|Your local changes would be overwritten|Please commit your changes or stash them|Please move or remove them before you|cannot switch branch|Aborting/i.test(s)) {
+  if (/Not possible to fast-forward|divergent branches|need to specify how to reconcile|Your branch and '.*' have diverged/i.test(s)) {
+    return { kind: "diverged", sentence: "This branch and its upstream have diverged: both sides have new commits, so pull --ff-only cannot join them. Do the merge or rebase in the terminal, or let the worker do it." };
+  }
+  if (/Your local changes to the following files would be overwritten|Your local changes would be overwritten|Please commit your changes or stash them|Please move or remove them before you|cannot switch branch/i.test(s)) {
     return { kind: "dirty", sentence: "Your uncommitted changes would be overwritten. Stash changes, then try again." };
   }
   if (/CONFLICT|Merge conflict|Automatic merge failed|could not apply/i.test(s)) {
@@ -250,9 +311,15 @@ export function writeArgumentSamples() {
   add("stash push tracked only", stashPushCommand({ message: "", untracked: false }));
   add("stash push message", stashPushCommand({ message: "before switch", untracked: true }));
   add("stash push option-like message", stashPushCommand({ message: "--force --mirror\nsecond line", untracked: true }));
-  add("stash pop", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: 0 }));
-  add("stash pop older", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", number: 7 }));
-  add("stash pop option-like", stashPopCommand({ hash: "--force", number: 0 }));
-  add("stash pop bad number", stashPopCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: -1 }));
+  add("stash apply", stashApplyCommand("0123456789abcdef0123456789abcdef01234567"));
+  add("stash apply sha256", stashApplyCommand("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+  add("stash apply option-like", stashApplyCommand("--force"));
+  add("stash drop", stashDropCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: 0 }));
+  add("stash drop older", stashDropCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: 7 }));
+  add("stash drop option-like", stashDropCommand({ hash: "--force", number: 0 }));
+  add("stash drop bad number", stashDropCommand({ hash: "0123456789abcdef0123456789abcdef01234567", number: -1 }));
+  add("stash store", stashStoreCommand({ hash: "0123456789abcdef0123456789abcdef01234567", message: "On main: saved" }));
+  add("stash store no message", stashStoreCommand({ hash: "0123456789abcdef0123456789abcdef01234567" }));
+  add("stash store option-like", stashStoreCommand({ hash: "--force", message: "--force" }));
   return samples;
 }
