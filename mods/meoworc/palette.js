@@ -5,6 +5,9 @@
 export const ORIGINAL = { main: "#D4EE5B", second: "#B9B3F8" };
 /** The link's original colour is the page's own: purple on light pages, lavender on dark pages. */
 export const ORIGINAL_LINK = { light: "#6B4FD8", dark: "#C9C4FF" };
+/** The highlight behind links inside messages: the light purple in light and dark pages alike, so the layout's
+ *  accent (#6B4FD8) reads on it at 4.72:1 in both (on 1.2.0's dark #2E2B45 it was 2.41:1). */
+export const PROSE_LINK_BACK = "#ECE9FD";
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 /** The original link colour for the pages shown now. */
@@ -173,10 +176,10 @@ export const C = {
   get canvas() { return get("canvas"); },
   get column() { return get("column"); },
   // The own link colour is for links drawn as buttons or badges (and Setup's links). Links inside prose keep
-  // the original highlight, `linkBack`, exactly as 1.2.0 drew them behind the layout's accent.
+  // `linkBack`, the light purple highlight, in light and dark pages (the accent draws over it in both).
   get link() { return linkNow().ink; },
   get linkWash() { return linkNow().back; },
-  get linkBack() { return get("linkBack"); },
+  get linkBack() { return PROSE_LINK_BACK; },
   get primary() { return get("primary"); },
   get primaryFg() { return get("primaryFg"); },
   get primaryHover() { return get("primaryHover"); },

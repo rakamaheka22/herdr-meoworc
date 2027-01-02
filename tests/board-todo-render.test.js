@@ -10,15 +10,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento board todo "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
-for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".py")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
 // Herdr's fs/promises has `exists` (used by platform.js on this branch): give the copied mods a stand-in.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
-import { access, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+import { access, mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 const norm = (p) => String(p).replaceAll("\\\\", "/");
 const root = () => norm(globalThis.__herdrAppHome ?? "/app");
 const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
 const deny = (p) => { const e = new Error(p + " is outside every granted write root"); e.code = "EACCES"; throw e; };
 export const readFile = (...a) => realReadFile(...a);
+export const mkdir = (...a) => realMkdir(...a);
 export const readdir = (...a) => realReaddir(...a);
 export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
@@ -110,6 +111,8 @@ export const terminals = () => [];
 export const focused = () => null;
 export const knownAgents = () => Promise.resolve([]);
 export const pickFolder = () => Promise.resolve(null);
+export const pickFiles = () => Promise.resolve(null);
+export const playSound = () => null;
 export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
 export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
 export const watchFolder = () => new Promise(() => {});

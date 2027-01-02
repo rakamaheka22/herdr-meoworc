@@ -6,7 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Colours: a third own colour **Links** for link buttons and badges (link badges, Setup's links and the example in the dialog), with six swatches, a hex box, a link in the example, and Back to the original (`#6B4FD8` on light pages, `#C9C4FF` on dark pages). The badge background is derived from it; where the link colour would read under 4.5:1 it is drawn lighter or darker keeping its hue, and what was typed is saved. Links inside messages keep the original colour (the layout's accent on the original highlight). Old saved colours without a link stay valid. The dialog scrolls its rows in a short window.
+- Appearance: the Colours dialog becomes **Appearance**, with Colours (Main, Second and a third own colour **Links** for link buttons and badges: link badges, Setup's links and the example in the dialog) and **Sounds**. Links has six swatches, a hex box, a link in the example and Back to the original (`#6B4FD8` light, `#C9C4FF` dark); its badge background is derived from it, and where it would read under 4.5:1 it is drawn lighter or darker keeping its hue, saving what was typed. Links inside messages keep the original colour; old saved colours without a link stay valid.
+- Sounds: Herdr's own attention sounds for **Needs you** and **Done** (`sounds.blocked` and `sounds.done` in settings.json; a setting of all of Herdr), set from Appearance. Choose file… takes one MP3 (checked by start and ending, at most 5 MB, nothing leaves the computer); Play plays the chosen file before it is saved, else the one in use. On Save the file is copied to `<app home>/sounds/` as `meoworc-needs-you-<hash>.mp3` / `meoworc-done-<hash>.mp3` and its relative path written with the same careful settings.json edit as dark pages (copy first, setting second, CRLF and BOM kept, never on a file that is not JSON). Original removes only that key; `sounds.enabled` and unknown keys stay; a missing file is said so and Original offered; sounds off points to Herdr's Settings > Alerts; old `meoworc-…` copies no longer named are deleted while a hand-written file is never deleted; uninstall leaves the sounds and says where.
 
 ### Changed
 
@@ -15,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Links in messages on dark pages: the layout accent (#6B4FD8) sat on 1.2.0's dark highlight (#2E2B45) at 2.41:1; the highlight behind links in prose is the light #ECE9FD in dark pages too (4.72:1, as in light). Only the prose highlight changes; link badges keep their dark wash.
+- Appearance: the example no longer cut at the normal window size; it stands beside the colours, the dialog takes the height it needs, and its body shows a scrollbar when the window is too small.
 - Sidebar: **New space** starts a space at once as Herdr's own New space and `cmd-n` do, with no folder picker of its own.
 
 ## [1.2.0] - 2027-01-02

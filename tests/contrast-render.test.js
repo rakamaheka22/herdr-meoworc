@@ -12,11 +12,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento contrast "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
-for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".json")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".json") || f.endsWith(".py")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
 // Herdr's fs/promises has `exists` (platform.js uses it): give the copied mods a stand-in as the other render tests do.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
-import { access, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+import { access, mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 export const readFile = (...a) => realReadFile(...a);
+export const mkdir = (...a) => realMkdir(...a);
 export const readdir = (...a) => realReaddir(...a);
 export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => realWriteFile(p, ...rest);
@@ -125,6 +126,8 @@ export const keys = () => s.keys ?? {};
 export const setAgentOrder = () => null;
 export const knownAgents = () => Promise.resolve(s.knownAgents ?? []);
 export const pickFolder = () => Promise.resolve(null);
+export const pickFiles = () => Promise.resolve(null);
+export const playSound = () => null;
 export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
 export const writeTextFile = (p, t, e) => { (s.writes ??= []).push([p, t]); return Promise.resolve(); };
 export const watchFolder = () => new Promise(() => {});
@@ -155,7 +158,7 @@ const mods = {
   pr: await import(pathToFileURL(join(temp, "mods/meoworc/pr.js"))),
   issue: await import(pathToFileURL(join(temp, "mods/meoworc/issue.js"))),
   setup: await import(pathToFileURL(join(temp, "mods/meoworc/setup.js"))),
-  colours: await import(pathToFileURL(join(temp, "mods/meoworc/colours.js"))),
+  appearance: await import(pathToFileURL(join(temp, "mods/meoworc/appearance.js"))),
   split: await import(pathToFileURL(join(temp, "mods/meoworc/split.js"))),
   ui: await import(pathToFileURL(join(temp, "mods/meoworc/ui.js"))),
   sidebar: await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js"))),
@@ -453,7 +456,7 @@ test("Worker panel messages on Main/soft contrast with own colours and dark page
   noBad(problems);
 });
 
-test("Setup steps and the Colours dialog contrast in light and dark, original and own colours", () => {
+test("Setup steps and the Appearance dialog contrast in light and dark, original and own colours", async () => {
   const problems = [];
   for (const [name, dark, colours] of COMBOS) {
     setLook({ dark, colours });
@@ -472,16 +475,26 @@ test("Setup steps and the Colours dialog contrast in light and dark, original an
     // Closing screen.
     setup.after = "start";
     problems.push(...audit(setup.render(w.ctx.cx), C.card, `setup ${name} closing`, optsFor(name)));
-    // The Colours dialog, showing this combination's own colours in the live example.
+    // The Appearance dialog: Colours (own colours in the live example) and Sounds (own file, a missing file, an error, sounds off).
     const own = colours ?? ORIGINAL;
-    const dlg = new mods.colours.Colours(w.ctx.cx);
+    const dlg = new mods.appearance.Appearance(w.ctx.cx);
+    await w.ctx.settle();
     dlg.hex.main.set_value(own.main); dlg.hex.second.set_value(own.second);
     dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
     for (const key of ["main", "second", "link"]) for (const cb of dlg.hex[key].listeners.change ?? []) cb({}, w.ctx.cx);
+    dlg.saved = {
+      enabled: false, loaded: true,
+      blocked: { path: "sounds/meoworc-needs-you-0123abcd.mp3", missing: true },
+      done: { path: "C:\\Users\\Mia\\My Sounds\\chime 2.mp3", missing: false },
+    };
+    dlg.sound.done.error = "That file is not an MP3. Choose an MP3 file.";
     const dlgTree = dlg.render(w.ctx.cx);
-    problems.push(...audit(dlgTree, C.surface, `colours ${name}`, optsFor(name)));
-    assert.ok(findById(dlgTree, "colours-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
-    assert.ok(findById(dlgTree, "colours-body") && "overflow_y_scrollbar" in findById(dlgTree, "colours-body").attrs, "the dialog body scrolls instead of cutting content");
+    problems.push(...audit(dlgTree, C.surface, `appearance ${name}`, optsFor(name)));
+    assert.ok(findById(dlgTree, "appearance-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
+    assert.ok(findById(dlgTree, "sound-blocked") && findById(dlgTree, "sound-done") && findById(dlgTree, "sounds-note") && findById(dlgTree, "sounds-off"));
+    assert.ok(findById(dlgTree, "sound-done-error") && findById(dlgTree, "sound-blocked-missing"));
+    const body = findById(dlgTree, "appearance-body");
+    assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
@@ -884,12 +897,12 @@ test("Links: the own link colour is on badges, Setup's links and the Colours exa
     assert.ok((views[0].attrs.highlights ?? []).length >= 2, `links ${name}: the addresses() highlight is drawn`);
     for (const [, , colour] of views[0].attrs.highlights) {
       assert.equal(colour, C.linkBack, `links ${name}: the prose highlight stays the original`);
-      assert.equal(colour, dark ? "#2E2B45" : "#ECE9FD");
+      assert.equal(colour, "#ECE9FD", "the light purple in light and dark pages");
     }
     let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a") && n.handlers?.click) ours++; });
     assert.equal(ours, 0, `links ${name}: no link is drawn by our own prose parser`);
     const dlgCx = world({}).ctx.cx;
-    const dlg = new mods.colours.Colours(dlgCx);
+    const dlg = new mods.appearance.Appearance(dlgCx);
     dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
     for (const cb of dlg.hex.link.listeners.change ?? []) cb({}, dlgCx);
     const ex = findById(dlg.render(dlgCx), "example-link");
@@ -918,7 +931,7 @@ test("Prose is Herdr's TextView for every text, with and without an own link col
         assert.equal(views.length, 1, `one TextView for: ${text}`);
         const tv = views[0];
         assert.equal(tv.text, shown, `the text reaches TextView unchanged: ${text}`);
-        const expected = mods.cardsModel.addresses(shown).map(([from, to]) => [from, to, dark ? "#2E2B45" : "#ECE9FD"]);
+        const expected = mods.cardsModel.addresses(tv.text).map(([from, to]) => [from, to, "#ECE9FD"]);
         assert.deepEqual(tv.attrs.highlights ?? [], expected, `addresses() picks the highlights and the original light/dark highlight colour: ${text}`);
         assert.equal(tv.attrs.selectable, true, "the text stays selectable");
         let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a")) ours++; });
@@ -944,6 +957,44 @@ test("A long address stays inside its badge: the badge's text truncates and the 
   assert.equal(inner.attrs.min_w, 0);
   assert.ok("truncate" in inner.attrs, "the address is cut with an ellipsis, not wrapped over the card");
   assert.equal(inner.text, longUrl.replace(/^https:\/\//, ""));
+  setLook({ dark: false, colours: null });
+});
+
+test("Links in prose on dark pages: the layout accent reads on the highlight (4.5:1), and every kind of link gets it", () => {
+  const accent = JSON.parse(readFileSync(fileURLToPath(new URL("../layouts/meoworc.json", import.meta.url)), "utf8")).colors.accent;
+  const ownColours = { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" };
+  for (const dark of [false, true]) {
+    for (const colours of [null, ownColours]) {
+      setLook({ dark, colours });
+      assert.equal(C.linkBack, "#ECE9FD", "the prose highlight is the light purple, in light and dark pages");
+      const ratio = contrast(accent, C.linkBack);
+      assert.ok(ratio >= 4.5, `the layout accent ${accent} on the prose highlight ${C.linkBack} is ${ratio.toFixed(2)}:1 (${dark ? "dark" : "light"} pages)`);
+    }
+  }
+  // Every kind of link prose() draws gets a highlight in dark pages, in that light purple.
+  const kinds = [
+    ["cleaned [text](url)", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) now"],
+    ["<url>", "See <https://github.com/me/web> now"],
+    ["bare http", "See https://github.com/me/web/pull/1 now"],
+    ["www", "See www.example.com now"],
+    ["email", "Write mia@example.com now"],
+    ["reference link", "See [the guide][ref] now\n\n[ref]: https://github.com/rakamaheka22/herdr-meoworc"],
+    ["mailto", "Write <mailto:mia@example.com> now"],
+    ["picture turned into a link", "Look ![Chart](https://github.com/me/web/chart.png) now"],
+    ["Jira link (jira: true)", "See [the guide|https://github.com/me/web] now", true],
+  ];
+  for (const colours of [null, ownColours]) {
+    setLook({ dark: true, colours });
+    for (const [label, text, jira = false] of kinds) {
+      const card = v_flex().bg(C.surface).text_color(C.ink).child(mods.ui.prose("kind-" + label, text, 500, { jira }));
+      const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+      assert.ok(views.length >= 1, `${label}: prose is drawn`);
+      const hits = views.flatMap((v) => v.attrs.highlights ?? []);
+      assert.ok(hits.length >= 1, `${label}: gets a highlight in dark pages (texts: ${JSON.stringify(views.map((v) => v.text))})`);
+      for (const [, , colour] of hits) assert.equal(colour, "#ECE9FD", `${label}: the highlight is the light purple`);
+      assert.ok(views.every((v) => v.attrs.text_color === C.ink), `${label}: the words keep the page ink`);
+    }
+  }
   setLook({ dark: false, colours: null });
 });
 

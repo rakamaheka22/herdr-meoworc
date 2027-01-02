@@ -94,6 +94,67 @@ function buildNested(rest, key, value) {
   return JSON.stringify({ [rest[0]]: JSON.parse(buildNested(rest.slice(1), key, value)) });
 }
 
+/** One property change inside the object at `path`: null removes it, a string sets it. Returns the new text,
+ *  or null when the path is not an object. Everything outside that property stays as written. */
+function changeInObject(text, path, key, value) {
+  let obj = firstObject(text);
+  for (let at = 0; at < path.length; at++) {
+    const name = path[at];
+    const hit = obj.entries.find((e) => e.key === name);
+    if (!hit) return value === null ? text : insertProp(text, obj, `${JSON.stringify(name)}:${buildNested(path.slice(at + 1), key, value)}`);
+    if (text[hit.valueStart] !== "{") return null;
+    obj = scanObject(text, hit.valueStart);
+  }
+  const hit = obj.entries.find((e) => e.key === key);
+  if (hit) {
+    if (value !== null) return `${text.slice(0, hit.valueStart)}${JSON.stringify(value)}${text.slice(hit.valueEnd)}`;
+    const i = obj.entries.indexOf(hit);
+    // Removing a property takes its comma with it: before the next key when one follows, else after the
+    // previous value, else the bare pair.
+    if (i < obj.entries.length - 1) return `${text.slice(0, hit.keyStart)}${text.slice(obj.entries[i + 1].keyStart)}`;
+    if (i > 0) return `${text.slice(0, obj.entries[i - 1].valueEnd)}${text.slice(hit.valueEnd)}`;
+    return `${text.slice(0, hit.keyStart)}${text.slice(hit.valueEnd)}`;
+  }
+  if (value === null) return text;
+  return insertProp(text, obj, `${JSON.stringify(key)}:${JSON.stringify(value)}`);
+}
+
+/** Sets or removes keys in `sounds` in settings.json text (`null` removes that key). Only the keys named in
+ *  `changes` are touched: `sounds.enabled`, unknown keys and everything outside `sounds` stay to the letter,
+ *  with a byte order mark and CRLF line ends kept, and a file that is not a JSON object is never changed. */
+export function editSounds(raw, changes) {
+  const all = typeof raw === "string" ? raw : "";
+  const bom = all.startsWith("\uFEFF") ? "\uFEFF" : "";
+  let text = bom ? all.slice(1) : all;
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return { ok: false }; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+  if (parsed.sounds !== undefined && (parsed.sounds === null || typeof parsed.sounds !== "object" || Array.isArray(parsed.sounds))) return { ok: false };
+  const wanted = changes && typeof changes === "object" ? changes : {};
+  const asked = Object.keys(wanted);
+  try {
+    for (const key of asked) {
+      const value = wanted[key] === null || wanted[key] === undefined ? null : wanted[key];
+      if (value !== null && typeof value !== "string") return { ok: false };
+      const next = changeInObject(text, ["sounds"], key, value);
+      if (next === null) return { ok: false };
+      text = next;
+    }
+    const check = JSON.parse(text);
+    if (!check || typeof check !== "object" || Array.isArray(check)) return { ok: false };
+    for (const key of asked) {
+      const value = wanted[key] === null || wanted[key] === undefined ? null : wanted[key];
+      if (value === null ? key in (check.sounds ?? {}) : check.sounds?.[key] !== value) return { ok: false };
+    }
+    for (const key of Object.keys(parsed.sounds ?? {})) {
+      if (!asked.includes(key) && JSON.stringify(check.sounds?.[key]) !== JSON.stringify(parsed.sounds[key])) return { ok: false };
+    }
+    const { sounds: _before, ...restBefore } = parsed, { sounds: _after, ...restAfter } = check;
+    if (JSON.stringify(restBefore) !== JSON.stringify(restAfter)) return { ok: false };
+  } catch { return { ok: false }; }
+  return { ok: true, text: bom + text };
+}
+
 /** Sets `layouts.<layout>.<key>` to `value` in settings.json text. Returns { ok: true, text } with only that
  *  property added or its value changed, else { ok: false } (never a guess: the file must be a JSON object). */
 export function editSetting(raw, { layout, key, value }) {

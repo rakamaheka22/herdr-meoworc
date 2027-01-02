@@ -17,6 +17,7 @@ import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
 import { coordinatorPicture, face, photoOf } from "./avatar.js";
+import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT } from "./appearance.js";
 import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
@@ -78,9 +79,13 @@ export class Sidebar {
     cx.notify();
   }
 
-  /** Opens the Colours dialog (part "colours" of this mod). */
-  openColours() {
-    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 460, height: 430, props: { part: "colours" } });
+  /** Opens the Appearance dialog (part "appearance" of this mod): Colours and Sounds. It takes the height its
+   *  rows need; in a shorter window it shrinks to fit and its body scrolls, with the buttons still below. The
+   *  sidebar's own height is the window's less the padding; when it has not been reported yet (or could be
+   *  stale, as only the visible sidebar button opens this), a safe smaller height is used and the body scrolls. */
+  openAppearance() {
+    const height = this.height ? Math.max(260, Math.min(APPEARANCE_HEIGHT, this.height - 20)) : APPEARANCE_SAFE_HEIGHT;
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 600, height, props: { part: "appearance" } });
   }
 
   /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */
@@ -234,13 +239,13 @@ export class Sidebar {
       inbox: inboxWaiting({ cards: this.cards.list, agents: everyone(), tickets: newTickets(this.tickets), mentions: mentions(this.slack) }).length,
     };
     const lights = w?.platform === "macos" && !w.fullscreen;
-    return v_flex().size_full().min_h(0)
+    return v_flex().id("sidebar-root").size_full().min_h(0).on_size_change(({ height }) => { this.height = height; })
       .child(h_flex().flex_none().pt(lights ? 38 : 12).px(12).pb(16).gap(8).items_center()
         .child(image("mods/meoworc/icons/logo.png").size(30).flex_none())
         .child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(C.onChrome).truncate().child("meoworc."))
-        .child(h_flex().id("look-colours").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Colours").tooltip("Colours")
-          .on_mouse_down("left", stop).on_click(() => this.openColours()).child(icon("palette", 16, C.onChrome)))
+        .child(h_flex().id("look-appearance").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .hover((s) => s.bg(C.chromeRaised)).accessibility_label("Appearance").tooltip("Appearance")
+          .on_mouse_down("left", stop).on_click(() => this.openAppearance()).child(icon("palette", 16, C.onChrome)))
         .child(h_flex().id("look-dark").size(28).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
           .hover((s) => s.bg(C.chromeRaised)).accessibility_label(dark ? "Show light pages" : "Show dark pages")
           .tooltip(dark ? "Show light pages" : "Show dark pages").on_mouse_down("left", stop)

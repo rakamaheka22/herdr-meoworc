@@ -11,16 +11,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento setup draw "));
 mkdirSync(join(temp, "mods/meoworc"), { recursive: true });
-for (const f of readdirSync(modsDir)) if (f.endsWith(".js")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
+for (const f of readdirSync(modsDir)) if (f.endsWith(".js") || f.endsWith(".py")) copyFileSync(join(modsDir, f), join(temp, "mods/meoworc", f));
 // Herdr lets a mod write only under the app home, and its fs/promises has `exists`: give the copied mods a
 // stand-in that refuses any other write or delete, as the real app does.
 writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
-import { readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
+import { mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 const norm = (p) => String(p).replaceAll("\\\\", "/");
 const root = () => norm(globalThis.__herdrAppHome ?? "/app");
 const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
 const deny = (p) => { const e = new Error(Date.now ? p + " is outside every granted write root" : ""); e.code = "EACCES"; throw e; };
 export const readFile = (...a) => realReadFile(...a);
+export const mkdir = (...a) => realMkdir(...a);
 export const readdir = (...a) => realReaddir(...a);
 export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
@@ -138,6 +139,8 @@ export const layout = () => s.layout ?? null;
 export const panes = () => [];
 export const spaces = () => [];
 export const pickFolder = () => Promise.resolve(null);
+export const pickFiles = () => Promise.resolve(null);
+export const playSound = () => null;
 export const watchFolder = () => Promise.resolve();
 export const agents = () => [];
 `);

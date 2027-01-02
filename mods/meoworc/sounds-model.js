@@ -1,0 +1,44 @@
+// Paths and words for the sounds in Appearance. What a file is (MP3, at most 5 MB) and copying it are done by
+// sounds.py, a small helper the way keys.py is run: it may read and write the files the person chooses and
+// the app's sounds folder, with no sandbox and on Windows too. Pure, so Node can test it.
+
+/** The two sounds Herdr plays, their settings key, and the name our copy takes. */
+export const SOUND_ROLES = [["blocked", "Needs you", "needs-you"], ["done", "Done", "done"]];
+
+export const NOT_MP3 = "That file is not an MP3. Choose an MP3 file.";
+export const TOO_BIG = "That file is larger than 5 MB. Choose an MP3 under 5 MB.";
+export const READ_ERROR = "That file could not be read. Check it and choose it again.";
+export const COPY_ERROR = "The sound could not be copied to the app's folder. Check the folder and try again.";
+export const SAVE_ERROR = "The sound could not be saved. Check settings.json and the app's folder and try again.";
+export const PLAY_ERROR = "That sound could not be played.";
+export const MISSING_NOTE = "This file is missing."; // the row says so and offers Original
+
+/** The sentence for a problem sounds.py reports. */
+export function problemSentence(problem) {
+  if (problem === "too_big") return TOO_BIG;
+  if (problem === "not_mp3") return NOT_MP3;
+  if (problem === "copy_failed") return COPY_ERROR;
+  return READ_ERROR;
+}
+
+/** The app's sounds folder: where our own copies of chosen sounds live. */
+export const soundFolder = (appHome) => `${String(appHome ?? "").replace(/[\\/]+$/, "")}/sounds`;
+
+/** The file's own name, for mac, linux and Windows paths alike. */
+export const baseName = (path) => String(path ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+/** A saved `sounds.*` value as a full path: absolute stays as written (also C:\ and \\server\...), else it
+ *  sits in the app's folder, as Herdr reads it. */
+export function resolveSound(appHome, saved) {
+  const s = String(saved ?? "");
+  if (/^[\\/]/.test(s) || /^[A-Za-z]:[\\/]/.test(s)) return s;
+  const home = String(appHome ?? "").replace(/[\\/]+$/, "");
+  return `${home}/${s.replace(/^\.?[\\/]+/, "")}`;
+}
+
+/** The path relative to the app's folder (`/`-separated), or null when it is outside it. */
+export function relativeToHome(appHome, full) {
+  const home = String(appHome ?? "").replace(/[\\/]+$/, "").replaceAll("\\", "/");
+  const f = String(full ?? "").replaceAll("\\", "/");
+  return home && f.startsWith(`${home}/`) ? f.slice(home.length + 1) : null;
+}

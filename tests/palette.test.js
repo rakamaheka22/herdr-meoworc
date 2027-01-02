@@ -62,15 +62,22 @@ test("the own link colour: originals light and dark, a derived background, and i
   assert.equal(originalLink(), "#6B4FD8");
   setLook({ dark: true, colours: null });
   assert.equal(C.link, "#C9C4FF", "the original dark link is 1.1.1's lavender link");
-  assert.equal(C.linkBack, "#2E2B45", "the original dark link background is 1.1.1's");
-  assert.equal(C.linkWash, "#2E2B45");
+  assert.equal(C.linkWash, "#2E2B45", "the original dark badge background is 1.1.1's");
+  assert.equal(C.linkBack, "#ECE9FD", "prose keeps the light highlight in dark pages so the accent reads");
   assert.equal(originalLink(), "#C9C4FF");
-  // The highlight behind links in prose (`linkBack`) never takes the own link colour: it stays the original, light and dark.
+  // The highlight behind links in prose (`linkBack`) never takes the own link colour: it is the light purple in
+  // light and in dark pages alike, so the layout's accent (#6B4FD8) reads on it in both (4.72:1).
+  assert.equal(C.linkBack, "#ECE9FD", "prose highlight is the light purple on dark pages too");
   setLook({ dark: false, colours: { main: ORIGINAL.main, second: ORIGINAL.second, link: "#0EA5E9" } });
   assert.equal(C.linkBack, "#ECE9FD", "prose highlight stays the light original with an own link colour");
   assert.notEqual(C.linkWash, C.linkBack, "the badge background follows the own link colour");
   setLook({ dark: true, colours: { main: ORIGINAL.main, second: ORIGINAL.second, link: "#0EA5E9" } });
-  assert.equal(C.linkBack, "#2E2B45", "prose highlight stays the dark original with an own link colour");
+  assert.equal(C.linkBack, "#ECE9FD", "prose highlight stays the light purple with an own link colour");
+  assert.notEqual(C.linkWash, C.linkBack, "the badge wash is not the prose highlight");
+  for (const dark of [false, true]) {
+    setLook({ dark, colours: null });
+    assert.ok(contrast("#6B4FD8", C.linkBack) >= 4.5, `the layout accent reads on the prose highlight (${dark ? "dark" : "light"}): ${contrast("#6B4FD8", C.linkBack).toFixed(2)}`);
+  }
   // Old saved colours without a link stay valid; invalid stored values fall back to the original of the mode.
   setLook({ dark: false, colours: { main: "#00AA55", second: null } });
   assert.equal(C.link, "#6B4FD8");
@@ -87,7 +94,7 @@ test("the own link colour: originals light and dark, a derived background, and i
       const { ink, back } = linkColours(own);
       assert.equal(C.link, ink); assert.equal(C.linkWash, back);
       for (const bg of [C.surface, C.soft, C.canvas, C.linkWash, dark ? DARK_PAGE.canvas : C.surface]) atLeast(C.link, bg, 4.5);
-      assert.equal(C.linkBack, dark ? "#2E2B45" : "#ECE9FD", "links in prose keep the original highlight");
+      assert.equal(C.linkBack, "#ECE9FD", "links in prose keep the light highlight in light and dark pages");
       assert.equal(typeof back, "string");
       assert.match(back, /^#[0-9A-F]{6}$/);
       if (own.toLowerCase() !== "#ffffff" && own.toLowerCase() !== "#000000" && own.toLowerCase() !== "#f0f0f0" && own.toLowerCase() !== "#101010" && own.toLowerCase() !== "#808080") {

@@ -35,6 +35,7 @@ C.A.T, the coordinator, has its own avatar. Every worker gets one of the five ot
 - **Tasks:** all work under Queued, Working, Needs you and Done, with each worker's branch and last conversation.
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, with descriptions and commits.
 - **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills.
+- **Appearance:** own Main, Second and Links colours for the pages, and Herdr's attention sounds (Needs you, Done) chosen from your own MP3 files, from the palette button beside the moon (a setting of all of Herdr).
 - **Browser preview:** a web page beside any page, such as the app a worker is building.
 
 Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction.
@@ -48,7 +49,7 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
 | OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |
-| `python3` | optional: Statistics, conversations, Jira and Slack (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
+| `python3` | optional: Statistics, conversations, Jira, Slack and your own Appearance sounds (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
 | [`uv`](https://docs.astral.sh/uv/) (`uvx`) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) | optional: Jira and Confluence (chosen in Setup) |
 | A Slack user token | optional: Slack (chosen in Setup) |
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |

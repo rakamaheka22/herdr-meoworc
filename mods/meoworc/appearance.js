@@ -1,0 +1,195 @@
+// The Appearance dialog: Colours (the person's own Main, Second and Links colours, kept in shared state
+// meoworc.colours) and Sounds (Herdr's own attention sounds, settings.json `sounds.blocked` / `sounds.done`).
+// Colours preview live and Cancel restores them; sounds change nothing until Save. Herdr plays the sounds.
+import { div } from "gpui-kit";
+import { h_flex, Input, InputState, v_flex } from "gpui-base";
+import { closeOverlay, props, setShared } from "herdr";
+import { C, ORIGINAL, inkOnColour, isDark, linkColours, originalLink, ownColour, ownColours, setLook } from "./palette.js";
+import { savedColours } from "./look.js";
+import { button, pill } from "./ui.js";
+import { MISSING_NOTE, PLAY_ERROR, SAVE_ERROR, SOUND_ROLES, baseName } from "./sounds-model.js";
+import { chooseSound, playOne, readSounds, saveSounds } from "./sounds.js";
+
+/** The height the dialog's rows need at normal size; a shorter window shows less and the body scrolls. */
+export const APPEARANCE_HEIGHT = 570;
+/** When the window's height is not known (the sidebar has not reported its size), a safe smaller height:
+ *  the body scrolls rather than a cut dialog. */
+export const APPEARANCE_SAFE_HEIGHT = 420;
+
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+const SWATCHES = {
+  main: ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"],
+  second: ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"],
+  link: ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"],
+};
+const ROWS = [["main", "Main (lime)"], ["second", "Second (lavender)"], ["link", "Links"]];
+const stored = (text) => (HEX.test(String(text).trim()) ? String(text).trim().toUpperCase() : null);
+
+export class Appearance {
+  constructor(cx) {
+    const now = ownColours(savedColours());
+    this.hex = {
+      main: InputState.new({ value: now.main, placeholder: "#RRGGBB" }),
+      second: InputState.new({ value: now.second, placeholder: "#RRGGBB" }),
+      link: InputState.new({ value: now.link, placeholder: "#RRGGBB" }),
+    };
+    for (const key of ["main", "second", "link"]) {
+      this.hex[key].on("change", (_e, cx) => { this.preview(); cx.notify(); });
+    }
+    // Each sound's choice until Save: keep what settings says, use a chosen file, or go back to Original.
+    this.sound = Object.fromEntries(SOUND_ROLES.map(([role]) => [role, { choice: { kind: "keep" }, error: null }]));
+    this.saved = { enabled: true, loaded: false, blocked: null, done: null };
+    this.saveError = null;
+    this.busy = false;
+    cx.spawn(async (cx) => {
+      try {
+        const s = await readSounds();
+        this.saved = { ...s, loaded: true };
+      } catch { this.saved = { ...this.saved, loaded: true }; }
+      cx.notify();
+    });
+  }
+
+  /** What the inputs mean right now: valid #RRGGBB, else the original for that colour. */
+  draft() { return { main: ownColour(this.hex.main.value(), "main"), second: ownColour(this.hex.second.value(), "second"), link: ownColour(this.hex.link.value(), "link") }; }
+
+  /** The live example follows the boxes at once. */
+  preview() { setLook({ dark: isDark(), colours: this.draft() }); }
+
+  /** Back to the original colours: all three boxes say so and the example shows them. */
+  reset(cx) {
+    this.hex.main.set_value(ORIGINAL.main); this.hex.second.set_value(ORIGINAL.second); this.hex.link.set_value(originalLink());
+    this.preview(); cx.notify();
+  }
+
+  cancel() {
+    setLook({ dark: isDark(), colours: savedColours() }); // the example's preview is dropped; no sound changes
+    closeOverlay(props().overlay);
+  }
+
+  /** What a sound row shows and plays: the chosen file (not saved yet), else the saved one, else Original. */
+  soundOf(role) {
+    const choice = this.sound[role].choice;
+    if (choice.kind === "own") return { name: choice.file.name, own: true, play: choice.file.path, missing: false };
+    if (choice.kind === "original") return { name: "Original", own: false, play: role, missing: false };
+    const saved = this.saved[role];
+    if (!saved) return { name: "Original", own: false, play: role, missing: false };
+    return { name: baseName(saved.path), own: true, play: saved.path, missing: saved.missing };
+  }
+
+  choose(role, cx) {
+    cx.spawn(async (cx) => {
+      const r = await chooseSound();
+      if (r.cancelled) return;
+      if (r.error) this.sound[role].error = r.error;
+      else { this.sound[role].choice = { kind: "own", file: r.file }; this.sound[role].error = null; }
+      cx.notify();
+    });
+  }
+
+  play(role, cx) {
+    const shown = this.soundOf(role);
+    if (shown.missing) return;
+    if (!playOne(shown.play)) { this.sound[role].error = PLAY_ERROR; cx.notify(); }
+  }
+
+  original(role, cx) {
+    this.sound[role].choice = { kind: "original" };
+    this.sound[role].error = null;
+    cx.notify();
+  }
+
+  /** Copies the chosen sounds, writes settings.json, then saves the colours. A failed Save changes nothing. */
+  save(cx) {
+    if (this.busy) return;
+    this.busy = true; this.saveError = null;
+    cx.spawn(async (cx) => {
+      const drafts = {};
+      for (const [role] of SOUND_ROLES) {
+        const c = this.sound[role].choice;
+        drafts[role] = c.kind === "own" ? { kind: "own", path: c.file.path } : c.kind === "original" ? { kind: "original" } : { kind: "keep" };
+      }
+      let res;
+      try { res = await saveSounds(drafts); } catch { res = { ok: false, error: SAVE_ERROR }; }
+      if (!res.ok) { this.busy = false; this.saveError = res.error; cx.notify(); return; }
+      const link = stored(this.hex.link.value()), own = { main: stored(this.hex.main.value()), second: stored(this.hex.second.value()), link: link && link !== originalLink() ? link : null };
+      setShared("meoworc.colours", own);
+      setLook({ dark: isDark(), colours: own });
+      this.busy = false;
+      closeOverlay(props().overlay);
+    });
+  }
+
+  swatch(row, hex, cx) {
+    const on = this.hex[row].value().trim().toUpperCase() === hex;
+    return h_flex().id(`${row}-swatch-${hex}`).size(24).flex_none().rounded_full().bg(hex).cursor_pointer().accessibility_label(hex)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { this.hex[row].set_value(hex); this.preview(); cx.notify(); })
+      .when(on, (el) => el.border(2).border_color(C.ink));
+  }
+
+  row(row, label, cx, note = null) {
+    const input = this.hex[row];
+    return v_flex().flex_none().gap(5)
+      .child(div().text_size(12).text_color(C.label).child(label))
+      .child(h_flex().flex_none().gap(6).items_center()
+        .children(SWATCHES[row].map((hex) => this.swatch(row, hex, cx)))
+        .child(Input.new(input).id(`${row}-hex`).h(32).flex_1().min_w(0).px(10).items_center().rounded(10).bg(C.soft).text_size(13).text_color(C.ink)))
+      .when(Boolean(note), (el) => el.child(div().id(`${row}-note`).text_size(11.5).text_color(C.label).child(note)));
+  }
+
+  example(c, link) {
+    const mainInk = inkOnColour(c.main), secondInk = inkOnColour(c.second);
+    return v_flex().id("colour-example").flex_none().w(190).gap(8).p(12).rounded(14).bg(C.soft)
+      .child(div().text_size(11.5).text_color(C.label).child("Example"))
+      .child(h_flex().flex_wrap().gap(8).items_center()
+        .child(h_flex().id("example-button").h(30).px(14).flex_none().items_center().rounded_full().bg(c.main).text_color(mainInk)
+          .text_size(13).font_medium().accessibility_label("Example button").child("Button"))
+        .child(h_flex().id("example-tag").h(22).px(9).flex_none().items_center().rounded_full().bg(c.second).text_color(secondInk)
+          .text_size(11).font_semibold().accessibility_label("Example tag").child("Tag"))
+        .child(h_flex().id("example-link").h(22).px(8).flex_none().items_center().rounded(6).bg(link.back).text_color(link.ink)
+          .text_size(12.5).font_medium().underline().accessibility_label("Example link").child("Link")));
+  }
+
+  soundRow(role, label, cx) {
+    const shown = this.soundOf(role), state = this.sound[role];
+    return v_flex().id(`sound-${role}`).flex_none().gap(5)
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().text_size(12).text_color(C.label).child(label))
+          .child(div().id(`sound-${role}-name`).text_size(13).font_medium().truncate().child(shown.name))
+          .when(shown.missing, (el) => el.child(div().id(`sound-${role}-missing`).text_size(11.5).text_color(C.label).child(`${MISSING_NOTE} Choose Original or choose another file.`)))
+          .when(Boolean(state.error), (el) => el.child(div().id(`sound-${role}-error`).text_size(11.5).text_color(C.ink).child(state.error))))
+        .child(button(`sound-${role}-play`, "Play", { onClick: shown.missing ? undefined : (_e, cx) => this.play(role, cx) }))
+        .child(button(`sound-${role}-choose`, "Choose file…", { onClick: (_e, cx) => this.choose(role, cx) }))
+        .when(shown.own, (el) => el.child(button(`sound-${role}-original`, "Original", { onClick: (_e, cx) => this.original(role, cx) }))));
+  }
+
+  render(cx) {
+    const c = this.draft(), link = linkColours(c.link);
+    return v_flex().id("appearance-dialog").size_full().min_h(0).p(20).gap(12).rounded(22).bg(C.surface).text_color(C.ink)
+      .child(div().id("appearance-title").flex_none().text_size(18).font_semibold().child("Appearance"))
+      // The rows scroll inside the dialog when the window is short; the buttons stay below. The bar shows
+      // whenever scrolling is possible, so a cut row looks like scrolling and not like a broken box.
+      .child(v_flex().id("appearance-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("always")
+        .child(div().id("colours-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Colours"))
+        // The example stands beside the colours, which keeps the dialog short.
+        .child(h_flex().flex_none().gap(16).items_start()
+          .child(v_flex().flex_1().min_w(0).gap(10)
+            .child(this.row("main", ROWS[0][1], cx))
+            .child(this.row("second", ROWS[1][1], cx))
+            .child(this.row("link", ROWS[2][1], cx, "For link buttons and badges. Links inside messages keep the original colour.")))
+          .child(this.example(c, link)))
+        .child(div().id("sounds-section").flex_none().text_size(12).font_semibold().text_color(C.label).child("Sounds"))
+        .child(div().id("sounds-note").flex_none().text_size(11.5).text_color(C.label).child("Sounds are a Herdr setting for all of Herdr, not only this layout."))
+        .when(this.saved.enabled === false, (el) => el.child(div().id("sounds-off").flex_none().text_size(11.5).text_color(C.label)
+          .child("Sounds are off in Herdr. Turn them on in Herdr's Settings > Alerts.")))
+        .children(SOUND_ROLES.map(([role, label]) => this.soundRow(role, label, cx)))
+        .when(Boolean(this.saveError), (el) => el.child(div().id("appearance-error").flex_none().text_size(11.5).text_color(C.ink).child(this.saveError))))
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(pill("appearance-reset", "Back to the original colours", { bg: C.soft, fg: C.ink, height: 34, onClick: (_e, cx) => this.reset(cx) }))
+        .child(div().flex_1())
+        .child(pill("appearance-cancel", "Cancel", { bg: C.soft, fg: C.ink, height: 34, onClick: (_e, cx) => this.cancel(cx) }))
+        .child(pill("appearance-save", "Save", { bg: C.primary, fg: C.primaryFg, hover: C.primaryHover, height: 34, onClick: (_e, cx) => this.save(cx) })));
+  }
+}
