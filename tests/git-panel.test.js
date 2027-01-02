@@ -221,6 +221,10 @@ const until = async (fn, ms = 4000) => {
 // ---------------------------------------------------------------- real temporary repositories
 const root = mkdtempSync(join(tmpdir(), "bento git view repo "));
 let n = 0;
+// Paths compared on Windows: mkdtemp may give the 8.3 short name and git gives the long forward-slash root.
+const canon = (p) => { let q = String(p); try { q = realpathSync.native(q); } catch { try { q = realpathSync(q); } catch { /* not there */ } } return q.replaceAll("\\", "/").replace(/\/+$/, ""); };
+const hasPath = (text, p) => { const t = String(text ?? "").replaceAll("\\", "/"), q = canon(p); return process.platform === "win32" ? t.toLowerCase().includes(q.toLowerCase()) : t.includes(q); };
+const samePath = (a, b) => { const x = String(a ?? "").replaceAll("\\", "/").replace(/\/+$/, ""), y = String(b ?? "").replaceAll("\\", "/").replace(/\/+$/, ""); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; };
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_DATE: "@1700000000 +0000", GIT_COMMITTER_DATE: "@1700001000 +0000" };
 const git = (cwd, args, { input } = {}) => {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", env, input });
@@ -1461,7 +1465,7 @@ test("Branches: remote switch asks first, a branch in another worktree says wher
   assert.match(texts(byId(wtRow, `git-branch-local-${wtIndex}-worktree`)), /In another worktree: /);
   const wtBtn = byId(wtRow, `git-branch-switch-local-${wtIndex}`);
   assert.equal(wtBtn.handlers.click, undefined, "a branch open in another worktree cannot be switched to here");
-  assert.ok(wtBtn.attrs.tooltip.includes(wt), "the tooltip says where");
+  assert.ok(hasPath(wtBtn.attrs.tooltip, wt), "the tooltip says where");
   // A worker in the other worktree is named and asked before switching to main.
   state.spaces[0].tabs.push({ id: "t2", active: false, named: true, name: "Delivery", status: null });
   state.panes.push({ pane: "p2", tab: "t2", terminal: "term2", cwd: wt, focused: false });
@@ -1763,7 +1767,7 @@ test("after a time limit the panel says Still running with the time, has no Stop
   tree = panel.render(ctx.cx);
   txt = texts(byId(tree, "git-write-timeout-text"));
   assert.match(txt, /Lock file still left:/);
-  assert.ok(txt.includes(lock), "names the lock path");
+  assert.ok(hasPath(txt, lock), "names the lock path");
   assert.equal(existsSync(lock), true, "never removes a lock itself");
   assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "still locked");
   // Removing the lock in the terminal and pressing Check again unlocks, with a result naming repo and folder.
@@ -1874,8 +1878,8 @@ test("a waiting question is keyed by the real repository root, not the folder sp
   git(repo, ["config", "remote.origin.pushurl", bare]);
   git(repo, ["push", "-q", "-u", "origin", "main"]);
   commit(repo, [["b.txt", "b\n"]], "two");
-  const real = realpathSync(repo);
-  const sub = join(real, "src"); mkdirSync(sub, { recursive: true });
+  const real = canon(repo);
+  const sub = `${real}/src`; mkdirSync(sub, { recursive: true });
   const variants = [sub];
   const link = join(root, `${++n} link-spell`);
   try { symlinkSync(real, link, "dir"); variants.unshift(link); } catch { /* Windows without symlink rights */ }
@@ -1885,11 +1889,11 @@ test("a waiting question is keyed by the real repository root, not the folder sp
     const { ctx } = world({ repo: shown });
     const panel = new GitPanel(ctx.cx);
     await panel.scan(ctx.cx);
-    assert.equal(panel.repo.folder, real, `probe resolves ${shown} to the real root`);
+    assert.ok(samePath(panel.repo.folder, real), `probe resolves ${shown} to the real root`);
     let tree = panel.render(ctx.cx);
     byId(tree, "git-push").handlers.click({}, ctx.cx);
     assert.ok(await until(() => Boolean(panel.confirm)));
-    assert.ok(panel.confirm.repoId.includes(real), "the question identity holds the real root");
+    assert.ok(process.platform === "win32" ? panel.confirm.repoId.toLowerCase().includes(real.toLowerCase()) : panel.confirm.repoId.includes(real), "the question identity holds the real root");
     assert.equal(panel.confirm.repoId.includes(JSON.stringify(shown).slice(1, -1)), shown === real, "never the folder spelling");
     await panel.pickRepo(real, ctx.cx);
     assert.ok(panel.confirm, "the same repository under another spelling keeps the question");
@@ -1936,7 +1940,7 @@ test("lock files of a repository outside home are checked through git; the mod f
   await gitMod.runWrite(folder, { what: "switch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "" }));
   let tree = panel.render(ctx.cx);
   let txt = texts(byId(tree, "git-write-timeout-text"));
-  assert.ok(txt.includes(lock), "the stale lock outside home is named");
+  assert.ok(hasPath(txt, lock), "the stale lock outside home is named");
   assert.equal(/No lock file is left/.test(txt), false, "never says no lock while a lock is there");
   assert.equal(byId(tree, "git-write-unlock"), null, "locks could be checked; Unlock anyway is for a waiting push or an unreadable check");
   assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "still locked");
@@ -1944,7 +1948,7 @@ test("lock files of a repository outside home are checked through git; the mod f
   await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
   tree = panel.render(ctx.cx);
   assert.ok(byId(tree, "git-write-timeout"), "Check again stays locked while the lock is there");
-  assert.ok(texts(byId(tree, "git-write-timeout-text")).includes(lock));
+  assert.ok(hasPath(texts(byId(tree, "git-write-timeout-text")), lock));
   assert.equal(existsSync(lock), true, "Meoworc never removes the lock");
   rmSync(lock);
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);

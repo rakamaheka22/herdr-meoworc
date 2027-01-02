@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { WIN } from "./helpers.mjs";
+import { SH, WIN } from "./helpers.mjs";
 
 const modsDir = fileURLToPath(new URL("../mods/meoworc/", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "bento git mod "));
@@ -22,7 +22,7 @@ const pkg = (name, src) => {
   writeFileSync(join(temp, "node_modules", name, "index.js"), src);
 };
 pkg("herdr", `
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null, readRefuse: null };
@@ -45,7 +45,7 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
     // never its children. Tests can pick another host behaviour with execTimeoutMode: "group" | "none" | "resolve".
     const mode = __state.execTimeoutMode || "git";
     if (mode === "group") {
-      if (process.platform === "win32") { try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {} }
+      if (process.platform === "win32") { try { spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {} }
       else { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
       try { child.kill("SIGKILL"); } catch {}
     } else if (mode === "git") {
@@ -90,7 +90,9 @@ const {
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
 const root = mkdtempSync(join(tmpdir(), "bento git repo "));
-const norm = (p) => { let q = String(p); try { q = realpathSync(q); } catch { /* not there */ } return q.replaceAll("\\", "/").replace(/\/+$/, ""); };
+const norm = (p) => { let q = String(p); try { q = realpathSync.native(q); } catch { try { q = realpathSync(q); } catch { /* not there */ } } return q.replaceAll("\\", "/").replace(/\/+$/, ""); };
+// Whether a sentence mentions a path: Windows long names, slashes and case are settled first.
+const hasPath = (text, p) => { const t = String(text ?? "").replaceAll("\\", "/"), q = norm(p); return WIN ? t.toLowerCase().includes(q.toLowerCase()) : t.includes(q); };
 let n = 0;
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_DATE: "@1700000000 +0000", GIT_COMMITTER_DATE: "@1700000000 +0000" };
 const git = (cwd, args, { ok = true, extraEnv = {}, input } = {}) => {
@@ -115,7 +117,10 @@ const write = (dir, name, body) => { mkdirSync(dirname(join(dir, name)), { recur
 const killPidFile = (file) => {
   try {
     const pid = Number(readFileSync(file, "utf8").trim());
-    if (pid > 0) process.kill(pid, "SIGKILL");
+    if (!(pid > 0)) return;
+    // On Windows `$$` is Git Bash's own pid: only Git Bash's kill knows it; process.kill cannot end it.
+    if (WIN) { spawnSync(SH, ["-c", `kill -9 ${pid}`], { encoding: "utf8" }); return; }
+    process.kill(pid, "SIGKILL");
   } catch { /* already gone */ }
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -778,6 +783,7 @@ test("write settings: helpers kept, asking forbidden, BatchMode added to the per
 
 test("writes never ask: a helper that signs in succeeds, one that hangs ends at the time limit, and none fails at once", async () => {
   const srv = await authServer();
+  let hangDir = null;
   try {
     // A made-up helper that gives a sign-in: the fetch is authorized and succeeds; the secret is never shown.
     const good = httpClient("helper good", `http://127.0.0.1:${srv.port}/repo.git`);
@@ -797,7 +803,7 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.equal(JSON.stringify(missing).includes("secret-token"), false);
     // A helper that hangs: the limit ends git itself (not its children, like Herdr). The panel says so honestly,
     // reads what is found, keeps the repository locked until a Check again finds it clear.
-    const hang = httpClient("helper hang", `http://127.0.0.1:${srv.port}/repo.git`);
+    const hang = (hangDir = httpClient("helper hang", `http://127.0.0.1:${srv.port}/repo.git`));
     git(hang, ["config", "credential.helper", "!f() { echo $$ > helper.pid; while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hang-marker.txt; done; }; f"]);
     const startedHang = Date.now();
     const timed = await runWrite(hang, { what: "fetch", timeout: 900 }, (run) => run(fetchCommand("origin")));
@@ -826,7 +832,10 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.equal(cleared.blocked, false, "a check finds no lock and the repository readable, so writes unlock");
     assert.equal(timedOutWrite(hang), null);
     assert.equal(JSON.stringify(timed).includes("secret-token"), false);
-  } finally { await srv.close(); }
+  } finally {
+    if (hangDir) killPidFile(join(hangDir, "helper.pid"));
+    await srv.close();
+  }
 });
 
 test("a failed write keeps git's words under Details without any sign-in from the address", async () => {
@@ -1080,7 +1089,7 @@ test("branches: current first with last commit and ahead/behind, remote branches
   git(repo, ["worktree", "add", "-q", "-b", "wt-only", wt]);
   const inWt = await switchBranch(repo, { kind: "local", name: "wt-only" });
   assert.equal(inWt.ok, false); assert.equal(inWt.kind, "worktree");
-  assert.ok(inWt.sentence.includes(wt), "the sentence says where the worktree is");
+  assert.ok(hasPath(inWt.sentence, wt), "the sentence says where the worktree is");
   assert.equal((await probe(repo)).branch, "feat/x");
   // Uncommitted changes are left to git: its refusal comes back in plain words and the branch stays.
   git(repo, ["checkout", "-q", "main"]);
@@ -1292,20 +1301,20 @@ test("a hook that asks for input ends at the time limit: only git is killed, the
   const hook = join(repo, ".git", "hooks", "pre-push");
   writeFileSync(hook, "#!/bin/sh\necho $$ > hook.pid\nwhile :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx >> hook-out.txt; done\n");
   chmodSync(hook, 0o755);
-  const plan = await planPush(repo);
-  assert.equal(plan.ok, true, plan.sentence);
-  const started = Date.now();
-  const r = await pushBranch(plan, { timeout: 900 });
-  const took = Date.now() - started;
-  assert.equal(r.ok, false);
-  assert.equal(r.kind, "timeout");
-  assert.match(r.sentence, /Meoworc stopped waiting/i);
-  assert.match(r.sentence, /may still be finishing/i);
-  assert.match(r.sentence, /remote check says what arrived/i);
-  assert.match(r.sentence, /branch main is not on origin now/i, "the remote is read after the timeout and says it is not there");
-  assert.match(r.sentence, /stay locked until the remote has the branch|Unlock anyway/);
-  assert.ok(took >= 700 && took < 5000, `ended at the limit (took ${took} ms)`);
   try {
+    const plan = await planPush(repo);
+    assert.equal(plan.ok, true, plan.sentence);
+    const started = Date.now();
+    const r = await pushBranch(plan, { timeout: 900 });
+    const took = Date.now() - started;
+    assert.equal(r.ok, false);
+    assert.equal(r.kind, "timeout");
+    assert.match(r.sentence, /Meoworc stopped waiting/i);
+    assert.match(r.sentence, /may still be finishing/i);
+    assert.match(r.sentence, /remote check says what arrived/i);
+    assert.match(r.sentence, /branch main is not on origin now/i, "the remote is read after the timeout and says it is not there");
+    assert.match(r.sentence, /stay locked until the remote has the branch|Unlock anyway/);
+    assert.ok(took >= 700 && took < 5000, `ended at the limit (took ${took} ms)`);
     // Herdr kills only git itself: the hook child keeps running until the test ends it.
     const out = join(repo, "hook-out.txt");
     await wait(300);
@@ -1488,50 +1497,58 @@ test("time limit under four host behaviours, a lock left named on Check again an
     herdr.__state.execTimeoutMode = "group";
     {
       const { bare, repo } = setup("timeout group");
-      const plan = await planPush(repo);
-      assert.equal(plan.ok, true, plan.sentence);
-      const r = await pushBranch(plan, { timeout: 700 });
-      assert.equal(r.kind, "timeout");
-      assert.match(r.sentence, /Meoworc stopped waiting/);
-      await wait(200);
-      const marker = join(repo, "hook-did.txt");
-      const s1 = statSync(marker).size; await wait(300);
-      assert.equal(statSync(marker).size, s1, "group kill ended the hook too");
-      assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "remote untouched");
-      const folder = plan.folder;
-      const lock = join(folder, ".git", "index.lock");
-      writeFileSync(lock, "");
-      const held = await checkTimedOut(folder);
-      assert.equal(held.blocked, true, "a lock keeps the repository locked");
-      assert.match(held.report.sentence, new RegExp(lock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names the lock path");
-      assert.equal(existsSync(lock), true, "Meoworc never removes a lock itself");
-      rmSync(lock);
-      const heldRemote = await checkTimedOut(folder);
-      assert.equal(heldRemote.blocked, true, "push waits for the remote or Unlock anyway");
-      assert.match(heldRemote.report.sentence, /remote has not shown the branch yet/i);
-      assert.equal((await unlockTimedOut(folder)).unlocked, true);
-      assert.equal(timedOutWrite(folder), null);
-      assert.equal((await checkTimedOut(folder)).blocked, false, "never a lock for ever");
+      try {
+        const plan = await planPush(repo);
+        assert.equal(plan.ok, true, plan.sentence);
+        const r = await pushBranch(plan, { timeout: 700 });
+        assert.equal(r.kind, "timeout");
+        assert.match(r.sentence, /Meoworc stopped waiting/);
+        await wait(200);
+        const marker = join(repo, "hook-did.txt");
+        const s1 = statSync(marker).size; await wait(300);
+        assert.equal(statSync(marker).size, s1, "group kill ended the hook too");
+        assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "remote untouched");
+        const folder = plan.folder;
+        const lock = join(folder, ".git", "index.lock");
+        writeFileSync(lock, "");
+        const held = await checkTimedOut(folder);
+        assert.equal(held.blocked, true, "a lock keeps the repository locked");
+        assert.match(held.report.sentence, new RegExp(lock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "names the lock path");
+        assert.equal(existsSync(lock), true, "Meoworc never removes a lock itself");
+        rmSync(lock);
+        const heldRemote = await checkTimedOut(folder);
+        assert.equal(heldRemote.blocked, true, "push waits for the remote or Unlock anyway");
+        assert.match(heldRemote.report.sentence, /remote has not shown the branch yet/i);
+        assert.equal((await unlockTimedOut(folder)).unlocked, true);
+        assert.equal(timedOutWrite(folder), null);
+        assert.equal((await checkTimedOut(folder)).blocked, false, "never a lock for ever");
+      } finally {
+        killPidFile(join(repo, "hook.pid"));
+      }
     }
     // (b) Only git itself ended (real Herdr): the hook child keeps running; writes stay locked until a check.
     herdr.__state.execTimeoutMode = "git";
     {
       const { repo } = setup("timeout git only");
-      const plan = await planPush(repo);
-      assert.equal(plan.ok, true, plan.sentence);
-      const r = await pushBranch(plan, { timeout: 700 });
-      assert.equal(r.kind, "timeout");
-      await wait(250);
-      const marker = join(repo, "hook-did.txt");
-      const s1 = statSync(marker).size; await wait(300);
-      assert.ok(statSync(marker).size > s1, "the hook child outlives git");
-      assert.ok(timedOutWrite(plan.folder));
-      killPidFile(join(plan.folder, "hook.pid"));
-      await wait(250);
-      const held2 = await checkTimedOut(plan.folder);
-      assert.equal(held2.blocked, true, "push still waits for the remote (not arrived)");
-      assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
-      assert.equal(timedOutWrite(plan.folder), null);
+      try {
+        const plan = await planPush(repo);
+        assert.equal(plan.ok, true, plan.sentence);
+        const r = await pushBranch(plan, { timeout: 700 });
+        assert.equal(r.kind, "timeout");
+        await wait(250);
+        const marker = join(repo, "hook-did.txt");
+        const s1 = statSync(marker).size; await wait(300);
+        assert.ok(statSync(marker).size > s1, "the hook child outlives git");
+        assert.ok(timedOutWrite(plan.folder));
+        killPidFile(join(plan.folder, "hook.pid"));
+        await wait(250);
+        const held2 = await checkTimedOut(plan.folder);
+        assert.equal(held2.blocked, true, "push still waits for the remote (not arrived)");
+        assert.equal((await unlockTimedOut(plan.folder)).unlocked, true);
+        assert.equal(timedOutWrite(plan.folder), null);
+      } finally {
+        killPidFile(join(repo, "hook.pid"));
+      }
     }
     // (c) Nothing ended: git keeps running after the limit and the push completes; the lock holds until the
     //     remote read shows it arrived.
@@ -1849,7 +1866,7 @@ test("a time limit lock is keyed by the real repository root, not the folder spe
   assert.ok(timedOutWrite(sub), "a subfolder is the same repository");
   // A different spelling that is not the real root is never matched by text alone.
   const lower = folder.toLowerCase();
-  if (lower !== folder) assert.equal(timedOutWrite(lower), null, "the entry is keyed by the root git gave, not a spelling");
+  if (lower !== folder && !WIN) assert.equal(timedOutWrite(lower), null, "the entry is keyed by the root git gave, not a spelling");
   // Another case spelling where the filesystem resolves it (macOS/Windows): blocked via the resolved root.
   const upper = folder.toUpperCase();
   if (upper !== folder && existsSync(upper)) {
@@ -1907,10 +1924,10 @@ test("lock files the git paths name are found (every ref and the known names, ne
   const t = await runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long" }));
   assert.equal(t.kind, "timeout");
   for (const rel of rels) {
-    assert.ok(t.sentence.includes(join(folder, rel)), `names ${rel}`);
+    assert.ok(hasPath(t.sentence, join(folder, rel)), `names ${rel}`);
     assert.equal(existsSync(join(folder, rel)), true, "never removed");
   }
-  assert.equal(t.sentence.includes(inObjects), false, "objects is not walked");
+  assert.equal(hasPath(t.sentence, inObjects), false, "objects is not walked");
   assert.equal(timedOutWrite(folder).report.locks.length, rels.length);
   const held = await checkTimedOut(folder);
   assert.equal(held.blocked, true);
