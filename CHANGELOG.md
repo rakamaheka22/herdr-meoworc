@@ -2,26 +2,24 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.2.0] - 2027-01-02
 
 ### Added
 
 - Dark pages and own colours: a sun / moon button turns the pages dark, and a palette button opens Main and Second colours to choose; ink on them stays readable in light and dark, and light pages with the original colours look as in 1.1.1.
-- Sidebar: worker photos return over their drawn initial; spaces fold with `-` and open with `+` (kept across restarts), showing their worker count, a needs-you mark and a mark when one of their workers is open on Work; New worker and New space share the footer card beside a Setup icon, and the heading no longer runs under the icons.
+- Sidebar: each worker shows a drawn initial until its photo is drawn (its photo is chosen from the worker's terminal address, as before); C.A.T keeps its picture and the logo stays; screen readers get the worker's name and C.A.T. Spaces fold with `-` and open with `+` (kept across restarts), showing their worker count, a needs-you mark and a mark when one of their workers is open on Work. New worker and New space share the footer card beside a Setup icon, and the heading no longer runs under the icons.
 - Board: with Jira off, the sprint card gives way to a card with what waits in the Inbox and the pull requests that ask for your review; a row opens the item.
 - Windows (beta): the top bar draws its own window buttons where the system draws none (Windows and Linux); Git for Windows' Git Bash and Python 3 are found, key files get rights for you only with `icacls`, the preview starts Chrome, Edge or Brave, and a tab's brief gives the Git Bash and PowerShell forms of the commands.
-- Setup: with No chosen for Jira or Slack, each step can open a new public issue on GitHub with what you use instead, the version of Meoworc and your system.
+- Setup: with No chosen for Jira or Slack, each step can open a new public issue on GitHub with what you use instead, the version of Meoworc and your system (it counts 1000 characters and keeps an emoji whole).
 
 ### Fixed
 
-- Dark pages and own colours: text stays readable (at least 4.5:1) and icons and chart marks at least 3:1 against what they sit on, also hovered and dimmed; the contrast test covers the pages, cards, list rows, banners, empty states, the sidebar, top bar, pane header, preview, Setup and the Colours dialog.
-- Board: an install from 1.1.0 whose Jira was already off shows the new Inbox and reviews card; shared lists redraw promptly and a load that never answers is forgotten.
-- Setup: the feedback box counts 1000 characters (an emoji counts as one) and keeps it whole; a failed notes-folder init says why and Finish can be tried again with nothing made.
-- Worker pictures: a new or changed worker picture redraws briefly and then stops; status or name changes start no redraw.
+- Board: an install from 1.1.0 whose Jira was already off shows the new Inbox and reviews card after the update.
+- Setup: the No / Yes group is only as wide as its two choices.
 
 ### Changed
 
-- On Windows, Herdr's WSL mode, network folders and Windows on ARM are refused with a sentence.
+- On Windows, Herdr's WSL mode (Setup says so once), network folders such as `\\server\share`, and Windows on ARM are not supported yet; a plan's network folder and a network vault are refused with a sentence.
 
 ## [1.1.1] - 2027-01-02
 
