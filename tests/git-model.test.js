@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   ageWords, aheadBehind, attachLabels, countText, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, fileWords, filterNote,
   kindOf, lanes, parseDiff, parseForEachRef, parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime,
-  parseWorktrees, repoNameFromRemote, shortParent, untrackedFilesFromZ, wordSegments,
+  parseBranchRefs, parseWorktrees, repoNameFromRemote, shortParent, untrackedFilesFromZ, wordSegments,
 } from "../mods/meoworc/git-model.js";
 
 const NUL = "\x00";
@@ -362,4 +362,33 @@ test("parseWorktrees: main and linked worktrees, their folders, branch or detach
   ]);
   assert.deepEqual(parseWorktrees(""), []);
   assert.equal(parseWorktrees("worktree /x\nHEAD abc\nbare\n")[0].bare, true);
+});
+
+test("parseBranchRefs: current local first, newest next, ahead/behind, worktrees, remote branches with slashy remotes", () => {
+  const N = "\0";
+  const local = [
+    ["refs/heads/feat/x", "b".repeat(40), "1700000100", "second thing", "origin/feat/x", "[ahead 1, behind 2]"].join(N),
+    ["refs/heads/main", "a".repeat(40), "1700000200", "first", "origin/main", "[gone]"].join(N),
+    ["refs/heads/wt", "c".repeat(40), "1700000050", "in another worktree", "", ""].join(N),
+  ].join("\n");
+  const remote = [
+    ["refs/remotes/origin/feat/x", "b".repeat(40), "1700000100", "second thing", ""].join(N),
+    ["refs/remotes/origin/HEAD", "a".repeat(40), "1700000200", "first", "refs/remotes/origin/main"].join(N),
+    ["refs/remotes/team/one/main", "d".repeat(40), "1700000250", "from team remote", ""].join(N),
+  ].join("\n");
+  const out = parseBranchRefs(local, remote, {
+    current: "main", remotes: ["origin", "team/one"], folder: "/work/repo",
+    worktrees: [{ path: "/work/repo", branch: "main" }, { path: "/work/other", branch: "wt" }],
+  });
+  assert.deepEqual(out.locals.map((b) => b.name), ["main", "feat/x", "wt"], "current first, then newest");
+  const main = out.locals[0], feat = out.locals[1], wt = out.locals[2];
+  assert.deepEqual([main.current, main.gone, main.ahead, main.behind, main.worktree], [true, true, 0, 0, null]);
+  assert.deepEqual([feat.current, feat.ahead, feat.behind, feat.upstream, feat.subject], [false, 1, 2, "origin/feat/x", "second thing"]);
+  assert.equal(feat.at, 1700000100000);
+  assert.equal(wt.worktree, "/work/other", "a branch checked out in another worktree says where");
+  assert.deepEqual(out.remotes.map((b) => [b.name, b.remote, b.branch, b.localExists]), [
+    ["team/one/main", "team/one", "main", true],
+    ["origin/feat/x", "origin", "feat/x", true],
+  ]);
+  assert.equal(out.remotes.some((b) => b.name.endsWith("/HEAD")), false, "remote HEAD is not a branch");
 });

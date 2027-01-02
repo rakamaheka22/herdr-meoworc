@@ -64,6 +64,7 @@ const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js
 const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
+  branches, switchBranch,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -970,4 +971,78 @@ test("push sends only the branch shown with its full refspec: never a mirror, re
   assert.deepEqual(branches, ["main"], "only the branch shown: not other, no mirror of every ref");
   assert.equal(git(bare, ["tag"]).stdout.trim(), "", "no tag was pushed");
   assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"], {}).stdout.trim(), "refs/heads/main", "nothing else on the remote");
+});
+
+test("branches: current first with last commit and ahead/behind, remote branches, and switch (local, new tracking, refusals)", async () => {
+  const bare = bareRemote("branches");
+  const repo = newRepo("branches repo");
+  commit(repo, "a.txt", "one\n", "first");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  git(repo, ["checkout", "-q", "-b", "feat/x"]);
+  commit(repo, "b.txt", "two\n", "second");
+  git(repo, ["push", "-q", "-u", "origin", "feat/x"]);
+  git(repo, ["checkout", "-q", "main"]);
+  commit(repo, "c.txt", "three\n", "third");
+  const list = await branches(repo);
+  assert.equal(list.ok, true, list.sentence);
+  assert.equal(list.locals[0].name, "main");
+  assert.deepEqual([list.locals[0].current, list.locals[0].ahead, list.locals[0].behind], [true, 1, 0]);
+  assert.match(list.locals[0].subject, /third/);
+  const feat = list.locals.find((b) => b.name === "feat/x");
+  assert.deepEqual([feat.current, feat.ahead, feat.subject], [false, 0, "second"]);
+  assert.equal(list.remotes.find((b) => b.name === "origin/main").localExists, true);
+  assert.equal(list.remotes.find((b) => b.name === "origin/feat/x").branch, "feat/x");
+  // Switch to a local branch.
+  const one = (await probe(repo)).head;
+  const sw = await switchBranch(repo, { kind: "local", name: "feat/x" }, { expected: { branch: "main", head: one } });
+  assert.equal(sw.ok, true, sw.sentence);
+  assert.equal(sw.sentence, "Switched to feat/x.");
+  assert.equal((await probe(repo)).branch, "feat/x");
+  // Already current / missing / changed state: nothing is switched.
+  const again = await switchBranch(repo, { kind: "local", name: "feat/x" });
+  assert.equal(again.ok, false); assert.equal(again.kind, "current");
+  const missing = await switchBranch(repo, { kind: "local", name: "nope" });
+  assert.equal(missing.ok, false); assert.equal(missing.kind, "no-branch");
+  const changed = await switchBranch(repo, { kind: "local", name: "main" }, { expected: { branch: "main", head: one } });
+  assert.equal(changed.ok, false); assert.equal(changed.kind, "changed");
+  assert.equal((await probe(repo)).branch, "feat/x", "nothing switched on a changed state");
+  // A branch open in another worktree says where.
+  const wt = join(root, `${++n} wt branches`);
+  git(repo, ["worktree", "add", "-q", "-b", "wt-only", wt]);
+  const inWt = await switchBranch(repo, { kind: "local", name: "wt-only" });
+  assert.equal(inWt.ok, false); assert.equal(inWt.kind, "worktree");
+  assert.ok(inWt.sentence.includes(wt), "the sentence says where the worktree is");
+  assert.equal((await probe(repo)).branch, "feat/x");
+  // Uncommitted changes are left to git: its refusal comes back in plain words and the branch stays.
+  git(repo, ["checkout", "-q", "main"]);
+  write(repo, "c.txt", "my change\n");
+  const dirty = await switchBranch(repo, { kind: "local", name: "feat/x" });
+  assert.equal(dirty.ok, false); assert.equal(dirty.kind, "dirty");
+  assert.match(dirty.sentence, /Stash changes/);
+  assert.equal((await probe(repo)).branch, "main");
+  assert.equal(readFileSync(join(repo, "c.txt"), "utf8"), "my change\n", "the working file is untouched");
+  git(repo, ["checkout", "--", "c.txt"]);
+  // A merge under way: said plainly, nothing switched.
+  const mergeHead = join(repo, ".git", "MERGE_HEAD");
+  writeFileSync(mergeHead, "0".repeat(40) + "\n");
+  const blocked = await switchBranch(repo, { kind: "local", name: "feat/x" });
+  assert.equal(blocked.ok, false); assert.equal(blocked.kind, "in-progress");
+  rmSync(mergeHead);
+  // A remote branch as a new tracking branch (after saying so in the panel); then the local one exists.
+  const other = cloneOf(bare, "branch other");
+  git(other, ["checkout", "-q", "-b", "remote-only"]);
+  commit(other, "r.txt", "remote\n", "remote commit");
+  git(other, ["push", "-q", "-u", "origin", "remote-only"]);
+  await fetchRemote(repo);
+  const swR = await switchBranch(repo, { kind: "remote", remote: "origin", branch: "remote-only", local: "remote-only" });
+  assert.equal(swR.ok, true, swR.sentence);
+  assert.match(swR.sentence, /new branch remote-only, tracking origin\/remote-only/);
+  assert.equal((await probe(repo)).branch, "remote-only");
+  assert.equal(git(repo, ["config", "--get", "branch.remote-only.merge"]).stdout.trim(), "refs/heads/remote-only");
+  const exists = await switchBranch(repo, { kind: "remote", remote: "origin", branch: "remote-only", local: "remote-only" });
+  assert.equal(exists.ok, false); assert.equal(exists.kind, "exists");
+  // A remote branch that is no longer there.
+  const gone = await switchBranch(repo, { kind: "remote", remote: "origin", branch: "nope", local: "nope" });
+  assert.equal(gone.ok, false); assert.equal(gone.kind, "no-branch");
 });

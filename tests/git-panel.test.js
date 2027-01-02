@@ -303,7 +303,8 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   assert.equal(texts(byId(tree, "git-tab-graph")), "Graph 2");
   assert.equal(texts(byId(tree, "git-tab-branches")), "Branches 1");
   assert.equal(texts(byId(tree, "git-tab-stashes")), "Stashes 0");
-  assert.equal(byId(tree, "git-tab-branches").attrs.accessibility_label, "Branches, 1, not in this step");
+  assert.equal(byId(tree, "git-tab-branches").attrs.accessibility_label, "Branches, 1", "Branches can now be opened");
+  assert.equal(typeof byId(tree, "git-tab-branches").handlers.click, "function");
   // Graph rows: uncommitted first (clean here), then both commits, with labels, avatars and painted lanes.
   const un = byId(tree, "git-uncommitted");
   assert.match(texts(un), /No uncommitted changes/);
@@ -1136,6 +1137,10 @@ const bareRemote = (label = "remote") => {
   git(root, ["init", "-q", "--bare", "-b", "main", dir]);
   return dir;
 };
+const panelFetch = (repo) => new Promise((resolve, reject) => {
+  const r = spawnSync("git", ["fetch", "-q", "origin"], { cwd: repo, encoding: "utf8", env });
+  if (r.status !== 0) reject(new Error(r.stderr)); else resolve();
+});
 const cloneOf = (bare, label = "clone") => {
   const dir = join(root, `${++n} ${label}`);
   git(root, ["clone", "-q", bare, dir]);
@@ -1333,4 +1338,142 @@ test("Pull with no upstream says so plainly in the panel and runs no git write",
   assert.equal(panel.writeError.sentence, "This branch has no upstream branch yet. Push it first, then pull.");
   assert.match(texts(byId(after, "git-write-error-text")), /no upstream branch yet/);
   assert.equal(state.execCalls.some(([, args]) => args.includes("pull")), false, "no pull was run");
+});
+
+// ------------------------------------------------------------------------------------------------ writing: branches
+test("Branches tab: current first with last commit and ahead/behind, search, a local switch, and the branch list follows", async () => {
+  light();
+  const bare = bareRemote("branch ui");
+  const repo = newRepo("branch ui");
+  commit(repo, [["a.txt", "one\n"]], "first");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  git(repo, ["checkout", "-q", "-b", "feat/x"]);
+  commit(repo, [["b.txt", "two\n"]], "second");
+  git(repo, ["push", "-q", "-u", "origin", "feat/x"]);
+  git(repo, ["checkout", "-q", "main"]);
+  commit(repo, [["c.txt", "three\n"]], "third");
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-branches").handlers.click({}, ctx.cx);
+  assert.equal(panel.tab, "branches");
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => Boolean(panel.branches)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-branches-local-head")), "Local branches · 2");
+  assert.match(texts(byId(tree, "git-branches-remote-head")), /Remote branches · 2/);
+  const row0 = byId(tree, "git-branch-local-0");
+  assert.equal(texts(byId(row0, "git-branch-local-0-name")), "main", "the current branch comes first");
+  assert.ok(byId(row0, "git-branch-local-0-current"), "marked Current");
+  assert.match(texts(byId(row0, "git-branch-local-0-counts")), /1 ahead/);
+  assert.match(texts(byId(row0, "git-branch-local-0-last")), /third ·/);
+  assert.equal(texts(byId(row0, "git-branch-switch-local-0")), "Current", "the current branch cannot be switched to");
+  assert.equal(byId(row0, "git-branch-switch-local-0").handlers.click, undefined);
+  assert.equal(texts(byId(tree, "git-branch-local-1-name")), "feat/x");
+  assert.equal(texts(byId(tree, "git-branch-switch-local-1")), "Switch");
+  assert.match(texts(byId(tree, "git-branch-remote-0-name")), /origin\//);
+  assert.ok(byId(tree, "git-branch-remote-0-local-exists"), "a remote branch with a local branch of that name says so");
+  // Search filters local and remote branches.
+  panel.branchSearch.set_value("feat");
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-branch-local-0-name") && texts(byId(tree, "git-branch-local-0-name")), "feat/x");
+  assert.equal(byId(tree, "git-branch-local-1"), null);
+  assert.equal(texts(byId(tree, "git-branch-remote-0-name")), "origin/feat/x");
+  panel.branchSearch.set_value("zzzz");
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-branches-none")), "No branches match.");
+  panel.branchSearch.set_value("");
+  tree = panel.render(ctx.cx);
+  // Switch to feat/x: no worker about, so no question.
+  byId(tree, "git-branch-switch-local-1").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Switched to feat/x." && !panel.busy));
+  assert.ok(await until(() => panel.repo?.branch === "feat/x"));
+  // The list reloads after the scan: feat/x is now first and current.
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => panel.branches?.locals?.[0]?.name === "feat/x" && panel.branches.locals[0].current));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-branch-local-0-name")), "feat/x");
+  assert.ok(byId(tree, "git-branch-local-0-current"));
+  assert.equal(texts(byId(tree, "git-branch-local-1-name")), "main");
+  assert.equal(typeof byId(tree, "git-branch-switch-local-1").handlers.click, "function");
+});
+
+test("Branches: remote switch asks first, a branch in another worktree says where, a worker there is named, and a dirty switch offers Stash changes", async () => {
+  light();
+  const bare = bareRemote("branch ask");
+  const repo = newRepo("branch ask");
+  commit(repo, [["a.txt", "one\n"]], "first");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bare, "branch other ui");
+  git(other, ["checkout", "-q", "-b", "remote-only"]);
+  commit(other, [["r.txt", "remote\n"]], "remote commit");
+  git(other, ["push", "-q", "-u", "origin", "remote-only"]);
+  await panelFetch(repo);
+  const wt = join(root, `${++n} wt ui`);
+  git(repo, ["worktree", "add", "-q", "-b", "wt-only", wt]);
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-tab-branches").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => Boolean(panel.branches)));
+  tree = panel.render(ctx.cx);
+  // Remote branch with no local branch: Switch asks with the new tracking branch named.
+  const remoteIndex = panel.branches.remotes.findIndex((b) => b.name === "origin/remote-only");
+  assert.ok(remoteIndex >= 0);
+  const rsw = byId(tree, `git-branch-switch-remote-${remoteIndex}`);
+  assert.equal(texts(rsw), "Switch");
+  assert.match(rsw.attrs.tooltip, /new local branch remote-only, tracking origin\/remote-only/);
+  rsw.handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-confirm-question")), "Switch to a new local branch remote-only, tracking origin/remote-only?");
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Create and switch");
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("tracking origin/remote-only") && !panel.busy));
+  assert.ok(await until(() => panel.repo?.branch === "remote-only"));
+  assert.equal(git(repo, ["config", "--get", "branch.remote-only.merge"]).trim(), "refs/heads/remote-only");
+  // Refresh the list; the branch in another worktree says where and cannot be switched to from here.
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  assert.ok(await until(() => panel.branches && panel.branches.locals.some((b) => b.name === "wt-only")));
+  tree = panel.render(ctx.cx);
+  const wtIndex = panel.branches.locals.findIndex((b) => b.name === "wt-only");
+  const wtRow = byId(tree, `git-branch-local-${wtIndex}`);
+  assert.match(texts(byId(wtRow, `git-branch-local-${wtIndex}-worktree`)), /In another worktree: /);
+  const wtBtn = byId(wtRow, `git-branch-switch-local-${wtIndex}`);
+  assert.equal(wtBtn.handlers.click, undefined, "a branch open in another worktree cannot be switched to here");
+  assert.ok(wtBtn.attrs.tooltip.includes(wt), "the tooltip says where");
+  // A worker in the other worktree is named and asked before switching to main.
+  state.spaces[0].tabs.push({ id: "t2", active: false, named: true, name: "Delivery", status: null });
+  state.panes.push({ pane: "p2", tab: "t2", terminal: "term2", cwd: wt, focused: false });
+  state.agents = [{ pane: "p2", address: "term2", tab: "t2", tab_name: "Delivery", space: "s1", space_name: "work" }];
+  const mainIndex = panel.branches.locals.findIndex((b) => b.name === "main");
+  tree = panel.render(ctx.cx);
+  byId(tree, `git-branch-switch-local-${mainIndex}`).handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-confirm-question")), "Delivery is working in this repository or one of its worktrees. Switch to main anyway?");
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Switch anyway");
+  byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
+  assert.equal(panel.repo.branch, "remote-only", "cancel switches nothing");
+  // Dirty switch: git refuses in plain words and the error offers Stash changes, which opens the Stashes tab.
+  write(repo, "r.txt", "dirty\n");
+  tree = panel.render(ctx.cx);
+  byId(tree, `git-branch-switch-local-${mainIndex}`).handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy));
+  assert.match(panel.writeError.sentence, /uncommitted changes would be overwritten/i);
+  assert.equal(panel.repo.branch, "remote-only");
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-write-stash")), "Stash changes");
+  byId(tree, "git-write-stash").handlers.click({}, ctx.cx);
+  assert.equal(panel.tab, "stashes", "Stash changes opens the Stashes tab");
+  assert.ok(byId(panel.render(ctx.cx), "git-stashes"));
 });

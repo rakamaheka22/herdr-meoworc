@@ -4,7 +4,7 @@
 // parsing. Reading happens only while the panel is on show and the window is active, one scan at a time,
 // following the folder with watchFolder and a slow poll.
 import { PathBuilder, div, list } from "gpui-kit";
-import { Scrollbar, h_flex, v_flex } from "gpui-base";
+import { Input, InputState, Scrollbar, h_flex, v_flex } from "gpui-base";
 import { agents, checking, focused, home, layout, panes, run, settings, spaces, watchFolder, window } from "herdr";
 import { C, isDark, seriesOn } from "./palette.js";
 import { crewRows } from "./crew.js";
@@ -13,7 +13,7 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
+import { branches, commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, switchBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
 import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
@@ -54,7 +54,7 @@ const LEFT = ["left", "arrowleft", "arrow-left"], RIGHT = ["right", "arrowright"
 
 // Each worker keeps a place (tab, chosen commit, file, scrolling) while the app runs; scans are shared per folder
 // and machine, so two workers in one folder share the scan and not the place.
-const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken", "writeError", "writeDone", "writeShowDetails"];
+const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken", "writeError", "writeDone", "writeShowDetails", "tab", "branches", "branchesLoading", "branchesError", "branchesKey"];
 const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "uncommittedCapped", "scannedAt"];
 const newPlace = () => ({
   chosenFolder: null, selected: null, entries: [], stagedCount: 0, stagedFiles: [], unstagedFiles: [], untrackedTotal: 0,
@@ -63,6 +63,7 @@ const newPlace = () => ({
   copied: null, filesLoading: false, filesError: null, showDetails: false, repos: [], candsKey: null,
   detailToken: null, fileToken: null,
   writeError: null, writeDone: null, writeShowDetails: false,
+  tab: "graph", branches: null, branchesLoading: false, branchesError: null, branchesKey: null,
 });
 // One source for the uncommitted number: the same probe counts the changed files and the untracked files that
 // the changed-files view lists, so the row, its label, the detail's counts and the list always agree.
@@ -90,6 +91,8 @@ export class GitPanel {
     this.wrap = true; this.wide = false; this.drag = null; this.height = null; this.width = null;
     this.busy = null; // the write this panel started: { what, worker }
     this.confirm = null; // a question waiting for the person: push, or a worker at work in this folder
+    this.branchSearch = InputState.new({ value: "", placeholder: "Search branches" });
+    this.branchSearch.on("change", (_e, cx) => { this.notify(cx); });
     this.detailToken = null; this.fileToken = null;
     this.watch = null; this.watchFor = null;
     if (checking()) return;
@@ -190,7 +193,7 @@ export class GitPanel {
     if (this.closed) return;
     const patch = result.ok
       ? { writeDone: { sentence: result.sentence || "Done." }, writeError: null, writeShowDetails: false }
-      : { writeError: { sentence: result.sentence || "Git could not do that.", detail: result.detail ?? "" }, writeDone: null, writeShowDetails: false };
+      : { writeError: { sentence: result.sentence || "Git could not do that.", detail: result.detail ?? "", kind: result.kind ?? "git" }, writeDone: null, writeShowDetails: false };
     if (this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
       Object.assign(this, patch);
       this.savePlace();
@@ -312,7 +315,7 @@ export class GitPanel {
     const changedWorker = this.workerKey !== ctx.key;
     const moved = !changedWorker && this.context && (this.context.folder !== ctx.folder || this.context.machine !== ctx.machine);
     if (changedWorker) this.savePlace();
-    if (changedWorker || moved) this.confirm = null;
+    if (changedWorker || moved) { this.confirm = null; if (changedWorker && typeof this.branchSearch?.set_value === "function") this.branchSearch.set_value(""); }
     this.epoch++;
     if (changedWorker) {
       this.workerKey = ctx.key;
@@ -745,9 +748,10 @@ export class GitPanel {
     if (e) {
       return v_flex().id("git-write-error").flex_none().gap(6).rounded(14).bg(C.card).border(1).border_color(C.line).p(10)
         .child(div().id("git-write-error-text").text_size(12.5).text_color(C.ink).whitespace_normal().child(e.sentence))
-        .when(Boolean(e.detail), (el) => el.child(h_flex().flex_none().gap(8).items_center().items_start()
-          .child(pill("git-write-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } }))
-          .when(this.writeShowDetails, (e2) => e2.child(div().id("git-write-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(e.detail)))));
+        .child(h_flex().flex_none().gap(8).items_center().items_start().flex_wrap()
+          .when(e.kind === "dirty", (el) => el.child(this.actionButton("git-write-stash", "Stash changes", "Open Stashes to stash your changes", (_e, cx) => { this.writeError = null; this.writeDone = null; this.tab = "stashes"; this.savePlace(); this.notify(cx); })))
+          .when(Boolean(e.detail), (el) => el.child(pill("git-write-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } })))
+          .when(this.writeShowDetails && Boolean(e.detail), (e2) => e2.child(div().id("git-write-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(e.detail))));
     }
     if (this.writeDone) {
       return h_flex().id("git-write-done").flex_none().gap(8).items_center().rounded(14).bg(C.surface).p(10)
@@ -841,16 +845,149 @@ export class GitPanel {
   }
 
   tabs() {
-    const tab = (id, label, n, active, ready, words) => h_flex().id(id).h(30).px(10).flex_none().gap(6).items_center().rounded_full()
+    const tab = (id, label, n, active, ready, words, onClick) => h_flex().id(id).h(30).px(10).flex_none().gap(6).items_center().rounded_full()
       .bg(active ? C.charcoal : C.card).text_color(active ? C.card : C.ink).text_size(12.5).font_medium()
       .accessibility_label(ready ? words : `${words}, not in this step`).when(!ready, (el) => el.tooltip(`${label} come in the next step.`))
+      .when(ready && typeof onClick === "function", (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click(onClick))
       .child(label)
       .child(h_flex().h(17).min_w(17).px(5).flex_none().items_center().justify_center().rounded_full().bg(active ? C.card : C.soft)
         .text_color(active ? C.charcoal : C.ink).text_size(10.5).font_semibold().child(String(n)));
     return h_flex().id("git-tabs").flex_none().gap(6).items_center()
-      .child(tab("git-tab-graph", "Graph", this.commitCount, true, true, `Graph, ${countWord(this.commitCount, "commit")}`))
-      .child(tab("git-tab-branches", "Branches", this.counts.branches, false, false, `Branches, ${this.counts.branches}`))
-      .child(tab("git-tab-stashes", "Stashes", this.counts.stashes, false, false, `Stashes, ${this.counts.stashes}`));
+      .child(tab("git-tab-graph", "Graph", this.commitCount, this.tab === "graph", true, `Graph, ${countWord(this.commitCount, "commit")}`, (_e, cx) => this.selectTab("graph", cx)))
+      .child(tab("git-tab-branches", "Branches", this.counts.branches, this.tab === "branches", true, `Branches, ${this.counts.branches}`, (_e, cx) => this.selectTab("branches", cx)))
+      .child(tab("git-tab-stashes", "Stashes", this.counts.stashes, this.tab === "stashes", false, `Stashes, ${this.counts.stashes}`));
+  }
+
+  selectTab(tab, cx) {
+    if (this.tab === tab) return;
+    this.tab = tab;
+    this.confirm = null;
+    this.savePlace();
+    this.notify(cx);
+  }
+
+  /** The Branches tab's rows, read when the tab is shown and the repository has moved since. */
+  maybeLoadBranches(cx) {
+    if (this.tab !== "branches" || !this.repo || this.branchesLoading) return;
+    const key = `${this.repo.folder}|${this.repo.head ?? ""}|${this.repo.branch ?? ""}|${this.scannedAt ?? 0}`;
+    if (this.branchesKey === key) return;
+    this.branchesLoading = true;
+    const worker = this.workerKey, epoch = this.epoch, folder = this.repo.folder, on = this.machine;
+    anyway(cx, async (c) => {
+      let res;
+      try { res = await branches(folder, { on }); } catch (e) { res = { ok: false, sentence: "The branches could not be read.", detail: String(e?.message ?? e) }; }
+      if (this.closed) return;
+      const patch = res.ok
+        ? { branchesLoading: false, branches: { locals: res.locals, remotes: res.remotes }, branchesError: null, branchesKey: key }
+        : { branchesLoading: false, branchesError: { sentence: res.sentence, detail: res.detail ?? "" }, branchesKey: key };
+      if (this.workerKey === worker && this.epoch === epoch) {
+        Object.assign(this, patch); this.savePlace(); this.notify(c);
+      } else {
+        const place = this.places.get(worker);
+        if (place && place.placeFolder === folder) Object.assign(place, patch);
+      }
+    });
+  }
+
+  branchRow(b, i, kind, now) {
+    const id = `git-branch-${kind}-${i}`;
+    const sw = `git-branch-switch-${kind}-${i}`;
+    const tip = b.current ? `You are already on ${b.name}`
+      : b.worktree ? `Open in another worktree: ${b.worktree}`
+      : kind === "remote" && b.localExists ? `A local branch ${b.local} already exists; switch to it instead`
+      : kind === "remote" ? `Switch to a new local branch ${b.local}, tracking ${b.name}`
+      : `Switch to ${b.name}`;
+    const disabled = Boolean(b.current || b.worktree || (kind === "remote" && b.localExists)) || this.locked();
+    const onClick = disabled ? undefined : (_e, cx) => anyway(cx, (c) => this.askSwitch(b, c));
+    const counts = kind === "local" && (b.ahead > 0 || b.behind > 0) ? aheadBehind(b.ahead, b.behind) : "";
+    return h_flex().id(id).flex_none().gap(8).items_center().px(6).py(6).rounded(10).min_w(0)
+      .when(Boolean(b.current), (el) => el.bg(C.soft))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(h_flex().flex_none().gap(5).items_center().min_w(0)
+          .child(div().id(`${id}-name`).flex_none().max_w_full().truncate().text_size(12.5).font_medium().text_color(C.ink).child(b.name))
+          .when(Boolean(b.current), (el) => el.child(this.chip(`${id}-current`, "Current", { bg: C.main, fg: C.mainInk })))
+          .when(Boolean(counts), (el) => el.child(this.chip(`${id}-counts`, counts)))
+          .when(kind === "local" && b.gone, (el) => el.child(this.chip(`${id}-gone`, "Upstream gone")))
+          .when(kind === "remote" && b.localExists, (el) => el.child(this.chip(`${id}-local-exists`, "Local branch exists"))))
+        .child(div().id(`${id}-last`).flex_none().min_w(0).truncate().text_size(11.5).text_color(C.label)
+          .child(`${b.subject || "(no commit yet)"} · ${ageWords(b.at, now)}`))
+        .when(Boolean(b.worktree), (el) => el.child(div().id(`${id}-worktree`).flex_none().min_w(0).truncate().text_size(11).text_color(C.label).tooltip(b.worktree)
+          .child(`In another worktree: ${shortFolder(b.worktree, home()) || b.worktree}`))))
+      .child(this.actionButton(sw, b.current ? "Current" : "Switch", tip, onClick, { disabled }))
+      .accessibility_label(`${b.name}${b.current ? ", current" : ""}${counts ? `, ${counts}` : ""}`);
+  }
+
+  branchesView(cx) {
+    this.maybeLoadBranches(cx);
+    const now = Date.now();
+    const query = String(this.branchSearch?.value?.() ?? "").trim().toLowerCase();
+    if (this.branchesLoading && !this.branches) {
+      return v_flex().id("git-branches").flex_1().min_h(0).rounded(18).bg(C.surface).p(14)
+        .child(div().id("git-branches-loading").text_size(12.5).text_color(C.label).child("Reading the branches…"));
+    }
+    if (this.branchesError) {
+      return v_flex().id("git-branches").flex_1().min_h(0).gap(8).rounded(18).bg(C.surface).p(14)
+        .child(div().id("git-branches-error").text_size(12.5).text_color(C.ink).whitespace_normal().child(this.branchesError.sentence))
+        .when(Boolean(this.branchesError.detail), (el) => el.child(div().text_size(11).text_color(C.label).whitespace_normal().child(this.branchesError.detail)))
+        .child(pill("git-branches-retry", "Try again", { bg: C.soft, fg: C.ink, height: 28, onClick: (_e, c) => { this.branchesKey = null; this.branchesError = null; this.notify(c); } }));
+    }
+    const all = this.branches ?? { locals: [], remotes: [] };
+    const match = (b) => !query || b.name.toLowerCase().includes(query) || (b.kind === "remote" && b.local.toLowerCase().includes(query));
+    const locals = all.locals.filter(match), remotes = all.remotes.filter(match);
+    return v_flex().id("git-branches").flex_1().min_h(0).gap(8).rounded(18).bg(C.surface).p(10)
+      .child(h_flex().id("git-branches-search").flex_none().w_full().gap(6).items_center()
+        .child(Input.new(this.branchSearch).id("git-branch-search").h(32).flex_1().min_w(0).px(10).items_center().rounded(10).bg(C.soft).text_size(12.5).text_color(C.ink)))
+      .child(v_flex().id("git-branches-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().mode("hover")
+        .when(locals.length === 0 && remotes.length === 0, (el) => el.child(div().id("git-branches-none").p(8).text_size(12.5).text_color(C.label).child(query ? "No branches match." : "No branches yet.")))
+        .when(locals.length > 0, (el) => el.child(div().id("git-branches-local-head").flex_none().px(4).py(2).text_size(11).font_semibold().text_color(C.label).child(`Local branches · ${locals.length}`)))
+        .children(locals.map((b, i) => this.branchRow(b, i, "local", now)))
+        .when(remotes.length > 0, (el) => el.child(div().id("git-branches-remote-head").flex_none().px(4).py(2).text_size(11).font_semibold().text_color(C.label).child(`Remote branches · ${remotes.length}`)))
+        .children(remotes.map((b, i) => this.branchRow(b, i, "remote", now))));
+  }
+
+  async askSwitch(item, cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    const expected = { branch: this.repo.branch, head: this.repo.head };
+    this.confirm = null; this.writeError = null; this.writeDone = null; this.notify(cx);
+    const target = item.kind === "remote"
+      ? { kind: "remote", remote: item.remote, branch: item.branch, local: item.local }
+      : { kind: "local", name: item.name };
+    const workers = await this.workingAgents(folder);
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    const go = (cc) => this.doSwitch(folder, on, target, expected, worker, epoch, cc);
+    if (item.kind === "remote") {
+      const names = workers.length === 1 ? workers[0] : workers.length ? `${workers.slice(0, -1).join(", ")} and ${workers.at(-1)}` : null;
+      const base = `Switch to a new local branch ${item.local}, tracking ${item.name}?`;
+      const q = names ? `${base} ${names} ${workers.length === 1 ? "is" : "are"} working in this repository or one of its worktrees.` : base;
+      this.confirm = { kind: "switch", what: "switch", yesLabel: "Create and switch", question: q, run: go };
+      this.notify(cx); return;
+    }
+    if (workers.length) {
+      this.confirm = this.agentConfirm(workers, "switch", `Switch to ${item.name}`, "Switch anyway", go);
+      this.notify(cx); return;
+    }
+    await this.doSwitch(folder, on, target, expected, worker, epoch, cx);
+  }
+
+  async doSwitch(folder, on, target, expected, worker, epoch, cx) {
+    if (this.closed || this.locked()) return;
+    this.busy = { what: "switch", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    let r;
+    try { r = await switchBranch(folder, target, { on, expected }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    if (r.ok && this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
+      this.resetSelection();
+      this.branches = null; this.branchesKey = null;
+    }
+    this.finishWrite(r, { worker, epoch, folder, cx });
+  }
+
+  /** Placeholder until the Stashes tab arrives (the next commit); a dirty switch offers Stash changes. */
+  stashesPlaceholder() {
+    return v_flex().id("git-stashes").flex_1().min_h(0).rounded(18).bg(C.surface).p(14)
+      .child(div().id("git-stashes-soon").text_size(12.5).text_color(C.label).child("Stashes come in the next step."));
   }
 
   avatar(c, size = 20) {
@@ -1291,7 +1428,9 @@ export class GitPanel {
       const msg = this.writeMessageCard();
       if (msg) body.push(msg);
       body.push(this.tabs());
-      body.push(v_flex().id("git-browse").flex_1().min_h(0).gap(10)
+      if (this.tab === "branches") body.push(this.branchesView(cx));
+      else if (this.tab === "stashes") body.push(this.stashesPlaceholder());
+      else body.push(v_flex().id("git-browse").flex_1().min_h(0).gap(10)
         .child(this.graphArea())
         .when(Boolean(this.selected), (el) => el.child(this.detailCard())));
     }

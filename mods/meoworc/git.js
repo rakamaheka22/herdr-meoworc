@@ -7,11 +7,12 @@
 // installs hooks.
 import { exec, readTextFile } from "herdr";
 import {
-  attachLabels, fileRows, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
+  attachLabels, fileRows, parseBranchRefs, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
   parseWorktrees, reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
 import {
-  WRITE_TIMEOUTS, fetchCommand, pullCommand, pushCommand, safeName, writeFailure, writePrefix, writeTimeout,
+  WRITE_TIMEOUTS, fetchCommand, pathInside, pullCommand, pushCommand, safeName, switchLocalCommand, switchRemoteCommand,
+  writeFailure, writePrefix, writeTimeout,
 } from "./git-write-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
@@ -505,15 +506,21 @@ async function readBranchConfig(g, branch) {
   return { remote: rem.ok ? rem.out.trim() || null : null, merge: merge.ok ? merge.out.trim() || null : null };
 }
 
-async function readRemoteTarget(folder, remote, remoteBranch, on) {
+/** A ref's commit id from a read-only `rev-parse --verify -q`: sha null when the ref is missing (git's quiet
+ *  exit 1 with no words), a failure result when the read itself failed. */
+async function readRef(folder, ref, on) {
   try {
-    const r = await exec("git", [...GIT, "rev-parse", "--verify", "-q", `refs/remotes/${remote}/${remoteBranch}`], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    const r = await exec("git", [...GIT, "rev-parse", "--verify", "-q", ref], { cwd: folder, on: on ?? undefined, timeout: 5000 });
     if (r.code === 0) return { ok: true, sha: String(r.stdout ?? "").trim() || null };
     if (r.code === 1 && !String(r.stderr ?? "").trim()) return { ok: true, sha: null };
-    return { ok: false, kind: "git", sentence: "Git could not read the remote branch.", detail: safeDetail(r.stderr) };
+    return { ok: false, kind: "git", sentence: "Git could not read the branch.", detail: safeDetail(r.stderr) };
   } catch (e) {
-    return { ok: false, kind: "git", sentence: "Git could not read the remote branch.", detail: safeDetail(e?.message ?? String(e)) };
+    return { ok: false, kind: "git", sentence: "Git could not read the branch.", detail: safeDetail(e?.message ?? String(e)) };
   }
+}
+
+async function readRemoteTarget(folder, remote, remoteBranch, on) {
+  return readRef(folder, `refs/remotes/${remote}/${remoteBranch}`, on);
 }
 
 /** What a push would do, read before asking: the branch shown, the remote and branch on both sides (from
@@ -585,5 +592,82 @@ export async function pushBranch(plan, { on = null, timeout = null } = {}) {
     const upToDate = /\[up to date\]|Everything up-to-date/i.test(`${r.out}\n${r.err}`);
     const upstreamBit = plan.setUpstream ? ` and set ${plan.remote}/${plan.remoteBranch} as its upstream` : "";
     return { ok: true, kind: "ok", sentence: upToDate ? `Everything was already pushed to ${plan.upstream}.` : `Pushed ${plan.branch} to ${plan.upstream}${upstreamBit}.` };
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ writes: branches
+
+/** The Branches tab's rows: local branches (current first) with their last commit, upstream and ahead/behind,
+ *  remote branches, and which local branch is open in another worktree. A read only. */
+export async function branches(folder, { on = null } = {}) {
+  const p = await probe(folder, { on });
+  if (!p.ok) return p;
+  const g = await folderGit(folder, on);
+  const [local, remote, wt] = await Promise.all([
+    g(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(upstream:short)%00%(upstream:track)", "refs/heads"]),
+    g(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)", "refs/remotes"]),
+    g(["worktree", "list", "--porcelain"]),
+  ]);
+  if (!local.ok) return local;
+  if (!remote.ok) return remote;
+  const worktrees = wt.ok ? parseWorktrees(wt.out) : [];
+  const parsed = parseBranchRefs(local.out, remote.out, { current: p.branch, remotes: p.remotes, worktrees, folder: p.folder });
+  return { ok: true, folder: p.folder, ...parsed };
+}
+
+/** Switches to a branch. `target` is { kind: "local", name } for a local branch, or
+ *  { kind: "remote", remote, branch, local } for a remote branch as a NEW tracking branch. Nothing else is ever
+ *  switched to: never a commit or a detached HEAD. Re-reads the state first: a branch or HEAD that changed since
+ *  the person looked, a merge/rebase under way, a branch already current, a branch open in another worktree
+ *  (saying where), a local branch that appeared where a remote one would be created, or a missing target each
+ *  mean nothing is run. Uncommitted changes are left to git's decision (its refusal comes back in plain words). */
+export async function switchBranch(folder, target, { on = null, timeout = null, expected = null } = {}) {
+  return runWrite(folder, {
+    on, what: "switch", timeout,
+    expect: (state) => {
+      if (state.state?.merge || state.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
+      if (expected && (state.branch !== expected.branch || (expected.head && state.head !== expected.head))) {
+        return { ok: false, kind: "changed", sentence: "The branch or HEAD changed since you looked. Nothing was switched." };
+      }
+      return null;
+    },
+  }, async (run, state) => {
+    const g = await folderGit(folder, on);
+    const wt = await g(["worktree", "list", "--porcelain"]);
+    const worktrees = wt.ok ? parseWorktrees(wt.out) : [];
+    const same = (a, b) => pathInside(a, b) && pathInside(b, a);
+    let cmd = null, label = "";
+    if (target?.kind === "local") {
+      const name = safeName(target.name);
+      if (!name) return { ok: false, kind: "git", sentence: "That branch name cannot be passed to git safely." };
+      const exists = await readRef(folder, `refs/heads/${name}`, on);
+      if (!exists.ok) return exists;
+      if (!exists.sha) return { ok: false, kind: "no-branch", sentence: `The branch ${name} is no longer there.` };
+      if (state.branch === name) return { ok: false, kind: "current", sentence: `You are already on ${name}.` };
+      const other = worktrees.find((w) => w.branch === name && !same(w.path, state.folder));
+      if (other) return { ok: false, kind: "worktree", sentence: `The branch ${name} is open in another worktree: ${other.path}. Switch there or close it first.` };
+      cmd = switchLocalCommand(name); label = name;
+    } else if (target?.kind === "remote") {
+      const remote = safeName(target.remote), branch = safeName(target.branch), local = safeName(target.local ?? target.branch);
+      if (!remote || !branch || !local) return { ok: false, kind: "git", sentence: "That branch name cannot be passed to git safely." };
+      const localThere = await readRef(folder, `refs/heads/${local}`, on);
+      if (!localThere.ok) return localThere;
+      if (localThere.sha) return { ok: false, kind: "exists", sentence: `A local branch named ${local} already exists. Switch to it instead.` };
+      const remoteThere = await readRef(folder, `refs/remotes/${remote}/${branch}`, on);
+      if (!remoteThere.ok) return remoteThere;
+      if (!remoteThere.sha) return { ok: false, kind: "no-branch", sentence: `The remote branch ${remote}/${branch} is no longer there.` };
+      cmd = switchRemoteCommand({ local, remote, remoteBranch: branch }); label = local;
+    } else {
+      return { ok: false, kind: "git", sentence: "Only a branch can be switched to." };
+    }
+    if (!cmd) return { ok: false, kind: "git", sentence: "That branch name cannot be passed to git safely." };
+    const r = await run(cmd);
+    if (!r.ok) return r;
+    return {
+      ok: true, kind: "ok",
+      sentence: target.kind === "remote"
+        ? `Switched to a new branch ${label}, tracking ${target.remote}/${target.branch}.`
+        : `Switched to ${label}.`,
+    };
   });
 }

@@ -226,6 +226,60 @@ export function parseWorktrees(text) {
   return out;
 }
 
+const samePath = (a, b) => {
+  const n = (p) => String(p ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const x = n(a), y = n(b);
+  if (!x || !y) return false;
+  return /^[A-Za-z]:\//.test(x) ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+
+/** The Branches tab's rows from `for-each-ref`: local branches (the current one first, then newest commit
+ *  first) with last commit, upstream and ahead/behind, and remote branches. A local branch checked out in
+ *  another worktree says which folder (`worktree`); a remote branch says whether a local branch of that name
+ *  already exists. */
+export function parseBranchRefs(localText, remoteText, { current = null, remotes = [], worktrees = [], folder = "" } = {}) {
+  const worktreeFor = (name) => {
+    const w = worktrees.find((x) => x.branch === name);
+    if (!w) return null;
+    return samePath(w.path, folder) ? null : w.path;
+  };
+  const locals = [];
+  for (const line of String(localText ?? "").split("\n")) {
+    if (!line.trim()) continue;
+    const [ref, head, at, subject, upstream, track] = line.split("\0");
+    if (!ref || !ref.startsWith("refs/heads/")) continue;
+    const name = ref.slice("refs/heads/".length);
+    const ahead = /ahead (\d+)/.exec(track ?? "");
+    const behind = /behind (\d+)/.exec(track ?? "");
+    locals.push({
+      kind: "local", name, current: name === current, head: head || null,
+      at: at ? Number(at) * 1000 : null, subject: String(subject ?? "").replace(/\s+/g, " ").trim(),
+      upstream: upstream || null, ahead: ahead ? Number(ahead[1]) : 0, behind: behind ? Number(behind[1]) : 0,
+      gone: /gone/.test(track ?? ""), worktree: worktreeFor(name),
+    });
+  }
+  locals.sort((a, b) => (Number(b.current) - Number(a.current)) || ((b.at ?? 0) - (a.at ?? 0)) || a.name.localeCompare(b.name));
+  const byLength = [...remotes].filter(Boolean).sort((a, b) => b.length - a.length);
+  const names = new Set(locals.map((l) => l.name));
+  const remoteBranches = [];
+  for (const line of String(remoteText ?? "").split("\n")) {
+    if (!line.trim()) continue;
+    const [ref, head, at, subject, symref] = line.split("\0");
+    if (!ref || !ref.startsWith("refs/remotes/") || symref) continue;
+    const rest = ref.slice("refs/remotes/".length);
+    if (rest.endsWith("/HEAD")) continue;
+    const remote = byLength.find((r) => rest.startsWith(r + "/")) ?? rest.split("/")[0];
+    const branch = rest.slice(remote.length + 1);
+    if (!branch) continue;
+    remoteBranches.push({
+      kind: "remote", name: `${remote}/${branch}`, remote, branch, local: branch, localExists: names.has(branch),
+      head: head || null, at: at ? Number(at) * 1000 : null, subject: String(subject ?? "").replace(/\s+/g, " ").trim(),
+    });
+  }
+  remoteBranches.sort((a, b) => ((b.at ?? 0) - (a.at ?? 0)) || a.name.localeCompare(b.name));
+  return { locals, remotes: remoteBranches };
+}
+
 /** A repository's name from its remote's address: the last part of the path (owner/repo, host:owner/repo.git,
  *  \\server\share\repo). Null when there is no address. */
 export function repoNameFromRemote(url) {
