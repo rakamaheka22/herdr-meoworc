@@ -8,9 +8,11 @@
 import { exec, readTextFile } from "herdr";
 import {
   attachLabels, fileRows, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
-  reflogTime, repoNameFromRemote, untrackedFilesFromZ,
+  parseWorktrees, reflogTime, repoNameFromRemote, untrackedFilesFromZ,
 } from "./git-model.js";
-import { WRITE_TIMEOUTS, writeFailure, writePrefix, writeTimeout } from "./git-write-model.js";
+import {
+  WRITE_TIMEOUTS, fetchCommand, pullCommand, pushCommand, safeName, writeFailure, writePrefix, writeTimeout,
+} from "./git-write-model.js";
 
 const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
@@ -197,7 +199,7 @@ export async function probe(folder, { on = null } = {}) {
   return {
     ok: true, folder: root, gitDir, commonDir, worktree: !bare && trimEnd(commonDir) !== trimEnd(gitDir), bare,
     shallow, repoName, remote, remotes, url,
-    branch, detached: !branch && Boolean(oid), headShort: head.ok ? head.out.trim() || null : null,
+    branch, detached: !branch && Boolean(oid), head: oid, headShort: head.ok ? head.out.trim() || null : null,
     empty: !oid, upstream, upstreamGone, ahead: s.ahead ?? 0, behind: s.behind ?? 0,
     staged: s.staged ?? 0, unstaged: s.unstaged ?? 0, untracked, untrackedCapped, conflicted: s.conflicted ?? 0,
     entries: s.entries ?? [], fetchAt, state,
@@ -238,6 +240,22 @@ export async function commitCount(folder, { on = null } = {}) {
   const g = await folderGit(folder, on);
   const r = await g(["rev-list", "--count", "HEAD", "--"]);
   return r.ok ? Number(r.out.trim()) || 0 : 0;
+}
+
+/** The common git folder of the repository a folder is in (same for every worktree), or null. Read only. */
+export async function commonDirOf(folder, { on = null } = {}) {
+  try {
+    const r = await exec("git", [...GIT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    return r.code === 0 ? trimEnd(String(r.stdout ?? "").trim()) || null : null;
+  } catch { return null; }
+}
+
+/** Every worktree of the repository (main and linked): folder, head, branch or detached. */
+export async function worktrees(folder, { on = null } = {}) {
+  const g = await folderGit(folder, on);
+  const r = await g(["worktree", "list", "--porcelain"]);
+  if (!r.ok) return r;
+  return { ok: true, worktrees: parseWorktrees(r.out) };
 }
 
 /** How many local and remote branches and stashes there are (the tabs' counts). */
@@ -439,4 +457,133 @@ export async function runWrite(folder, { on = null, what = "", timeout = null, e
   } finally {
     if (currentWrite === lock) currentWrite = null;
   }
+}
+
+// ------------------------------------------------------------------------------------------------ writes: fetch, pull, push
+
+/** `git fetch <remote>` in the folder. The remote comes from the fresh state (origin, else the one remote);
+ *  fetching changes no file of the working tree or the index. */
+export async function fetchRemote(folder, { on = null, timeout = null } = {}) {
+  return runWrite(folder, { on, what: "fetch", timeout }, async (run, state) => {
+    if (!state.remote) return { ok: false, kind: "remote", sentence: "This repository has no remote to fetch from." };
+    const cmd = fetchCommand(state.remote);
+    if (!cmd) return { ok: false, kind: "git", sentence: "That remote's name cannot be passed to git safely." };
+    const r = await run(cmd);
+    if (!r.ok) return r;
+    return { ok: true, kind: "ok", sentence: `Fetched from ${state.remote}.` };
+  });
+}
+
+/** `git pull --ff-only` on the current branch. `expected` is the branch and HEAD the person looked at: if either
+ *  changed meanwhile, nothing is pulled. No upstream, a detached HEAD or a merge/rebase under way say so. */
+export async function pullFastForward(folder, { on = null, timeout = null, expected = null } = {}) {
+  return runWrite(folder, {
+    on, what: "pull", timeout,
+    expect: (state) => {
+      if (!state.branch) return { ok: false, kind: "detached", sentence: "You are not on a branch. Switch to a branch before pulling." };
+      if (state.state?.merge || state.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
+      if (!state.upstream) return { ok: false, kind: "no-upstream", sentence: "This branch has no upstream branch yet. Push it first, then pull." };
+      if (expected?.branch && state.branch !== expected.branch) return { ok: false, kind: "changed", sentence: `The branch changed from ${expected.branch} to ${state.branch} since you looked. Nothing was pulled.` };
+      if (expected?.head && state.head && state.head !== expected.head) return { ok: false, kind: "changed", sentence: "HEAD changed since you looked. Nothing was pulled; look again and pull." };
+      return null;
+    },
+  }, async (run) => {
+    const cmd = pullCommand();
+    const r = await run(cmd);
+    if (!r.ok) return r;
+    const out = `${r.out}\n${r.err}`;
+    const already = /Already up to date/i.test(out);
+    return { ok: true, kind: "ok", sentence: already ? "Already up to date." : "Pulled with a fast-forward to the latest commit." };
+  });
+}
+
+async function readBranchConfig(g, branch) {
+  const [rem, merge] = await Promise.all([
+    g(["config", "--get", `branch.${branch}.remote`]),
+    g(["config", "--get", `branch.${branch}.merge`]),
+  ]);
+  return { remote: rem.ok ? rem.out.trim() || null : null, merge: merge.ok ? merge.out.trim() || null : null };
+}
+
+async function readRemoteTarget(folder, remote, remoteBranch, on) {
+  try {
+    const r = await exec("git", [...GIT, "rev-parse", "--verify", "-q", `refs/remotes/${remote}/${remoteBranch}`], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+    if (r.code === 0) return { ok: true, sha: String(r.stdout ?? "").trim() || null };
+    if (r.code === 1 && !String(r.stderr ?? "").trim()) return { ok: true, sha: null };
+    return { ok: false, kind: "git", sentence: "Git could not read the remote branch.", detail: safeDetail(r.stderr) };
+  } catch (e) {
+    return { ok: false, kind: "git", sentence: "Git could not read the remote branch.", detail: safeDetail(e?.message ?? String(e)) };
+  }
+}
+
+/** What a push would do, read before asking: the branch shown, the remote and branch on both sides (from
+ *  branch.<name>.remote / .merge, else origin or the one remote as a new upstream), and how many commits would
+ *  go. Null/refusal with a plain sentence when there is nothing to push or the state forbids it. */
+export async function planPush(folder, { on = null } = {}) {
+  const p = await probe(folder, { on });
+  if (!p.ok) return p;
+  if (p.bare) return { ok: false, kind: "bare", sentence: "A bare repository has no branch to push." };
+  if (!p.branch) return { ok: false, kind: "detached", sentence: "HEAD is detached. Switch to a branch before pushing." };
+  if (p.state?.merge || p.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Finish or stop it in the terminal first." };
+  const g = await folderGit(folder, on);
+  const cfg = await readBranchConfig(g, p.branch);
+  let remote = cfg.remote && cfg.remote !== "." ? cfg.remote : null;
+  let remoteBranch = cfg.merge && cfg.merge.startsWith("refs/heads/") ? cfg.merge.slice("refs/heads/".length) : null;
+  let setUpstream = false;
+  if (cfg.remote === ".") return { ok: false, kind: "remote", sentence: "This branch tracks a local branch, not a remote; set a remote upstream in the terminal first." };
+  if (!remote || !remoteBranch) {
+    setUpstream = true;
+    if (!remote) remote = p.remotes.includes("origin") ? "origin" : p.remotes.length === 1 ? p.remotes[0] : null;
+    if (!remote) {
+      return { ok: false, kind: "remote", sentence: p.remotes.length > 1 ? "This branch has no upstream and there is more than one remote; set one in the terminal first." : "This repository has no remote to push to." };
+    }
+    remoteBranch = p.branch;
+  }
+  if (!safeName(remote) || !safeName(remoteBranch) || !safeName(p.branch)) return { ok: false, kind: "git", sentence: "That branch or remote name cannot be passed to git safely." };
+  const remoteRef = `refs/remotes/${remote}/${remoteBranch}`;
+  const target = await g(["rev-parse", "--verify", "-q", remoteRef]);
+  const remoteTarget = target.ok ? target.out.trim() || null : null;
+  // New branch: count the commits not already on any remote-tracking branch (all of them when there are none).
+  const aheadRes = remoteTarget
+    ? await g(["rev-list", "--count", `${remoteRef}..HEAD`, "--"])
+    : await g(["rev-list", "--count", "HEAD", "--not", "--remotes", "--"]);
+  const ahead = aheadRes.ok ? Number(aheadRes.out.trim()) || 0 : 0;
+  let behind = 0;
+  if (remoteTarget) {
+    const behindRes = await g(["rev-list", "--count", `HEAD..${remoteRef}`, "--"]);
+    behind = behindRes.ok ? Number(behindRes.out.trim()) || 0 : 0;
+  }
+  if (behind > 0) return { ok: false, kind: "push-rejected", sentence: `The remote branch ${remote}/${remoteBranch} has commits you do not have. Fetch, then pull, before pushing.` };
+  if (remoteTarget && ahead === 0) return { ok: false, kind: "up-to-date", sentence: `Nothing to push: ${p.branch} is already the same as ${remote}/${remoteBranch}.` };
+  if (!remoteTarget && ahead === 0) return { ok: false, kind: "empty", sentence: "The branch has no commits to push yet." };
+  const remoteGone = !setUpstream && !remoteTarget;
+  return {
+    ok: true, folder: p.folder, branch: p.branch, head: p.head, remote, remoteBranch, commits: ahead, behind,
+    setUpstream, remoteTarget, remoteGone, upstream: `${remote}/${remoteBranch}`,
+  };
+}
+
+/** Pushes only the branch shown, with its full refspec (never tags, never a mirror, never remote.*.push),
+ *  after reading HEAD, the branch and the remote target again; anything changed after the question means
+ *  nothing is pushed. No force is ever offered or passed; a moved remote branch is git's own refusal. */
+export async function pushBranch(plan, { on = null, timeout = null } = {}) {
+  return runWrite(plan.folder, { on, what: "push", timeout, mirrorRemote: plan.remote, expect: (state) => {
+    if (!state.branch) return { ok: false, kind: "detached", sentence: "HEAD is detached now. Nothing was pushed." };
+    if (state.branch !== plan.branch) return { ok: false, kind: "changed", sentence: `The branch changed from ${plan.branch} to ${state.branch} since you looked. Nothing was pushed.` };
+    if (plan.head && state.head !== plan.head) return { ok: false, kind: "changed", sentence: "HEAD changed since you looked. Nothing was pushed; look again and push." };
+    if (state.state?.merge || state.state?.rebase) return { ok: false, kind: "in-progress", sentence: "A merge or rebase is under way in this folder. Nothing was pushed." };
+    return null;
+  } }, async (run) => {
+    const now = await readRemoteTarget(plan.folder, plan.remote, plan.remoteBranch, on);
+    if (!now.ok) return now;
+    const target = now.sha;
+    if (target !== (plan.remoteTarget ?? null)) return { ok: false, kind: "changed", sentence: `The remote branch's recorded commit changed since you looked (${plan.upstream}). Nothing was pushed; look again and push.` };
+    const cmd = pushCommand({ remote: plan.remote, local: plan.branch, remoteBranch: plan.remoteBranch, setUpstream: plan.setUpstream });
+    if (!cmd) return { ok: false, kind: "git", sentence: "That branch or remote name cannot be passed to git safely." };
+    const r = await run(cmd);
+    if (!r.ok) return r;
+    const upToDate = /\[up to date\]|Everything up-to-date/i.test(`${r.out}\n${r.err}`);
+    const upstreamBit = plan.setUpstream ? ` and set ${plan.remote}/${plan.remoteBranch} as its upstream` : "";
+    return { ok: true, kind: "ok", sentence: upToDate ? `Everything was already pushed to ${plan.upstream}.` : `Pushed ${plan.branch} to ${plan.upstream}${upstreamBit}.` };
+  });
 }

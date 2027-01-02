@@ -107,6 +107,31 @@ export function stashPopCommand(hash) {
   return h ? ["stash", "pop", h] : null;
 }
 
+/** The push question, shown before anything is pushed: names the remote, both branches and how many commits. */
+export function pushQuestion({ branch, remote, remoteBranch, commits, setUpstream = false, remoteGone = false } = {}) {
+  const n = Number(commits) === 1 ? "1 commit" : `${Number(commits) || 0} commits`;
+  const base = `Push branch ${branch} to remote ${remote}'s branch ${remoteBranch}? ${n} will be pushed.`;
+  if (setUpstream) return `${base} This branch has no upstream yet; the push will create ${remote}/${remoteBranch} and set it as the upstream.`;
+  if (remoteGone) return `${base} The remote branch ${remote}/${remoteBranch} is gone; the push will create it again.`;
+  return base;
+}
+
+/** Whether a folder lies inside a repository folder or one of its worktrees (slashes normalised; Windows paths
+ *  are compared without case). */
+export function pathInside(child, root) {
+  const norm = (p) => {
+    let s = String(p ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+    if (!s && String(p ?? "").startsWith("/")) return "/";
+    if (/^[A-Za-z]:$/.test(s)) s += "/";
+    return s;
+  };
+  const c = norm(child), r = norm(root);
+  if (!c || !r) return false;
+  const windows = /^[A-Za-z]:\//.test(c) || /^[A-Za-z]:\//.test(r);
+  const cc = windows ? c.toLowerCase() : c, rr = windows ? r.toLowerCase() : r;
+  return cc === rr || cc.startsWith(rr === "/" ? "/" : `${rr}/`);
+}
+
 /** What a write says when the time limit stopped git: for each command, what may be left behind (index.lock and
  *  the working tree) and what to do. */
 export function writeTimeout(what = "") {
@@ -183,6 +208,9 @@ export function writeFailure(stderr, { what = "", code = null } = {}) {
   }
   if (/hook declined|Hook declined|pre-push hook|pre-commit hook|pre-receive hook|hook exited|pre-auto-gc/i.test(s)) {
     return { kind: "hook", sentence: "A git hook stopped this action. Its message is under Details." };
+  }
+  if (/failed to push some refs/i.test(s)) {
+    return { kind: "hook", sentence: "A git hook or the remote stopped this action. Its message is under Details." };
   }
   if (/could not read Username|could not read Password|terminal prompts disabled|unable to get password from user|No such device or address/i.test(s)) {
     return { kind: "auth", sentence: "No sign-in was available: git would have had to ask for one. Sign in in a terminal or check your credential helper, then try again." };

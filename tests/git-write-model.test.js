@@ -3,8 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pullCommand, pushCommand, safeName, sshArgs, stashPopCommand,
-  stashPushCommand, switchLocalCommand, switchRemoteCommand, writeArgumentSamples, writeFailure, writePrefix, writeTimeout,
+  WRITE_TIMEOUTS, conflictSentence, fetchCommand, isHash, pathInside, pullCommand, pushCommand, pushQuestion, safeName, sshArgs,
+  stashPopCommand, stashPushCommand, switchLocalCommand, switchRemoteCommand, writeArgumentSamples, writeFailure, writePrefix,
+  writeTimeout,
 } from "../mods/meoworc/git-write-model.js";
 
 test("safe names and hashes: a name from git is checked, never read as an option", () => {
@@ -190,4 +191,28 @@ test("failed writes: one plain sentence per kind, no words of force or discard",
   for (const s of [writeFailure("fatal: something", { what: "push" }).sentence, writeTimeout("push")]) {
     assert.equal(/force|drop|reset|--force/i.test(s), false, `no danger words offered: ${s}`);
   }
+});
+
+test("the push question names the remote, both branches and the commits; a new upstream and a gone remote branch say so", () => {
+  const q = pushQuestion({ branch: "main", remote: "origin", remoteBranch: "main", commits: 3 });
+  assert.match(q, /Push branch main to remote origin's branch main\? 3 commits will be pushed\./);
+  assert.match(pushQuestion({ branch: "feat/x", remote: "up", remoteBranch: "to/main", commits: 1 }), /Push branch feat\/x to remote up's branch to\/main\? 1 commit will be pushed\./);
+  const fresh = pushQuestion({ branch: "feat/x", remote: "origin", remoteBranch: "feat/x", commits: 2, setUpstream: true });
+  assert.match(fresh, /no upstream yet/);
+  assert.match(fresh, /create origin\/feat\/x and set it as the upstream/);
+  const gone = pushQuestion({ branch: "main", remote: "origin", remoteBranch: "main", commits: 2, remoteGone: true });
+  assert.match(gone, /is gone; the push will create it again/);
+  assert.equal(/force|mirror|tag/i.test(q), false);
+});
+
+test("pathInside: a folder in this repository or one of its worktrees, never a look-alike neighbour", () => {
+  assert.equal(pathInside("/home/mia/projects/web-shop", "/home/mia/projects/web-shop"), true);
+  assert.equal(pathInside("/home/mia/projects/web-shop/src", "/home/mia/projects/web-shop"), true);
+  assert.equal(pathInside("/home/mia/projects/web-shop-wt", "/home/mia/projects/web-shop"), false, "not a shared prefix");
+  assert.equal(pathInside("/home/mia/projects/web-shop/", "/home/mia/projects/web-shop/"), true);
+  assert.equal(pathInside("C:\\work\\repo\\src", "c:/work/repo"), true, "Windows paths compare without case or slash direction");
+  assert.equal(pathInside("C:\\work\\repo2", "C:\\work\\repo"), false);
+  assert.equal(pathInside("/src", "/"), true);
+  assert.equal(pathInside("", "/x"), false);
+  assert.equal(pathInside("/x", ""), false);
 });

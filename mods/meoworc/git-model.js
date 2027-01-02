@@ -203,6 +203,29 @@ export function parseStatusZ(text) {
   return out;
 }
 
+/** `git worktree list --porcelain`: each worktree's folder, head, branch (short, from refs/heads/) or detached. */
+export function parseWorktrees(text) {
+  const out = [];
+  let cur = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.trim()) { if (cur) { out.push(cur); cur = null; } continue; }
+    const at = line.indexOf(" ");
+    const key = at < 0 ? line : line.slice(0, at);
+    const value = at < 0 ? "" : line.slice(at + 1);
+    if (key === "worktree") {
+      if (cur) out.push(cur);
+      cur = { path: value, head: null, branch: null, detached: false, bare: false };
+    } else if (cur) {
+      if (key === "HEAD") cur.head = value || null;
+      else if (key === "branch") cur.branch = value.startsWith("refs/heads/") ? value.slice("refs/heads/".length) : value || null;
+      else if (key === "detached") cur.detached = true;
+      else if (key === "bare") cur.bare = true;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 /** A repository's name from its remote's address: the last part of the path (owner/repo, host:owner/repo.git,
  *  \\server\share\repo). Null when there is no address. */
 export function repoNameFromRemote(url) {

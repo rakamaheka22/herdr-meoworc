@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   ageWords, aheadBehind, attachLabels, countText, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, fileWords, filterNote,
   kindOf, lanes, parseDiff, parseForEachRef, parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime,
-  repoNameFromRemote, shortParent, untrackedFilesFromZ, wordSegments,
+  parseWorktrees, repoNameFromRemote, shortParent, untrackedFilesFromZ, wordSegments,
 } from "../mods/meoworc/git-model.js";
 
 const NUL = "\x00";
@@ -337,4 +337,29 @@ test("untracked files: the first 40 names, a count up to 1,000, then 1,000+", ()
   assert.equal(countText(over.count, over.capped), "1,000+");
   assert.equal(fileWords(over.count, over.capped), "1,000+ files");
   assert.equal(fileWords(0), "0 files"); assert.equal(fileWords(1), "1 file"); assert.equal(countText(7), "7");
+});
+
+test("parseWorktrees: main and linked worktrees, their folders, branch or detached", () => {
+  const text = [
+    "worktree /home/mia/projects/web-shop",
+    "HEAD 1111111111111111111111111111111111111111",
+    "branch refs/heads/main",
+    "",
+    "worktree /home/mia/projects/web-shop review",
+    "HEAD 2222222222222222222222222222222222222222",
+    "branch refs/heads/feat/x",
+    "",
+    "worktree /home/mia/projects/detached",
+    "HEAD 3333333333333333333333333333333333333333",
+    "detached",
+    "",
+  ].join("\n");
+  const list = parseWorktrees(text);
+  assert.deepEqual(list.map((w) => [w.path, w.branch, w.detached]), [
+    ["/home/mia/projects/web-shop", "main", false],
+    ["/home/mia/projects/web-shop review", "feat/x", false],
+    ["/home/mia/projects/detached", null, true],
+  ]);
+  assert.deepEqual(parseWorktrees(""), []);
+  assert.equal(parseWorktrees("worktree /x\nHEAD abc\nbare\n")[0].bare, true);
 });

@@ -4,7 +4,7 @@
 // the detail card's drag, the wide and wrap switches, and contrast in light and dark pages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -128,7 +128,8 @@ export const exec = (command, args, options = {}) => {
   (s.execCalls ??= []).push([command, args, options]);
   const run = () => new Promise((resolve, reject) => {
     if (s.execThrow) { reject(new Error(s.execThrow)); return; }
-    execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 15000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env: process.env }, (err, stdout, stderr) => {
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" };
+    execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 15000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env }, (err, stdout, stderr) => {
       if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
       let out = stdout ?? "";
       if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
@@ -162,7 +163,7 @@ export const watchFolder = (path) => {
   return p;
 };
 export const window = () => s.window ?? { platform: "macos", visible: true, active: true };
-export const agents = () => [];
+export const agents = () => s.agents ?? [];
 export const machines = () => [];
 export const terminals = () => [];
 export const keys = () => [];
@@ -287,14 +288,15 @@ test("the view reads a real repository: head card, tabs, graph with lanes and la
   assert.match(texts(byId(tree, "git-repo-folder")), /demo$/);
   assert.equal(texts(byId(tree, "git-branch")), "main");
   assert.match(texts(byId(tree, "git-fetch-at")), /Not fetched yet/, "no fetch happened yet");
-  // The head card is two lines at most: name with the branch badge beside it; folder and fetch below.
+  // The head card: name with the branch badge beside it; folder and fetch below; then Fetch, Pull and Push.
   const head = byId(tree, "git-head");
-  assert.equal(head.kids.length, 2, "two lines at most");
+  assert.equal(head.kids.length, 3, "name line, folder line, and the write buttons");
   assert.equal(head.kids[0].kids[0].elId, "git-repo-name");
   assert.equal(head.kids[0].kids[1].elId, "git-branch", "the branch badge stands beside the name");
   assert.ok(byId(head.kids[1], "git-repo-folder"));
   assert.ok(byId(head.kids[1], "git-fetch-at"));
   assert.equal(texts(byId(head.kids[1], "git-worker")), "Checkout's folder", "the head names the worker");
+  assert.ok(byId(head.kids[2], "git-fetch") && byId(head.kids[2], "git-pull") && byId(head.kids[2], "git-push"), "Fetch, Pull and Push sit in one row");
   assert.equal(byId(tree, "git-panel").attrs.bg, undefined, "the panel has no background of its own: cards sit on the canvas");
   assert.equal(head.attrs.bg, C.surface);
   assert.equal(byId(tree, "git-graph-card").attrs.bg, C.surface, "graph rows sit in their own white card");
@@ -653,7 +655,7 @@ test("empty repository, bare, detached, states and missing pieces say so in the 
   assert.match(texts(byId(tree, "git-fetch-at")), /Fetched /);
   // States and flags sit on a line of their own that wraps, so a long name or branch never cuts them off at 368 px.
   const headEl = byId(tree, "git-head");
-  assert.equal(headEl.kids.length, 3, "name line, folder line, and the states and flags line");
+  assert.equal(headEl.kids.length, 4, "name line, states and flags line, folder line, and the write buttons");
   assert.ok("flex_1" in byId(headEl, "git-repo-name").attrs, "the name gives way to the branch badge");
   const flagsRow = byId(tree, "git-head-flags");
   assert.ok(flagsRow && "flex_wrap" in flagsRow.attrs, "the states and flags wrap");
@@ -1126,4 +1128,209 @@ test("two worktrees of one repository are told apart in the chooser by its folde
   assert.match(a, /shared-repo/); assert.match(b, /shared-repo/);
   assert.notEqual(a, b, "the two pills differ");
   assert.match(a, /shared$/, "the main folder names it"); assert.match(b, /shared-review$/, "the worktree folder names it");
+});
+
+// ------------------------------------------------------------------------------------------------ writing: fetch, pull, push
+const bareRemote = (label = "remote") => {
+  const dir = join(root, `${++n} ${label}.git`);
+  git(root, ["init", "-q", "--bare", "-b", "main", dir]);
+  return dir;
+};
+const cloneOf = (bare, label = "clone") => {
+  const dir = join(root, `${++n} ${label}`);
+  git(root, ["clone", "-q", bare, dir]);
+  git(dir, ["config", "user.name", "Mia Example"]);
+  git(dir, ["config", "user.email", "mia@example.com"]);
+  git(dir, ["config", "commit.gpgsign", "false"]);
+  return dir;
+};
+
+test("Fetch, Pull and Push: fetch rescans and locks the buttons, pull --ff-only fast-forwards, push asks first", async () => {
+  light();
+  const bare = bareRemote("actions");
+  const repo = newRepo("actions");
+  commit(repo, [["a.txt", "one\n"]], "base");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bare, "other actions");
+  commit(other, [["b.txt", "from other\n"]], "remote work");
+  git(other, ["push", "-q"]);
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-fetch")), "Fetch");
+  assert.equal(byId(tree, "git-fetch").attrs.tooltip, "Fetch from origin");
+  assert.equal(texts(byId(tree, "git-pull")), "Pull");
+  assert.equal(texts(byId(tree, "git-push")), "Push");
+  // Fetch: slow enough to see the lock. Buttons rest while it runs, with the running one saying so.
+  state.execDelay = (cmd, args) => (cmd === "git" && args.includes("fetch") ? 150 : 0);
+  byId(tree, "git-fetch").handlers.click({}, ctx.cx);
+  await ctx.tick(2);
+  assert.equal(panel.busy?.what, "fetch");
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-fetch")), "Fetching…");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "the fetch button is locked while it runs");
+  assert.equal(byId(tree, "git-pull").handlers.click, undefined, "pull is locked too");
+  assert.equal(byId(tree, "git-push").handlers.click, undefined, "push is locked too");
+  assert.ok(byId(tree, "git-write-busy"), "the panel says a git action is running");
+  assert.ok(await until(() => panel.writeDone && !panel.busy));
+  state.execDelay = null;
+  assert.equal(panel.writeDone.sentence, "Fetched from origin.");
+  assert.ok(await until(() => panel.repo?.behind === 1));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-fetch")), "Fetch", "unlocked again");
+  assert.equal(texts(byId(tree, "git-pull")), "Pull 1", "pull shows how many commits are behind");
+  assert.equal(texts(byId(tree, "git-write-done-text")), "Fetched from origin.");
+  // Pull --ff-only brings the other commit, no question needed when no worker is there.
+  byId(tree, "git-pull").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.startsWith("Pulled with a fast-forward") && !panel.busy));
+  assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "from other\n");
+  assert.ok(await until(() => panel.repo?.behind === 0));
+  // Push: a question first, naming the remote, both branches and the commit count.
+  commit(repo, [["c.txt", "three\n"]], "three");
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-push")), "Push 1", "push shows how many commits are ahead");
+  const remoteBefore = git(bare, ["rev-parse", "main"]).trim();
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.equal(texts(byId(tree, "git-confirm-question")), "Push branch main to remote origin's branch main? 1 commit will be pushed.");
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Push main");
+  assert.equal(texts(byId(tree, "git-confirm-no")), "Cancel");
+  // Cancel: nothing is pushed.
+  byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
+  assert.equal(panel.confirm, null);
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-confirm"), null);
+  assert.equal(git(bare, ["rev-parse", "main"]).trim(), remoteBefore, "cancel pushes nothing");
+  // Yes: the push runs with the full refspec, never force, no follow-tags, and the helper setting stays theirs.
+  state.execCalls.length = 0;
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence === "Pushed main to origin/main." && !panel.busy));
+  assert.equal(git(bare, ["rev-parse", "main"]).trim(), git(repo, ["rev-parse", "HEAD"]).trim());
+  const pushCall = state.execCalls.map(([, args]) => args).find((args) => args.includes("push"));
+  assert.ok(pushCall, "a push ran");
+  assert.ok(pushCall.includes("refs/heads/main:refs/heads/main"), "full refspec");
+  assert.ok(pushCall.includes("--no-follow-tags"));
+  assert.equal(pushCall.some((a) => /^(--force|-f|--force-with-lease|--mirror|--tags|--all)$/.test(a)), false, "never force, tags or all");
+  assert.ok(pushCall.join(" ").includes("credential.interactive=false"));
+  assert.equal(pushCall.some((a) => /credential\.helper=/.test(a)), false, "the person's helpers are kept");
+});
+
+test("Push without upstream says it will create one; a changed HEAD after the question stops it; a failed hook shows Details", async () => {
+  light();
+  // No upstream: the question says a new upstream will be made, and the push sets it.
+  const bare = bareRemote("fresh");
+  const repo = newRepo("fresh push");
+  commit(repo, [["a.txt", "one\n"]], "base");
+  git(repo, ["remote", "add", "origin", bare]);
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-push").attrs.tooltip, "Push main (a new upstream will be made)");
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-confirm-question")), /no upstream yet; the push will create origin\/main/);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone && !panel.busy));
+  assert.match(panel.writeDone.sentence, /set origin\/main as its upstream/);
+  assert.equal(git(repo, ["config", "--get", "branch.main.merge"]).trim(), "refs/heads/main");
+  // A changed HEAD after the question: nothing is pushed.
+  const before = git(bare, ["rev-parse", "main"]).trim();
+  commit(repo, [["b.txt", "two\n"]], "two");
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  commit(repo, [["c.txt", "three\n"]], "three");
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy));
+  assert.equal(panel.writeError.sentence, "HEAD changed since you looked. Nothing was pushed; look again and push.");
+  assert.equal(git(bare, ["rev-parse", "main"]).trim(), before, "nothing was pushed");
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-write-error")), /HEAD changed since you looked/);
+  // A hook that stops the push: the sentence says so, and Details has git's words and the hook's message.
+  const hook = join(repo, ".git", "hooks", "pre-push");
+  writeFileSync(hook, "#!/bin/sh\necho no thanks >&2\nexit 1\n");
+  chmodSync(hook, 0o755);
+  await panel.scan(ctx.cx, { force: true });
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-push").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy));
+  assert.match(panel.writeError.sentence, /hook or the remote stopped this action/);
+  tree = panel.render(ctx.cx);
+  assert.equal(panel.writeShowDetails, false, "details stay folded at first");
+  byId(tree, "git-write-details").handlers.click({}, ctx.cx);
+  tree = panel.render(ctx.cx);
+  assert.match(texts(byId(tree, "git-write-detail")), /no thanks/);
+  assert.equal(git(bare, ["rev-parse", "main"]).trim(), before, "the declined push changed nothing");
+});
+
+test("Pull asks before touching a repository where a worker is at work (in any of its worktrees), and names them", async () => {
+  light();
+  const bare = bareRemote("ask");
+  const repo = newRepo("ask repo");
+  commit(repo, [["a.txt", "one\n"]], "base");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bare, "other ask");
+  commit(other, [["b.txt", "from other\n"]], "remote work");
+  git(other, ["push", "-q"]);
+  // A linked worktree of the same repository, with a worker in it.
+  const wt = join(root, `${++n} agent worktree`);
+  git(repo, ["worktree", "add", "-q", "-b", "agent-work", wt]);
+  const { state, ctx } = world({ repo });
+  state.spaces[0].tabs.push({ id: "t2", active: false, named: true, name: "Delivery", status: null });
+  state.panes.push({ pane: "p2", tab: "t2", terminal: "term2", cwd: wt, focused: false });
+  state.agents = [{ pane: "p2", address: "term2", tab: "t2", tab_name: "Delivery", space: "s1", space_name: "work" }];
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  let tree = panel.render(ctx.cx);
+  byId(tree, "git-pull").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  const q = texts(byId(tree, "git-confirm-question"));
+  assert.match(q, /Delivery is working in this repository or one of its worktrees\. Pull --ff-only anyway\?/);
+  assert.equal(texts(byId(tree, "git-confirm-yes")), "Pull anyway");
+  assert.equal(texts(byId(tree, "git-confirm-no")), "Cancel");
+  // Cancel: nothing is pulled.
+  byId(tree, "git-confirm-no").handlers.click({}, ctx.cx);
+  assert.equal(panel.confirm, null);
+  assert.equal(existsSync(join(repo, "b.txt")), false, "cancel pulled nothing");
+  // Again, and yes this time.
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-pull").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => Boolean(panel.confirm)));
+  tree = panel.render(ctx.cx);
+  byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.startsWith("Pulled") && !panel.busy));
+  assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "from other\n");
+});
+
+test("Pull with no upstream says so plainly in the panel and runs no git write", async () => {
+  light();
+  const repo = newRepo("no upstream");
+  commit(repo, [["a.txt", "one\n"]], "base");
+  const { state, ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  state.execCalls.length = 0;
+  const tree = panel.render(ctx.cx);
+  byId(tree, "git-pull").handlers.click({}, ctx.cx);
+  await ctx.settle();
+  const after = panel.render(ctx.cx);
+  assert.equal(panel.writeError.sentence, "This branch has no upstream branch yet. Push it first, then pull.");
+  assert.match(texts(byId(after, "git-write-error-text")), /no upstream branch yet/);
+  assert.equal(state.execCalls.some(([, args]) => args.includes("pull")), false, "no pull was run");
 });

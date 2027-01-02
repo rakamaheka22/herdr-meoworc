@@ -13,7 +13,8 @@ import { LEAD_TITLE } from "./names.js";
 import { faceColour, initialsFor } from "./initials.js";
 import { paneName, shortFolder, stamp } from "./model.js";
 import { ageWords, aheadBehind, countText, countWord, diffHeadline, diffNote, diffRows, fileTotals, fileWords, filterNote, lanes, shortParent } from "./git-model.js";
-import { commitCount, commitFiles, counts, fileDiff, log, probe, uncommittedFiles } from "./git.js";
+import { commitCount, commitFiles, commonDirOf, counts, fetchRemote, fileDiff, log, planPush, probe, pullFastForward, pushBranch, uncommittedFiles, worktrees, writeRunning } from "./git.js";
+import { pathInside, pushQuestion } from "./git-write-model.js";
 import { findNode, icon, pill, scriptPx, stop } from "./ui.js";
 
 export const PAGE = 40; // commits a page
@@ -53,7 +54,7 @@ const LEFT = ["left", "arrowleft", "arrow-left"], RIGHT = ["right", "arrowright"
 
 // Each worker keeps a place (tab, chosen commit, file, scrolling) while the app runs; scans are shared per folder
 // and machine, so two workers in one folder share the scan and not the place.
-const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken"];
+const PLACE_FIELDS = ["chosenFolder", "selected", "entries", "stagedCount", "stagedFiles", "unstagedFiles", "untrackedTotal", "untrackedCapped", "untrackedTimeout", "file", "fileIndex", "fileCursor", "fileState", "linesLimit", "detailHeight", "cursor", "copied", "filesLoading", "filesError", "showDetails", "repos", "candsKey", "detailToken", "fileToken", "writeError", "writeDone", "writeShowDetails"];
 const SCAN_FIELDS = ["loading", "problem", "repo", "commits", "graph", "laneWidth", "commitCount", "counts", "hasMore", "moreLoading", "moreError", "uncommittedCount", "uncommittedCapped", "scannedAt"];
 const newPlace = () => ({
   chosenFolder: null, selected: null, entries: [], stagedCount: 0, stagedFiles: [], unstagedFiles: [], untrackedTotal: 0,
@@ -61,6 +62,7 @@ const newPlace = () => ({
   file: null, fileIndex: -1, fileCursor: null, fileState: null, linesLimit: LINES, detailHeight: 330, cursor: null,
   copied: null, filesLoading: false, filesError: null, showDetails: false, repos: [], candsKey: null,
   detailToken: null, fileToken: null,
+  writeError: null, writeDone: null, writeShowDetails: false,
 });
 // One source for the uncommitted number: the same probe counts the changed files and the untracked files that
 // the changed-files view lists, so the row, its label, the detail's counts and the list always agree.
@@ -86,6 +88,8 @@ export class GitPanel {
     this.scanRef = null; this.scanKey = null; this.machine = null; this.scanning = false;
     Object.assign(this, newPlace(), newScan("", null, null));
     this.wrap = true; this.wide = false; this.drag = null; this.height = null; this.width = null;
+    this.busy = null; // the write this panel started: { what, worker }
+    this.confirm = null; // a question waiting for the person: push, or a worker at work in this folder
     this.detailToken = null; this.fileToken = null;
     this.watch = null; this.watchFor = null;
     if (checking()) return;
@@ -141,6 +145,139 @@ export class GitPanel {
 
   workerLabel() { return folderLabel(this.context?.name); }
 
+  /** A write is running (this panel's or another's): the write buttons rest and cannot be pressed. */
+  locked() { return Boolean(this.busy) || Boolean(writeRunning()); }
+
+  agentConfirm(workers, what, verb, yesLabel, run) {
+    const names = workers.length === 1 ? workers[0] : `${workers.slice(0, -1).join(", ")} and ${workers.at(-1)}`;
+    const isAre = workers.length === 1 ? "is" : "are";
+    return {
+      kind: "agent", what, yesLabel,
+      question: `${names} ${isAre} working in this repository or one of its worktrees. ${verb} anyway?`,
+      run,
+    };
+  }
+
+  /** The workers (agents) whose live folder lies in this repository or any of its worktrees. */
+  async workingAgents(folder) {
+    let roots = [folder];
+    try {
+      const wt = await worktrees(folder, { on: this.machine });
+      if (wt.ok && wt.worktrees.length) roots = wt.worktrees.map((w) => w.path);
+    } catch { /* keep the shown folder */ }
+    const common = this.repo?.commonDir ?? await commonDirOf(folder, { on: this.machine });
+    const found = [];
+    for (const a of agents()) {
+      const pane = panes().find((p) => p.pane === a.pane) || panes().find((p) => p.terminal && a.address && p.terminal === a.address);
+      const cwd = pane?.cwd;
+      if (!cwd) continue;
+      // Inside one of the worktree folders, or (when a path is a link to another spelling) the same common git folder.
+      let here = roots.some((root) => pathInside(cwd, root));
+      if (!here && common) here = (await commonDirOf(cwd, { on: this.machine })) === common;
+      if (!here) continue;
+      const tab = this.context?.space?.tabs?.find((t) => t.id === pane.tab) ?? null;
+      let name = "";
+      try { name = this.workerNameFor(pane, tab); } catch { name = ""; }
+      if (!name) name = tab?.name || a.tab_name || "A worker";
+      found.push(name);
+    }
+    return [...new Set(found.filter(Boolean))];
+  }
+
+  /** Keeps a write's answer in the place it belongs to (and redraws), or in that worker's resting place. */
+  finishWrite(result, { worker, epoch, folder, cx }) {
+    this.busy = null;
+    if (this.closed) return;
+    const patch = result.ok
+      ? { writeDone: { sentence: result.sentence || "Done." }, writeError: null, writeShowDetails: false }
+      : { writeError: { sentence: result.sentence || "Git could not do that.", detail: result.detail ?? "" }, writeDone: null, writeShowDetails: false };
+    if (this.workerKey === worker && this.epoch === epoch && this.repo?.folder === folder) {
+      Object.assign(this, patch);
+      this.savePlace();
+      this.notify(cx);
+      if (result.ok) anyway(cx, (c) => this.scan(c, { force: true }));
+    } else {
+      const place = this.places.get(worker);
+      if (place && place.placeFolder === folder) Object.assign(place, patch);
+    }
+  }
+
+  async doFetch(cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    this.busy = { what: "fetch", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    let r;
+    try { r = await fetchRemote(folder, { on }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    this.finishWrite(r, { worker, epoch, folder, cx });
+  }
+
+  async askPull(cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    const expected = { branch: this.repo.branch, head: this.repo.head };
+    this.confirm = null; this.writeDone = null;
+    if (!this.repo.branch) {
+      this.writeError = { sentence: "You are not on a branch. Switch to a branch before pulling.", detail: "" };
+      this.savePlace(); this.notify(cx); return;
+    }
+    if (!this.repo.upstream) {
+      this.writeError = { sentence: "This branch has no upstream branch yet. Push it first, then pull.", detail: "" };
+      this.savePlace(); this.notify(cx); return;
+    }
+    this.writeError = null; this.notify(cx);
+    const workers = await this.workingAgents(folder);
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch || this.locked()) return;
+    if (workers.length) {
+      this.confirm = this.agentConfirm(workers, "pull", "Pull --ff-only", "Pull anyway", (c) => this.doPull(folder, on, expected, worker, epoch, c));
+      this.notify(cx);
+      return;
+    }
+    await this.doPull(folder, on, expected, worker, epoch, cx);
+  }
+
+  async doPull(folder, on, expected, worker, epoch, cx) {
+    if (this.closed) return;
+    if (this.locked()) return;
+    this.busy = { what: "pull", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    let r;
+    try { r = await pullFastForward(folder, { on, expected }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    this.finishWrite(r, { worker, epoch, folder, cx });
+  }
+
+  async askPush(cx) {
+    if (this.locked() || !this.repo) return;
+    const folder = this.repo.folder, on = this.machine, worker = this.workerKey, epoch = this.epoch;
+    this.confirm = null; this.writeError = null; this.writeDone = null;
+    this.notify(cx);
+    let plan;
+    try { plan = await planPush(folder, { on }); } catch (e) { plan = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    if (this.closed || this.workerKey !== worker || this.epoch !== epoch) return;
+    if (!plan.ok) {
+      this.writeError = { sentence: plan.sentence, detail: plan.detail ?? "" };
+      this.savePlace(); this.notify(cx); return;
+    }
+    this.confirm = {
+      kind: "push", what: "push", yesLabel: `Push ${plan.branch}`,
+      question: pushQuestion(plan),
+      run: (c) => this.doPush(plan, on, worker, epoch, c),
+    };
+    this.notify(cx);
+  }
+
+  async doPush(plan, on, worker, epoch, cx) {
+    if (this.closed || this.locked()) return;
+    this.busy = { what: "push", worker };
+    this.writeError = null; this.writeDone = null; this.confirm = null;
+    this.notify(cx);
+    let r;
+    try { r = await pushBranch(plan, { on }); } catch (e) { r = { ok: false, sentence: "Git could not do that.", detail: String(e?.message ?? e) }; }
+    this.finishWrite(r, { worker, epoch, folder: plan.folder, cx });
+  }
+
   loadPlace(place) {
     const d = newPlace();
     for (const k of PLACE_FIELDS) this[k] = place && place[k] !== undefined ? place[k] : d[k];
@@ -150,6 +287,7 @@ export class GitPanel {
     if (!this.workerKey) return;
     const p = this.places.get(this.workerKey) ?? newPlace();
     for (const k of PLACE_FIELDS) p[k] = this[k];
+    p.placeFolder = this.repo?.folder ?? this.context?.folder ?? null;
     this.places.set(this.workerKey, p);
   }
 
@@ -174,6 +312,7 @@ export class GitPanel {
     const changedWorker = this.workerKey !== ctx.key;
     const moved = !changedWorker && this.context && (this.context.folder !== ctx.folder || this.context.machine !== ctx.machine);
     if (changedWorker) this.savePlace();
+    if (changedWorker || moved) this.confirm = null;
     this.epoch++;
     if (changedWorker) {
       this.workerKey = ctx.key;
@@ -386,6 +525,7 @@ export class GitPanel {
   }
 
   async openUncommitted(cx) {
+    this.confirm = null;
     if (!this.repo || this.repo.bare || this.uncommittedCount === 0) return;
     const epoch = this.epoch, worker = this.workerKey, token = {};
     this.detailToken = token;
@@ -423,6 +563,7 @@ export class GitPanel {
   }
 
   async openCommit(row, cx) {
+    this.confirm = null;
     const c = row?.commit;
     if (!c || !this.repo) return;
     const epoch = this.epoch, worker = this.workerKey, token = {};
@@ -577,6 +718,45 @@ export class GitPanel {
       .child(icon(glyph, iconSize, on ? C.card : C.ink));
   }
 
+  /** A small text button: a tooltip and screen-reader words, no press while disabled. */
+  actionButton(id, label, tip, onClick, { disabled = false } = {}) {
+    const usable = typeof onClick === "function" && !disabled;
+    return h_flex().id(id).h(26).px(10).flex_none().items_center().rounded_full().bg(C.soft).text_size(12).font_medium().text_color(usable ? C.ink : C.label)
+      .accessibility_label(tip).tooltip(tip)
+      .when(usable, (el) => el.cursor_pointer().hover((s) => s.bg(C.line)).on_mouse_down("left", stop).on_click(onClick))
+      .when(!usable, (el) => el.opacity(0.55))
+      .child(label);
+  }
+
+  /** A question waiting for the person: a push, or a worker at work in this folder. */
+  confirmCard() {
+    const c = this.confirm;
+    const locked = this.locked();
+    return v_flex().id("git-confirm").flex_none().gap(8).rounded(16).bg(C.surface).p(10)
+      .child(div().id("git-confirm-question").text_size(12.5).text_color(C.ink).whitespace_normal().child(c.question))
+      .child(h_flex().id("git-confirm-buttons").flex_none().gap(6).items_center()
+        .child(this.actionButton("git-confirm-yes", c.yesLabel ?? "Continue", c.yesLabel ?? "Continue", locked ? undefined : (_e, cx) => { const run = c.run; this.confirm = null; anyway(cx, (cc) => run(cc)); }, { disabled: locked }))
+        .child(this.actionButton("git-confirm-no", "Cancel", "Cancel: nothing is done", locked ? undefined : (_e, cx) => { this.confirm = null; this.notify(cx); })));
+  }
+
+  /** The last write's plain sentence (with git's words under Details) or the done note. */
+  writeMessageCard() {
+    const e = this.writeError;
+    if (e) {
+      return v_flex().id("git-write-error").flex_none().gap(6).rounded(14).bg(C.card).border(1).border_color(C.line).p(10)
+        .child(div().id("git-write-error-text").text_size(12.5).text_color(C.ink).whitespace_normal().child(e.sentence))
+        .when(Boolean(e.detail), (el) => el.child(h_flex().flex_none().gap(8).items_center().items_start()
+          .child(pill("git-write-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } }))
+          .when(this.writeShowDetails, (e2) => e2.child(div().id("git-write-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(e.detail)))));
+    }
+    if (this.writeDone) {
+      return h_flex().id("git-write-done").flex_none().gap(8).items_center().rounded(14).bg(C.surface).p(10)
+        .child(icon("check", 14, C.ink))
+        .child(div().id("git-write-done-text").flex_1().min_w(0).text_size(12.5).text_color(C.ink).whitespace_normal().child(this.writeDone.sentence));
+    }
+    return null;
+  }
+
   branchBadge(r) {
     return r.branch
       ? h_flex().id("git-branch").h(20).px(7).flex_none().max_w(140).gap(4).items_center().rounded_full().bg(C.main).text_color(C.mainInk)
@@ -618,6 +798,18 @@ export class GitPanel {
           .child(icon("refresh", 11, C.label))
           .child(div().id("git-fetch-at").flex_none().text_size(11.5).text_color(C.label)
             .when(Boolean(r.fetchAt), (el) => el.tooltip(stamp(r.fetchAt, now))).child(fetch))))
+      // Fetch, Pull --ff-only and Push, with the behind and ahead counts. Rest while a write runs.
+      .child(h_flex().id("git-actions").flex_none().w_full().gap(6).items_center().flex_wrap()
+        .child(this.actionButton("git-fetch", this.busyOn("fetch") ? "Fetching…" : "Fetch",
+          r.remote ? `Fetch from ${r.remote}` : "No remote to fetch from",
+          this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.doFetch(c)), { disabled: this.locked() }))
+        .child(this.actionButton("git-pull", this.busyOn("pull") ? "Pulling…" : (r.behind > 0 ? `Pull ${r.behind}` : "Pull"),
+          r.upstream ? `Pull --ff-only from ${r.upstream}${r.behind > 0 ? ` (${r.behind} behind)` : ""}` : "Pull --ff-only: needs an upstream branch",
+          this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.askPull(c)), { disabled: this.locked() }))
+        .child(this.actionButton("git-push", this.busyOn("push") ? "Pushing…" : (r.ahead > 0 ? `Push ${r.ahead}` : "Push"),
+          r.upstream ? `Push ${r.branch ?? "this branch"} to ${r.upstream}` : `Push ${r.branch ?? "this branch"} (a new upstream will be made)`,
+          this.locked() ? undefined : (_e, cx) => anyway(cx, (c) => this.askPush(c)), { disabled: this.locked() }))
+        .when(this.locked(), (el) => el.child(div().id("git-write-busy").text_size(11).text_color(C.label).child("A git action is running…"))))
       .when(this.repos.length > 1, (el) => el.child(h_flex().id("git-repo-chooser").flex_none().w_full().flex_wrap().gap(6).items_center()
         .child(div().text_size(11.5).text_color(C.label).child("Repositories"))
         .children(this.repos.map((repo, i) => pill(`git-repo-choice-${i}`, this.repoChoiceLabel(repo), {
@@ -626,6 +818,8 @@ export class GitPanel {
           height: 26, onClick: (_e, cx) => { anyway(cx, (c) => this.pickRepo(repo.folder, c)); },
         })))));
   }
+
+  busyOn(what) { return Boolean(this.busy && this.busy.what === what && this.busy.worker === this.workerKey); }
 
   /** A chooser pill's words: the repository's name and, when it differs or is a worktree, its folder or branch, so
    *  two checkouts (worktrees) of one repository can be told apart. */
@@ -1088,9 +1282,14 @@ export class GitPanel {
     if (!this.repo) body.push(this.noRepoView());
     else if (this.file) {
       body.push(this.compactHead());
+      const msg = this.writeMessageCard();
+      if (msg) body.push(msg);
       body.push(this.changesView());
     } else {
       body.push(this.headCard());
+      if (this.confirm) body.push(this.confirmCard());
+      const msg = this.writeMessageCard();
+      if (msg) body.push(msg);
       body.push(this.tabs());
       body.push(v_flex().id("git-browse").flex_1().min_h(0).gap(10)
         .child(this.graphArea())

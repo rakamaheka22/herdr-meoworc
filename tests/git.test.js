@@ -63,7 +63,7 @@ export const readTextFile = async (p) => { try { return await readFile(p, "utf8"
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const {
   classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
-  uncommittedFiles, runWrite, freshState, writeRunning,
+  uncommittedFiles, runWrite, freshState, writeRunning, fetchRemote, pullFastForward, planPush, pushBranch, worktrees,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 const { fetchCommand, switchLocalCommand } = await import(pathToFileURL(join(temp, "mods/meoworc/git-write-model.js")));
 
@@ -790,4 +790,184 @@ test("a failed write keeps git's words under Details without any sign-in from th
     assert.equal(JSON.stringify(r).includes("verysecret"), false, "the address password is gone");
     assert.equal(JSON.stringify(r).includes("TOPSECRET"), false, "the query token is gone");
   } finally { await srv.close(); }
+});
+
+// ------------------------------------------------------------------------------------------------ writes: operations
+const bareRemote = (label = "remote") => {
+  const dir = join(root, `${++n} ${label}.git`);
+  git(root, ["init", "-q", "--bare", "-b", "main", dir]);
+  return dir;
+};
+const cloneOf = (bare, label = "clone") => {
+  const dir = join(root, `${++n} ${label}`);
+  git(root, ["clone", "-q", bare, dir]);
+  cfg(dir);
+  return dir;
+};
+
+test("fetch, pull --ff-only, planPush and push work with real git and a local bare remote", async () => {
+  const bare = bareRemote("writes");
+  const repo = newRepo("writer");
+  const one = commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bare, "other");
+  commit(other, "b.txt", "from other\n", "two");
+  git(other, ["push", "-q"]);
+  // Fetch: reads the other commit into the remote-tracking ref; one plain sentence.
+  const f = await fetchRemote(repo);
+  assert.equal(f.ok, true, f.sentence);
+  assert.equal(f.sentence, "Fetched from origin.");
+  assert.equal((await probe(repo)).behind, 1);
+  // Pull with a local change that would be overwritten: git refuses, one plain sentence, nothing pulled.
+  write(repo, "b.txt", "my own b\n");
+  git(repo, ["add", "--", "b.txt"]); git(repo, ["commit", "-q", "-m", "mine"]);
+  const mine = git(repo, ["rev-parse", "HEAD"]).stdout.trim();
+  write(repo, "b.txt", "my own b, again\n");
+  const dirty = await pullFastForward(repo, { expected: { branch: "main", head: mine } });
+  assert.equal(dirty.ok, false);
+  assert.equal(dirty.kind, "dirty");
+  assert.match(dirty.sentence, /Stash changes/);
+  git(repo, ["checkout", "--", "b.txt"]);
+  // Expected HEAD changed since the person looked: nothing is pulled.
+  const changed = await pullFastForward(repo, { expected: { branch: "main", head: "0".repeat(40) } });
+  assert.equal(changed.ok, false);
+  assert.equal(changed.kind, "changed");
+  // Pull --ff-only cannot fast-forward our own commit over the other: git refuses without a merge.
+  const noFf = await pullFastForward(repo, { expected: { branch: "main", head: mine } });
+  assert.equal(noFf.ok, false, "diverged branches are never merged by pull --ff-only");
+  // With the local commit gone (here reset in the test repo) a fast-forward lands.
+  git(repo, ["reset", "-q", "--hard", one]);
+  rmSync(join(repo, "b.txt"), { force: true });
+  const pulled = await pullFastForward(repo, { expected: { branch: "main", head: one } });
+  assert.equal(pulled.ok, true, pulled.sentence);
+  assert.equal(readFileSync(join(repo, "b.txt"), "utf8"), "from other\n");
+  assert.equal((await probe(repo)).behind, 0);
+  // No upstream: a plain sentence, nothing run.
+  const lonely = newRepo("lonely");
+  commit(lonely, "a.txt", "a\n", "one");
+  const noUp = await pullFastForward(lonely);
+  assert.equal(noUp.ok, false); assert.equal(noUp.kind, "no-upstream");
+  // Push: the plan names the remote, both branches and the commit count; the push only that branch.
+  commit(repo, "c.txt", "three\n", "three");
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  assert.deepEqual([plan.branch, plan.remote, plan.remoteBranch, plan.commits, plan.setUpstream], ["main", "origin", "main", 1, false]);
+  const pushed = await pushBranch(plan);
+  assert.equal(pushed.ok, true, pushed.sentence);
+  assert.equal(pushed.sentence, "Pushed main to origin/main.");
+  assert.equal(git(bare, ["rev-parse", "main"]).stdout.trim(), (await probe(repo)).head);
+  // Up to date: nothing to push, said plainly.
+  const uptodate = await planPush(repo);
+  assert.equal(uptodate.ok, false); assert.equal(uptodate.kind, "up-to-date");
+  assert.match(uptodate.sentence, /Nothing to push/);
+  // A branch without upstream: the plan says an upstream will be made, and push sets it.
+  git(repo, ["checkout", "-q", "-b", "feat/x"]);
+  commit(repo, "d.txt", "four\n", "four");
+  const newPlan = await planPush(repo);
+  assert.equal(newPlan.ok, true, newPlan.sentence);
+  assert.deepEqual([newPlan.remote, newPlan.remoteBranch, newPlan.setUpstream, newPlan.commits], ["origin", "feat/x", true, 1]);
+  const newPush = await pushBranch(newPlan);
+  assert.equal(newPush.ok, true, newPush.sentence);
+  assert.match(newPush.sentence, /set origin\/feat\/x as its upstream/);
+  assert.equal(git(bare, ["rev-parse", "feat/x"]).stdout.trim(), git(repo, ["rev-parse", "HEAD"]).stdout.trim());
+  assert.equal(git(repo, ["config", "--get", "branch.feat/x.merge"]).stdout.trim(), "refs/heads/feat/x");
+});
+
+test("push reads HEAD and the remote target again after the question, and a moved remote branch is refused, never forced", async () => {
+  const bare = bareRemote("safe");
+  const repo = newRepo("push safe");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  const other = cloneOf(bare, "other safe");
+  // HEAD changed after the question: nothing is pushed.
+  const two = commit(repo, "b.txt", "two\n", "two");
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  assert.equal(plan.head, two);
+  commit(repo, "c.txt", "three\n", "three");
+  const headMoved = await pushBranch(plan);
+  assert.equal(headMoved.ok, false); assert.equal(headMoved.kind, "changed");
+  assert.match(headMoved.sentence, /HEAD changed since you looked/);
+  assert.equal(git(bare, ["rev-parse", "main"]).stdout.trim(), git(repo, ["rev-parse", "HEAD~2"]).stdout.trim(), "the remote still has only the first commit");
+  // The remote target recorded for the branch changed after the question: nothing is pushed.
+  const plan2 = await planPush(repo);
+  assert.equal(plan2.ok, true, plan2.sentence);
+  git(repo, ["update-ref", "refs/remotes/origin/main", plan2.head]);
+  const targetMoved = await pushBranch(plan2);
+  assert.equal(targetMoved.ok, false); assert.equal(targetMoved.kind, "changed");
+  assert.match(targetMoved.sentence, /remote branch's recorded commit changed/);
+  // The remote branch really moved (another clone pushed): git's own refusal, no force, remote unchanged by us.
+  git(repo, ["update-ref", "refs/remotes/origin/main", plan2.remoteTarget]);
+  const plan3 = await planPush(repo);
+  assert.equal(plan3.ok, true, plan3.sentence);
+  commit(other, "z.txt", "theirs\n", "theirs");
+  git(other, ["push", "-q"]);
+  const theirs = git(bare, ["rev-parse", "main"]).stdout.trim();
+  const rejected = await pushBranch(plan3);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.kind, "push-rejected");
+  assert.match(rejected.sentence, /remote branch has commits you do not have/i);
+  assert.match(rejected.sentence, /Nothing was pushed/);
+  assert.equal(git(bare, ["rev-parse", "main"]).stdout.trim(), theirs, "the remote branch is untouched and nothing was forced");
+  // The plan refuses a detached HEAD, and after a fetch it sees a branch that is behind.
+  git(repo, ["checkout", "-q", "--detach", "HEAD"]);
+  const detached = await planPush(repo);
+  assert.equal(detached.ok, false); assert.equal(detached.kind, "detached");
+  git(repo, ["checkout", "-q", "main"]);
+  await fetchRemote(repo);
+  const behindPlan = await planPush(repo);
+  assert.equal(behindPlan.ok, false); assert.equal(behindPlan.kind, "push-rejected");
+});
+
+test("writes run the person's own hooks (unlike reading) and say so plainly when a hook stops them", async () => {
+  const bare = bareRemote("hooks");
+  const repo = newRepo("hook repo");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  const hook = join(repo, ".git", "hooks", "pre-push");
+  writeFileSync(hook, "#!/bin/sh\necho ran > hook-ran.txt\nexit 0\n");
+  chmodSync(hook, 0o755);
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  const pushed = await pushBranch(plan);
+  assert.equal(pushed.ok, true, JSON.stringify(pushed));
+  assert.equal(readFileSync(join(repo, "hook-ran.txt"), "utf8").trim(), "ran", "the person's own pre-push hook ran for the write");
+  // A hook that declines: one plain sentence naming the hook.
+  commit(repo, "b.txt", "two\n", "two");
+  writeFileSync(hook, "#!/bin/sh\necho no thanks >&2\nexit 1\n");
+  chmodSync(hook, 0o755);
+  const plan2 = await planPush(repo);
+  assert.equal(plan2.ok, true, plan2.sentence);
+  const stopped = await pushBranch(plan2);
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.kind, "hook");
+  assert.match(stopped.sentence, /hook or the remote stopped this action/i);
+  assert.match(stopped.detail, /no thanks/);
+  assert.equal(git(bare, ["rev-parse", "main"]).stdout.trim(), git(repo, ["rev-parse", "HEAD~1"]).stdout.trim(), "the declined push changed nothing");
+});
+
+test("push sends only the branch shown with its full refspec: never a mirror, remote.*.push, tags or push.followTags", async () => {
+  const bare = bareRemote("only");
+  const repo = newRepo("only push");
+  commit(repo, "a.txt", "one\n", "one");
+  git(repo, ["remote", "add", "origin", bare]);
+  git(repo, ["push", "-q", "-u", "origin", "main"]);
+  git(repo, ["branch", "other"]);
+  git(repo, ["tag", "-a", "v1", "-m", "tag"]);
+  git(repo, ["config", "remote.origin.mirror", "true"]);
+  git(repo, ["config", "remote.origin.push", "refs/heads/other:refs/heads/other"]);
+  git(repo, ["config", "push.followTags", "true"]);
+  git(repo, ["config", "push.default", "matching"]);
+  commit(repo, "b.txt", "two\n", "two");
+  const plan = await planPush(repo);
+  assert.equal(plan.ok, true, plan.sentence);
+  const pushed = await pushBranch(plan);
+  assert.equal(pushed.ok, true, pushed.sentence);
+  assert.equal(git(bare, ["rev-parse", "main"]).stdout.trim(), git(repo, ["rev-parse", "HEAD"]).stdout.trim(), "the branch shown is on the remote");
+  const branches = git(bare, ["branch", "--format=%(refname:short)"]).stdout.trim().split("\n").filter(Boolean).sort();
+  assert.deepEqual(branches, ["main"], "only the branch shown: not other, no mirror of every ref");
+  assert.equal(git(bare, ["tag"]).stdout.trim(), "", "no tag was pushed");
+  assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"], {}).stdout.trim(), "refs/heads/main", "nothing else on the remote");
 });
