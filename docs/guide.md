@@ -194,6 +194,13 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - **To do and done** counts plans that reached the Inbox, and plans whose workers all reported that they are finished. Plans
   from before this version have no "done". Slack mentions count on the day they were written, Jira news on the day it was first seen.
 - **A worker's own cost**, in the Tasks panel, shows only when its terminal's title matches exactly one session.
+- **The number in the sidebar.** Every worker's row and C.A.T's row show the session's **new** tokens (the same
+  number as its large number in Statistics, helpers included) as a small bare figure at the right of the row, such
+  as `820`, `12K` or `3.4M`. The tooltip and screen readers give the words with the cached tokens, such as "1.2M
+  new tokens, 30M cached in this session". Nothing is shown when it is not certain which session the terminal is,
+  when only cached tokens were used, on another machine, during `herdr-app check`, or while no agent runs. The
+  usage is counted once for the whole layout (sidebar, Board, Statistics and Tasks share it), at most every five
+  minutes and only while an agent runs on this computer.
 - Other agents, such as Antigravity, keep no records that can be read here. The page says so while one runs.
 - Totals of the last 90 days are kept in `~/.config/herdr-app/data/meoworc/usage`: session ids, folders, models, skill names, days and
   counts, never titles, messages or logins. You can delete that folder at any time, and uninstalling
@@ -205,7 +212,9 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
   14 days with activity, never names or terminal text. Uninstalling leaves those totals in Herdr's `shared.json`.
 - The task is the terminal's title, which agents such as Claude Code keep up to date. The commit
   is the latest one in the agent's folder, whoever made it, read with `git log` every 15 seconds.
-- A terminal shows as plain until its program reports a status. Every terminal has an avatar.
+- A terminal shows as plain until its program reports a status. Every terminal has an avatar: C.A.T has its own
+  picture and every worker gets one of the ten others, chosen from its terminal address, so a worker keeps the same
+  photo and ten workers opened together get ten different ones.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own

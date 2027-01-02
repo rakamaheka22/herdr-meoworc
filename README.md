@@ -7,7 +7,7 @@
 
 ## Preview
 
-**Board:** who works, who needs you, your sprint, your pull requests and the live terminal.
+**Board:** who works, who needs you, what waits in your Inbox, your pull requests and the live terminal.
 
 ![The Board page](docs/images/board.png)
 
@@ -17,28 +17,39 @@
 | **Tasks** | **Pull requests** |
 | ![The Tasks page](docs/images/tasks.png) | ![The Pull requests page](docs/images/pull-requests.png) |
 
-All names, tickets and numbers in these pictures are made up.
+**The sidebar:** every worker with its status, task, time, progress and the new tokens it used; spaces fold; New worker and New space at the bottom.
+
+<p align="center"><img src="docs/images/sidebar.png" alt="The sidebar: C.A.T and three workers, each with its photo, status, task, progress and tokens" width="300"></p>
+
+**Dark pages** (the moon button) and **Appearance** (three own colours and Herdr's attention sounds):
+
+| Dark pages | Appearance |
+| --- | --- |
+| ![The Board in light pages, then dark pages, Statistics in dark pages, and back to light](docs/images/dark-mode.gif) | ![The Appearance dialog: a Main, Second and Links swatch chosen, the example following, the Sounds files, and the page in the new colours](docs/images/appearance.gif) |
+
+All names, tickets and numbers in these pictures and recordings are made up.
 
 ### Avatars
 
-C.A.T, the coordinator, has its own avatar. Every worker gets one of the five others and keeps it; the small mark on it shows which program runs.
+C.A.T, the coordinator, has its own avatar. Every worker gets one of the ten others and keeps it; the small mark on it shows which program runs.
 
-![The six avatars: C.A.T and five workers](docs/images/avatars.png)
+![The eleven avatars: C.A.T and ten workers](docs/images/avatars.png)
 
 ## Main features
 
-- **Sidebar:** every space, worker and helper agent with its status, task, time and progress, such as `3/7 · 43%`.
-- **Board:** all agents with the most urgent first, your Jira tickets in the running sprint, your open pull requests, and the focused agent's terminal.
+- **Sidebar:** every space, worker and helper agent with its photo, status, task, time and progress, such as `3/7 · 43%`. Each worker's row shows the new tokens its session used as a small number, such as `820`, `12K` or `3.4M`; hover it, or let your screen reader read it, for the words with the cached tokens. Spaces fold shut with `-` or by pressing their heading and open with `+`; **New worker** and **New space** sit at the bottom.
+- **Board:** all agents with the most urgent first, your Jira sprint or, with Jira off, what waits in the Inbox and the pull requests that ask for your review, your own open pull requests, and the focused agent's terminal.
 - **C.A.T, the coordinator:** give it a goal, get a plan, press Start. One worker opens for each project, with OpenCode, Claude Code, Codex, Antigravity or another agent that Herdr knows.
 - **Inbox:** plans to start, questions to answer and finished work, together with new Jira tickets and Slack messages that wait for you.
 - **Investigate:** one worker, RCA Agent, looks for the root cause of a ticket, thread or issue and reports as HTML or as a Confluence page.
-- **Tasks:** all work under Queued, Working, Needs you and Done, with each worker's branch and last conversation.
+- **Tasks:** all work under Queued, Working, Needs you and Done, with each worker's branch, progress and last conversation.
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, with descriptions and commits.
-- **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills.
-- **Appearance** (the palette button beside the moon): own Main, Second and Links colours for the pages, and Herdr's own attention sounds (Needs you, Done) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
+- **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills. A session's large number of new tokens is the same one its row shows in the sidebar.
+- **Dark pages:** the moon button beside the logo turns the pages dark; press it again for light. The sidebar, terminals and Herdr's own menus keep their colours.
+- **Appearance** (the palette button beside the moon): own **Main**, **Second** and **Links** colours for the pages, shown live in a small example, and Herdr's own attention sounds (**Needs you**, **Done**) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
 - **Browser preview:** a web page beside any page, such as the app a worker is building.
 
-Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction.
+Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction, and how the numbers and settings work.
 
 ## Prerequisites
 
@@ -49,7 +60,7 @@ Nothing is posted to Jira, Slack or Confluence before you press the button for i
 | [Claude Code](https://claude.com/claude-code), signed in | optional: C.A.T's default agent |
 | OpenCode, Codex, Antigravity or another agent Herdr knows | optional: C.A.T and workers; choose them in Setup. Only Claude Code enforces C.A.T's limits: in another agent they are only instructions, and it follows your own permission settings |
 | [`gh`](https://cli.github.com), signed in with `gh auth login` | optional: Pull requests, and Issues from GitHub |
-| `python3` | optional: Statistics, conversations, Jira, Slack and your own Appearance sounds (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
+| `python3` | optional: Statistics, the tokens in the sidebar, conversations, Jira, Slack and your own Appearance sounds (on Windows, Python 3 from [python.org](https://www.python.org/downloads/windows/) or `winget install Python.Python.3`) |
 | [`uv`](https://docs.astral.sh/uv/) (`uvx`) and [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) | optional: Jira and Confluence (chosen in Setup) |
 | A Slack user token | optional: Slack (chosen in Setup) |
 | Chrome, Chromium, Brave or Edge | optional: the browser preview |
