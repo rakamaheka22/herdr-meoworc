@@ -1332,13 +1332,20 @@ test("Appearance: Worker photos — the ten in a sideways row, each with a label
   assert.ok("flex_none" in byId(d, "avatars-add").attrs, "the + never shrinks or scrolls away");
   assert.equal(byId(d, "avatars-head").kids[0].elId, "avatars-section");
   assert.equal(byId(d, "avatars-head").kids[0].text, "Worker photos");
-  assert.equal(byId(d, "avatars-head").kids[1].elId, "avatars-original", "Back to the original photos stands beside the Worker photos heading");
+  assert.ok("truncate" in byId(d, "avatars-section").attrs && byId(d, "avatars-section").attrs.min_w === 0, "a long heading truncates in a 340-px dialog instead of wrapping beside the pill");
+  const besideHead = byId(d, "avatars-head").kids[1];
+  assert.ok(byId(besideHead, "avatars-original"), "Back to the original photos stands beside the Worker photos heading");
+  assert.ok("flex_none" in besideHead.attrs, "the pill never shrinks");
   for (let i = 0; i < ORIGINAL_PHOTOS.length; i++) {
     const cell = byId(d, `avatar-${i}`);
     let img = null; walk(cell, (n) => { if (n.tag === "img") img = n; });
     assert.equal(img?.attrs.path, `mods/meoworc/icons/avatars/${ORIGINAL_PHOTOS[i]}.jpg`, "the original ten, in order; C.A.T's cat is not in this list");
     assert.equal(img.attrs.size, 48, "round, about 48 px");
     assert.ok("rounded_full" in img.attrs);
+    const fallback = byId(d, `avatar-fallback-${i}`);
+    assert.ok(fallback && fallback.attrs.bg === C.soft, "a soft circle stands behind every photo, so a file that cannot be drawn shows a neutral placeholder");
+    let mark = false; walk(fallback, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/photo.svg")) mark = true; });
+    assert.ok(mark, "with a picture mark");
     const rm = byId(d, `avatar-remove-${i}`);
     assert.equal(rm.labels[0], `Remove photo ${i + 1}`, "each remove button is labelled with its place");
     assert.equal(rm.attrs.tooltip, `Remove photo ${i + 1}`);
@@ -1409,10 +1416,34 @@ test("Appearance: Worker photos — the ten in a sideways row, each with a label
   assert.deepEqual(dialog.avatars, ORIGINAL_PHOTOS);
   assert.equal(byId(d, "avatars-keep-one"), null);
   assert.equal(dialog.avatarScroll.last, 0, "Back to the original photos brings the row back to its start");
+  // While photos are being added, Remove, Cancel and Save wait.
+  dialog.avatarBusy = true;
+  const held = dialog.avatars.slice();
+  dialog.removeAvatar(0, w.ctx.cx);
+  assert.deepEqual(dialog.avatars, held, "Remove waits while photos are being added");
+  dialog.cancel(w.ctx.cx);
+  assert.equal(w.state.closes, undefined, "Cancel waits while photos are being added");
+  dialog.save(w.ctx.cx);
+  assert.equal(w.state.closes, undefined, "Save waits too");
+  dialog.avatarBusy = false;
   // Cancel changes nothing: the draft goes, the saved list (none) stays.
   await press(byId(d, "avatar-remove-0"), w.ctx);
   await press(byId(d, "appearance-cancel"), w.ctx);
   assert.equal(shared("meoworc.avatars"), null);
+});
+
+test("Appearance: a photo whose file cannot be drawn shows a neutral placeholder", async () => {
+  setLook({ dark: false, colours: null });
+  const own = ownName("0123456789abcdef", "jpg");
+  const w = world({ shared: { "meoworc.avatars": { photos: [own] } }, files: { "/app/settings.json": "{}" } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  const d = dialog.render(w.ctx.cx);
+  const fb = byId(d, "avatar-fallback-0");
+  assert.ok(fb && fb.attrs.bg === C.soft, "a soft circle stands behind the photo");
+  let mark = false; walk(fb, (n) => { if (n.tag === "svg" && n.attrs?.path?.endsWith("/photo.svg")) mark = true; });
+  assert.ok(mark, "a neutral picture mark shows when the file is missing");
+  assert.ok(imgPaths(d).includes(`data/meoworc/avatars/${own}`), "the photo is still tried on top of it");
+  assert.equal(byId(d, "avatars-keep-one").text, KEEP_ONE, "one photo stays");
 });
 
 test("Appearance: choosing photos takes good files, refuses bad ones by name and reason, counts a picture once, at most 30; Save copies and sweeps, Cancel and a failed Save tidy fresh copies", async () => {

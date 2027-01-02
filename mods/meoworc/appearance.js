@@ -85,7 +85,7 @@ export class Appearance {
 
   /** Takes the photo at `index` out of the draft; the last one stays. */
   removeAvatar(index, cx) {
-    if (this.busy || this.avatars.length <= 1) return;
+    if (this.busy || this.avatarBusy || this.avatars.length <= 1) return;
     this.avatars = this.avatars.filter((_p, i) => i !== index);
     cx.notify();
   }
@@ -143,7 +143,7 @@ export class Appearance {
   }
 
   cancel(cx = null) {
-    if (this.busy) return; // a Save under way finishes; Cancel waits, as a second Save does
+    if (this.busy || this.avatarBusy) return; // a Save or a choice of photos under way finishes; Cancel waits, as a second Save does
     setLook({ dark: isDark(), colours: savedColours() }); // the example's preview is dropped; no sound or photo change
     // Copies made for the draft that are in no saved list go; saved photos stay.
     if (cx) cx.spawn(async () => { await dropDraftCopies(); }, { owner: null }); else dropDraftCopies().catch(() => {});
@@ -259,7 +259,10 @@ export class Appearance {
   avatarCell(photo, i, cx) {
     const removable = this.avatars.length > 1;
     return v_flex().id(`avatar-${i}`).flex_none().items_center().gap(4).accessibility_label(`Photo ${i + 1}`)
-      .child(h_flex().size(48).flex_none().rounded_full().child(image(photoPath(photo)).size(48).rounded_full()))
+      // A soft circle with a picture mark stands in until the photo is drawn, or when its file is missing.
+      .child(h_flex().relative().size(48).flex_none().rounded_full()
+        .child(h_flex().id(`avatar-fallback-${i}`).size(48).rounded_full().bg(C.soft).items_center().justify_center().child(icon("photo", 20, C.label)))
+        .child(h_flex().absolute().inset_0().size(48).child(image(photoPath(photo)).size(48).rounded_full())))
       .when(removable, (el) => el.child(h_flex().id(`avatar-remove-${i}`).size(20).flex_none().items_center().justify_center().rounded_full().bg(C.soft).cursor_pointer()
         .hover((s) => s.bg(C.line)).tab_index(0).when(Boolean(this.removeFocuses[i]), (el) => el.track_focus(this.removeFocuses[i]))
         .accessibility_label(`Remove photo ${i + 1}`).tooltip(`Remove photo ${i + 1}`)
@@ -329,8 +332,8 @@ export class Appearance {
         .child(this.partLine("part-line-avatars"))
         // The photos' heading and its Back to the original photos on one line; the + stays outside the scrolled row.
         .child(h_flex().id("avatars-head").flex_none().gap(8).items_center()
-          .child(div().id("avatars-section").flex_1().min_w(0).text_size(12.5).font_semibold().text_color(C.ink).child("Worker photos"))
-          .child(pill("avatars-original", "Back to the original photos", { bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => this.resetPhotos(cx) })))
+          .child(div().id("avatars-section").flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(C.ink).child("Worker photos"))
+          .child(h_flex().flex_none().child(pill("avatars-original", "Back to the original photos", { bg: C.soft, fg: C.ink, height: 30, onClick: (_e, cx) => this.resetPhotos(cx) }))))
         .child(h_flex().id("avatar-bar").flex_none().gap(8).items_start()
           .child(h_flex().id("avatar-row").flex_1().min_w(0).gap(8).items_start().overflow_x_scroll()
             .when(Boolean(this.avatarScroll), (el) => el.track_scroll(this.avatarScroll))

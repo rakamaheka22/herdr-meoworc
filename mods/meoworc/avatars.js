@@ -4,19 +4,13 @@
 // copies of ours are swept only after a successful Save, from the list just saved; the person's files are only
 // ever read.
 import { appHome, pickFiles, setShared, shared } from "herdr";
-import { runPython, slash } from "./platform.js";
 import { baseName } from "./sounds-model.js";
+import { runHelper, sweepCopies } from "./own-copies.js";
 import {
   COPY_ERROR, FULL_LIST, MAX_PHOTOS, READ_ERROR, avatarsFolder, ownIn, photoProblem, photosFrom, stateFrom,
 } from "./avatar-model.js";
 
-const script = () => slash(`${appHome()}/mods/meoworc/avatars.py`);
-
-/** Runs one avatars.py command; its stdout is JSON. */
-async function helper(...args) {
-  const r = await runPython([script(), ...args.map((a) => slash(a))], { timeout: 30_000 });
-  return JSON.parse(r.stdout);
-}
+const helper = (...args) => runHelper("avatars.py", ...args);
 
 /** The photos workers may get now: the person's saved list, or the original ten. */
 export const savedPhotos = () => photosFrom(shared("meoworc.avatars"));
@@ -25,7 +19,7 @@ const folder = () => avatarsFolder(appHome());
 /** Deletes our own copies that are not in `keep` (own names only; shipped photos and the person's files are never
  *  touched). After a successful Save that is the new list; after Cancel, or a Save that failed, the saved list. */
 export async function sweepAvatars(keep) {
-  try { await helper("prune", folder(), ...ownIn(keep)); } catch { /* the folder is away: copies stay */ }
+  await sweepCopies("avatars.py", folder(), ownIn(keep));
 }
 
 /** Opens the file picker for any number of photos. Each is checked by its content (avatars.py: JPG or PNG,

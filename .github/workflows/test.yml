@@ -73,6 +73,7 @@ jobs:
           unset XDG_CONFIG_HOME
           bash install.sh
           test -f "$app/mods/meoworc/main.js"
+          test -f "$app/mods/meoworc/copies.py"
           test -f "$app/layouts/meoworc.json"
           bash install.sh
           out="$(bash install.sh --uninstall)"

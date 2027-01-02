@@ -258,8 +258,8 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
     px; the most is 1024"), and the good files of the same choice are still taken; the same picture chosen twice is
     one. A picture turned by its EXIF orientation, a CMYK JPEG, an animated PNG and a cut or damaged file are
     refused, each with its reason. Your photos are copied to `<app home>/data/meoworc/avatars` as
-    `meoworc-avatar-<hash>.jpg|png` with EXIF, GPS, text and other metadata removed, so updates and moved files
-    break nothing; the shipped photos are never deleted and removing one only hides it. An own copy is deleted only
+    `meoworc-avatar-<hash>.jpg|png` with EXIF, GPS, text and other metadata removed (the ICC colour profile stays, so colours do not
+    shift), so updates and moved files break nothing; the shipped photos are never deleted and removing one only hides it. An own copy is deleted only
     after a successful Save and only when the list no longer uses it; your own file is never touched. Nothing
     changes before Save and Cancel changes nothing (copies chosen for the draft go). At least one photo stays and
     at most 30. The dialog says workers may get another photo after a change; a worker keeps its photo while the
