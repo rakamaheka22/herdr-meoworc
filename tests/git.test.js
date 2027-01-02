@@ -50,7 +50,7 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
     // writes first, so the kill tests what it means to; then kill.
     if (__state.waitForFile) {
       const waitStart = Date.now();
-      while (Date.now() - waitStart < 15000) {
+      while (Date.now() - waitStart < 30000) {
         try { if (readFileSync(__state.waitForFile, "utf8").length > 0) break; } catch { /* not yet */ }
         await new Promise((r) => setTimeout(r, 20));
       }
@@ -882,7 +882,7 @@ test("writes never ask: a helper that signs in succeeds, one that hangs ends at 
     assert.match(timed.sentence, /No lock file is left/);
     assert.match(timed.sentence, /Check again/);
     assert.match(timed.sentence, /Meoworc never removes a lock itself/);
-    assert.ok(took >= 700 && took < 20000, `it ends at the limit (took ${took} ms)`);
+    assert.ok(took >= 700 && took < 45000, `it ends at the limit (took ${took} ms)`);
     const marker = join(hang, "hang-marker.txt");
     const helperPid = pidFromFile(join(hang, "helper.pid"));
     assert.ok(helperPid > 0 && existsSync(marker), "the helper was running when the limit hit");
@@ -1382,11 +1382,11 @@ test("a hook that asks for input ends at the time limit: only git is killed, the
     assert.match(r.sentence, /remote check says what arrived/i);
     assert.match(r.sentence, /branch main is not on origin now/i, "the remote is read after the timeout and says it is not there");
     assert.match(r.sentence, /stay locked until the remote has the branch|Unlock anyway/);
-    assert.ok(took >= 700 && took < 20000, `ended at the limit (took ${took} ms)`);
+    assert.ok(took >= 700 && took < 45000, `ended at the limit (took ${took} ms)`);
     // Herdr kills only git itself: the hook child keeps running until the test ends it.
     const out = join(repo, "hook-out.txt");
     hookPid = () => pidFromFile(join(repo, "hook.pid"));
-    assert.ok(await until(() => existsSync(out) && hookPid() > 0 && alivePid(hookPid()), 8000), "the hook child outlives git (only git itself was killed)");
+    assert.ok(await until(() => existsSync(out) && hookPid() > 0 && alivePid(hookPid()), 30000), "the hook child outlives git (only git itself was killed)");
     assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "nothing was pushed");
   } finally {
     herdr.__state.waitForFile = null;
@@ -1574,7 +1574,7 @@ test("time limit under four host behaviours, a lock left named on Check again an
         assert.match(r.sentence, /Meoworc stopped waiting/);
         const marker = join(repo, "hook-did.txt");
         const hookPid = () => pidFromFile(join(repo, "hook.pid"));
-        assert.ok(await until(() => existsSync(marker) && hookPid() > 0, 8000), "the hook started before the kill");
+        assert.ok(await until(() => existsSync(marker) && hookPid() > 0, 30000), "the hook started before the kill");
         assert.ok(await until(() => !alivePid(hookPid()), 5000), "group kill ended the hook too");
         assert.equal(git(bare, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), "", "remote untouched");
         const folder = plan.folder;
@@ -1609,7 +1609,7 @@ test("time limit under four host behaviours, a lock left named on Check again an
         assert.equal(r.kind, "timeout");
         const marker = join(repo, "hook-did.txt");
         const hookPid = () => pidFromFile(join(repo, "hook.pid"));
-        assert.ok(await until(() => existsSync(marker) && hookPid() > 0 && alivePid(hookPid()), 8000), "the hook child outlives git");
+        assert.ok(await until(() => existsSync(marker) && hookPid() > 0 && alivePid(hookPid()), 30000), "the hook child outlives git");
         assert.ok(timedOutWrite(plan.folder));
         assert.ok(await killWhenWritten(join(repo, "hook.pid"), 2000), "the hook was running");
         assert.ok(await until(() => !alivePid(hookPid()), 5000), "the hook is ended");

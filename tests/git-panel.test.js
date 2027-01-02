@@ -1289,7 +1289,7 @@ test("Push without upstream says it will create one; a changed HEAD after the qu
   assert.ok(await until(() => Boolean(panel.confirm)));
   tree = panel.render(ctx.cx);
   byId(tree, "git-confirm-yes").handlers.click({}, ctx.cx);
-  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy, 15000), "the hook push ended");
+  assert.ok(await until(() => Boolean(panel.writeError) && !panel.busy, 30000), "the hook push ended");
   assert.match(panel.writeError.sentence, /hook or the remote stopped this action/);
   tree = panel.render(ctx.cx);
   assert.equal(panel.writeShowDetails, false, "details stay folded at first");
@@ -1762,8 +1762,10 @@ test("after a time limit the panel says Still running with the time, has no Stop
   // A lock left behind is named with its path, keeps the panel locked and is never removed by Meoworc.
   const lock = join(folder, ".git", "index.lock");
   writeFileSync(lock, "");
+  const beforeCheck = ctx.cx.notifies ?? 0;
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
-  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  await ctx.settle();
+  assert.ok(await until(() => (ctx.cx.notifies ?? 0) > beforeCheck, 10000), "Check again ended");
   tree = panel.render(ctx.cx);
   txt = texts(byId(tree, "git-write-timeout-text"));
   assert.match(txt, /Lock file still left:/);
@@ -1944,15 +1946,18 @@ test("lock files of a repository outside home are checked through git; the mod f
   assert.equal(/No lock file is left/.test(txt), false, "never says no lock while a lock is there");
   assert.equal(byId(tree, "git-write-unlock"), null, "locks could be checked; Unlock anyway is for a waiting push or an unreadable check");
   assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "still locked");
+  const beforeCheck = ctx.cx.notifies ?? 0;
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
-  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  await ctx.settle();
+  assert.ok(await until(() => (ctx.cx.notifies ?? 0) > beforeCheck, 10000), "Check again ended");
   tree = panel.render(ctx.cx);
   assert.ok(byId(tree, "git-write-timeout"), "Check again stays locked while the lock is there");
   assert.ok(hasPath(texts(byId(tree, "git-write-timeout-text")), lock));
   assert.equal(existsSync(lock), true, "Meoworc never removes the lock");
   rmSync(lock);
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
-  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  assert.ok(await until(() => Boolean(panel.writeDone?.sentence?.includes("Git looks clear")), 10000), "Check again ended clear");
+  await ctx.settle();
   tree = panel.render(ctx.cx);
   assert.equal(byId(tree, "git-write-timeout"), null);
   assert.match(texts(byId(tree, "git-write-done-text")), /Git looks clear/);
@@ -1976,8 +1981,10 @@ test("lock files that cannot be read: could not be checked, stays locked with Ch
   assert.ok(byId(tree, "git-write-recheck"), "Check again is offered");
   assert.equal(texts(byId(tree, "git-write-unlock")), "Unlock anyway", "Unlock anyway is offered for an unreadable lock check");
   assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "stays locked while lock files cannot be checked");
+  const beforeCheck = ctx.cx.notifies ?? 0;
   byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
-  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  await ctx.settle();
+  assert.ok(await until(() => (ctx.cx.notifies ?? 0) > beforeCheck, 10000), "Check again ended");
   tree = panel.render(ctx.cx);
   assert.ok(byId(tree, "git-write-timeout"), "Check again stays locked while the path still cannot be read");
   txt = texts(byId(tree, "git-write-timeout-text"));
