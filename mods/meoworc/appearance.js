@@ -3,18 +3,29 @@
 // Colours preview live and Cancel restores them; sounds change nothing until Save. Herdr plays the sounds.
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { closeOverlay, props, setShared } from "herdr";
+import { checking, closeOverlay, props, setShared } from "herdr";
 import { C, ORIGINAL, inkOnColour, isDark, linkColours, originalLink, ownColour, ownColours, setLook } from "./palette.js";
 import { savedColours } from "./look.js";
 import { button, pill } from "./ui.js";
 import { MISSING_NOTE, PLAY_ERROR, SAVE_ERROR, SOUND_ROLES, baseName } from "./sounds-model.js";
 import { chooseSound, playOne, readSounds, saveSounds } from "./sounds.js";
 
-/** The height the dialog's rows need at normal size; a shorter window shows less and the body scrolls. */
+/** The size the dialog's rows fit in at normal size; a smaller window shows less and the body scrolls. */
 export const APPEARANCE_HEIGHT = 570;
-/** When the window's height is not known (the sidebar has not reported its size), a safe smaller height:
- *  the body scrolls rather than a cut dialog. */
+export const APPEARANCE_WIDTH = 600;
+/** When the window's size is not known yet (neither part has reported its own), a safe smaller size: the body
+ *  scrolls rather than a cut dialog, and it is narrower than a small window. */
 export const APPEARANCE_SAFE_HEIGHT = 420;
+export const APPEARANCE_SAFE_WIDTH = 420;
+
+/** The top bar's own width is the window's content width; it shares it here (both are parts of this mod and
+ *  share module state). Size is what Herdr reports, in zoomed px, as topbar.resized reads it. */
+let windowWidth = null;
+export const rememberWindow = (size) => {
+  const width = Number(size?.width);
+  windowWidth = Number.isFinite(width) && width > 0 ? width : null;
+};
+export const windowWidthNow = () => windowWidth;
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 const SWATCHES = {
@@ -41,7 +52,8 @@ export class Appearance {
     this.saved = { enabled: true, loaded: false, blocked: null, done: null };
     this.saveError = null;
     this.busy = false;
-    cx.spawn(async (cx) => {
+    if (checking()) this.saved = { ...this.saved, loaded: true }; // herdr-app check reads nothing and runs nothing
+    else cx.spawn(async (cx) => {
       try {
         const s = await readSounds();
         this.saved = { ...s, loaded: true };
@@ -63,6 +75,7 @@ export class Appearance {
   }
 
   cancel() {
+    if (this.busy) return; // a Save under way finishes; Cancel waits, as a second Save does
     setLook({ dark: isDark(), colours: savedColours() }); // the example's preview is dropped; no sound changes
     closeOverlay(props().overlay);
   }

@@ -35,7 +35,7 @@ C.A.T, the coordinator, has its own avatar. Every worker gets one of the five ot
 - **Tasks:** all work under Queued, Working, Needs you and Done, with each worker's branch and last conversation.
 - **Pull requests and Issues:** what waits for you on GitHub and in Jira, with descriptions and commits.
 - **Statistics:** tokens and cost per agent and day, usage limits, and the most active repos and skills.
-- **Appearance:** own Main, Second and Links colours for the pages, and Herdr's attention sounds (Needs you, Done) chosen from your own MP3 files, from the palette button beside the moon (a setting of all of Herdr).
+- **Appearance** (the palette button beside the moon): own Main, Second and Links colours for the pages, and Herdr's own attention sounds (Needs you, Done) chosen from your MP3 files with Play, Choose file… and Original. Sounds are a setting of all of Herdr; the chosen files are copied into the app's folder, so your own file may move or go.
 - **Browser preview:** a web page beside any page, such as the app a worker is building.
 
 Nothing is posted to Jira, Slack or Confluence before you press the button for it. What the agents themselves may do follows your own settings for them; the [guide](docs/guide.md) says where a rule is only an instruction.

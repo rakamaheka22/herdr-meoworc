@@ -36,7 +36,7 @@ function keepNames(parsed, home) {
     const value = parsed[role];
     if (!value) continue;
     const rel = relativeToHome(home, resolveSound(home, value));
-    if (!rel || !rel.startsWith("sounds/") || rel.slice(7).includes("/")) continue;
+    if (!rel || !rel.toLowerCase().startsWith("sounds/") || rel.slice(7).includes("/")) continue;
     names.push(rel.slice(7));
   }
   return names;
@@ -85,40 +85,40 @@ export function playOne(sound) {
 
 /** Saves the sound drafts: `keep`, `original` (removes only that key) or `own` with the chosen path (copied by
  *  sounds.py to <app home>/sounds/ under a name from its content, then written as a path relative to the app's
- *  folder). Copy first, setting second: a failed Save leaves the old sound working. Old copies of ours that
- *  settings no longer names are deleted; a path the person wrote by hand is left alone. */
+ *  folder). Copy first, setting second: a failed Save leaves the old sound working. A failed Save deletes nothing
+ *  that existed before it — only the copies made in this same Save (tracked by name; a copy that already existed
+ *  under the same hash is not one of them). Old copies of ours that settings no longer names are swept only after
+ *  a successful write, from the text just written; a hand-written path is never touched. */
 export async function saveSounds(drafts) {
   const home = appHome(), path = settingsPath(), folder = soundFolder(home);
-  let before = parseSounds(await readTextFile(path).catch(() => null));
   const changes = {};
-  let copied = false;
+  const fresh = []; // copies made in this Save (not there before), removed again if it fails
+  const discardFresh = async () => { if (fresh.length) await helper("discard", folder, ...fresh).catch(() => {}); };
   for (const role of ROLES) {
     const d = drafts?.[role];
     if (!d || d.kind === "keep") continue;
     if (d.kind === "original") { changes[role] = null; continue; }
     let res;
     try { res = await helper("copy", d.path, folder, role); } catch { res = { ok: false, problem: "copy_failed" }; }
-    if (!res?.ok) return { ok: false, error: problemSentence(res?.problem) };
+    if (!res?.ok) { await discardFresh(); return { ok: false, error: problemSentence(res?.problem) }; }
     changes[role] = `sounds/${res.file}`;
-    copied = true;
+    if (res.existed === false) fresh.push(res.file);
   }
   if (!Object.keys(changes).length) return { ok: true };
   let written = false, newText = null;
   for (let attempt = 0; attempt < 2 && !written; attempt++) {
     let old = null;
     try { old = await readTextFile(path); } catch { old = null; }
-    if (attempt > 0) before = parseSounds(old);
     const edited = editSounds(old ?? "{}", changes);
     if (!edited.ok) break; // settings.json is not JSON (or sounds is not an object): never written
     newText = edited.text;
     try { await writeTextFile(path, edited.text, old); written = true; } catch { /* changed meanwhile: once more */ }
   }
   if (!written) {
-    // settings did not change: remove the fresh copies that the old settings do not name
-    if (copied) await helper("prune", folder, ...keepNames(before, home)).catch(() => {});
+    await discardFresh(); // a failed Save removes only the copies made in this Save; nothing older, no sweep
     return { ok: false, error: SAVE_ERROR };
   }
-  // Delete only our own meoworc-... copies no longer named by settings; never a hand-written file.
+  // Sweeping old copies happens only after a successful write, from the text just written.
   await helper("prune", folder, ...keepNames(parseSounds(newText), home)).catch(() => {});
   return { ok: true };
 }

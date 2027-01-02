@@ -1092,6 +1092,23 @@ test("light pages with the original colours: the palette and every drawn colour 
   setLook({ dark: false, colours: null });
 });
 
+test("TopBar shares the window width with the Appearance dialog (the same size it uses for the Activity card)", async () => {
+  setLook({ dark: false, colours: null });
+  const { rememberWindow, windowWidthNow } = mods.appearance;
+  rememberWindow(null);
+  const w = world({ setup: { jira: true, slack: true } });
+  w.state.page = "board"; w.state.keys = [];
+  const top = new mods.topbar.TopBar(w.ctx.cx);
+  await w.ctx.settle();
+  const tree = top.render(w.ctx.cx);
+  let size = null;
+  walk(tree, (n) => { if (n.elId === "topbar" && typeof n.attrs?.on_size_change === "function") size = n.attrs.on_size_change; });
+  assert.equal(typeof size, "function", "the top bar reports its size");
+  size({ width: 1000, height: 64 });
+  assert.equal(windowWidthNow(), 1000, "the Appearance dialog can bound its width by the window's width");
+  rememberWindow(null);
+});
+
 test("the Kanban page only tracks the photos it draws", () => {
   setLook({ dark: false, colours: null });
   const w = world({ setup: { jira: true, slack: true }, cards: [], agents: [agent("t1", { pane: "p-t1" })], panes: [pane("t1", "Fix login")] });

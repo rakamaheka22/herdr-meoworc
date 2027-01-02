@@ -102,7 +102,7 @@ export const run = (cmd, args) => { (s.runs ??= []).push([cmd, args]); return nu
 export const keys = (k) => { (s.keys ??= []).push(k); return null; };
 export const props = () => ({ overlay: "o1" });
 export const openOverlay = (spec) => { (s.overlays ??= []).push(spec); return null; };
-export const closeOverlay = () => null;
+export const closeOverlay = () => { s.closes = (s.closes ?? 0) + 1; return null; };
 export const notify = () => null;
 export const settings = () => s.settings ?? {};
 export const window = () => s.window ?? { platform: "macos", visible: true };
@@ -118,7 +118,7 @@ export const knownAgents = () => Promise.resolve([]);
 export const pickFolder = (opts) => { (s.picks ??= []).push(opts); return Promise.resolve((s.pickAnswers ?? []).shift() ?? null); };
 export const pickFiles = (opts) => { (s.soundPicks ??= []).push(opts); return Promise.resolve((s.pickSoundAnswers ?? []).shift() ?? null); };
 export const playSound = (sound) => { (s.played ??= []).push(sound); if (s.playThrows) throw new Error("no player"); return null; };
-export const readTextFile = (p) => Promise.resolve(s.files && p in s.files ? s.files[p] : null);
+export const readTextFile = (p) => { (s.reads ??= []).push(p); return Promise.resolve(s.files && p in s.files ? s.files[p] : null); };
 export const writeTextFile = (p, t, e) => {
   (s.writes ??= []).push([p, t, e]);
   if (s.writeFailOnce > 0) { s.writeFailOnce--; return Promise.reject(new Error("changed meanwhile")); }
@@ -133,7 +133,7 @@ export const hc = () => Promise.resolve({ code: 1, stdout: "" });
 `);
 
 const { Sidebar } = await import(pathToFileURL(join(temp, "mods/meoworc/sidebar.js")));
-const { Appearance, APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT } = await import(pathToFileURL(join(temp, "mods/meoworc/appearance.js")));
+const { Appearance, APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT, APPEARANCE_WIDTH, APPEARANCE_SAFE_WIDTH, rememberWindow, windowWidthNow } = await import(pathToFileURL(join(temp, "mods/meoworc/appearance.js")));
 const { NOT_MP3, TOO_BIG, READ_ERROR, COPY_ERROR, SAVE_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/sounds-model.js")));
 const { C, ORIGINAL, contrast, inkOnColour, linkColours, originalLink, setLook } = await import(pathToFileURL(join(temp, "mods/meoworc/palette.js")));
 const { LOOK_ERROR } = await import(pathToFileURL(join(temp, "mods/meoworc/look.js")));
@@ -176,12 +176,13 @@ const twoSpaces = () => [
 ];
 const threePanes = () => [pane("t1", "Fix login"), pane("t2", "Tests"), pane("t3", "Docs")];
 
-function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [], pickSoundAnswers = [], files = {}, layoutOptions = {}, appHome = "/app" } = {}) {
+function world({ spaces = twoSpaces(), shared: start = {}, pickAnswers = [], pickSoundAnswers = [], files = {}, layoutOptions = {}, appHome = "/app", checking = false, settings: zoomSettings = {} } = {}) {
   const state = {
     spaces, panes: threePanes(), agents: [], terminals: [], machines: [{ name: null }], appHome, pickSoundAnswers,
-    page: "work", pickAnswers, runs: [], overlays: [], files: { ...files }, layoutOptions,
+    page: "work", pickAnswers, runs: [], overlays: [], files: { ...files }, layoutOptions, checking, settings: zoomSettings,
     shared: { "meoworc.setup": { jira: false, slack: false, closed: true }, ...start },
     exec: async (cmd, args) => {
+      (state.execs ??= []).push([cmd, args]);
       if (/python/i.test(String(cmd)) && Array.isArray(args) && String(args[0]).endsWith("sounds.py")) {
         // The app's mods folder is the test copy: /app/mods/meoworc/sounds.py -> <temp>/mods/meoworc/sounds.py.
         const runner = String(args[0]).replace(/^.*sounds\.py$/, "sounds.py").replace(/^sounds\.py$/, join(temp, "mods/meoworc/sounds.py"));
@@ -392,13 +393,15 @@ test("the palette button opens Appearance: Colours (Main, Second, Links) with th
   // Cancel and Save stay inside the window.
   const root = byId(tree, "sidebar-root");
   assert.equal(typeof root.attrs.on_size_change, "function", "the sidebar tracks its height (the window's, less the padding)");
-  // Unknown height (never reported): a safe smaller height, so the dialog scrolls rather than being cut.
+  // Unknown size (never reported): a safe smaller size, so the dialog scrolls rather than being cut.
   byId(tree, "look-appearance").handlers.click({}, w.ctx.cx);
   assert.equal(w.state.overlays.at(-1).height, APPEARANCE_SAFE_HEIGHT, "no height known yet: the safe smaller height");
-  assert.ok(APPEARANCE_SAFE_HEIGHT < APPEARANCE_HEIGHT, "the safe height is smaller than the one the rows need");
+  assert.equal(w.state.overlays.at(-1).width, APPEARANCE_SAFE_WIDTH, "no window width known yet: the safe smaller width");
+  assert.ok(APPEARANCE_SAFE_HEIGHT < APPEARANCE_HEIGHT && APPEARANCE_SAFE_WIDTH < APPEARANCE_WIDTH, "the safe sizes are smaller than the full ones");
   root.attrs.on_size_change({ width: 240, height: 799 });
+  rememberWindow({ width: 1280 });
   byId(tree, "look-appearance").handlers.click({}, w.ctx.cx);
-  assert.deepEqual(w.state.overlays.at(-1), { mod: "meoworc", kind: "dialog", frame: "none", width: 600, height: APPEARANCE_HEIGHT, props: { part: "appearance" } });
+  assert.deepEqual(w.state.overlays.at(-1), { mod: "meoworc", kind: "dialog", frame: "none", width: APPEARANCE_WIDTH, height: APPEARANCE_HEIGHT, props: { part: "appearance" } });
   root.attrs.on_size_change({ width: 240, height: 500 });
   byId(tree, "look-appearance").handlers.click({}, w.ctx.cx);
   assert.equal(w.state.overlays.at(-1).height, 480, "a 520 px window (sidebar 500) leaves room for a 480 px dialog");
@@ -654,9 +657,11 @@ test("Appearance Save: copies the MP3 under our name, writes the relative paths,
   assert.equal(w3.state.writes.length, 2, "written again after a stale snapshot");
   assert.equal(JSON.parse(w3.state.writes[1][1]).sounds.done, rel("done", newBytes));
 
-  // A Save that cannot write settings.json leaves the old sound working: no copy stays, an error shows.
+  // A Save that cannot write settings.json leaves the old sound working: a fresh copy does not stay, an error shows.
+  const freshBytes4 = mp3(5, 21);
+  const freshFile4 = join(clips, "fresh4.mp3"); writeFileSync(freshFile4, freshBytes4);
   const w4 = world({ appHome: app, files: { [`${app}/settings.json`]: "{ nope" } });
-  w4.state.pickSoundAnswers.push([newFile]);
+  w4.state.pickSoundAnswers.push([freshFile4]);
   const d4 = new Appearance(w4.ctx.cx); await w4.ctx.settle();
   byId(d4.render(w4.ctx.cx), "sound-done-choose").handlers.click({}, w4.ctx.cx);
   await w4.ctx.settle();
@@ -664,7 +669,7 @@ test("Appearance Save: copies the MP3 under our name, writes the relative paths,
   assert.equal(w4.state.writes?.length ?? 0, 0, "a file that is not JSON is never written");
   assert.equal(byId(d4.render(w4.ctx.cx), "appearance-error").text, SAVE_ERROR);
   assert.equal(w4.state.files[`${app}/settings.json`], "{ nope");
-  assert.equal(listDir(join(app, "sounds")).includes(`meoworc-done-${shortHash(newBytes)}.mp3`), false, "the fresh copy is removed again when settings could not be written");
+  assert.equal(listDir(join(app, "sounds")).includes(rel("done", freshBytes4).slice(7)), false, "the fresh copy is removed again when settings could not be written");
   // Retrying twice and still stale also fails cleanly.
   const w5 = world({ appHome: app, files: { [`${app}/settings.json`]: '{"sounds": {"enabled": true}}' } });
   w5.state.writeFailOnce = 2;
@@ -688,6 +693,162 @@ test("Appearance Save: copies the MP3 under our name, writes the relative paths,
   assert.equal(byId(d6.render(w6.ctx.cx), "appearance-error").text, COPY_ERROR);
   assert.equal(w6.state.writes?.length ?? 0, 0, "settings.json is not written when the copy failed");
   assert.equal(w6.state.files[`${app6}/settings.json`], '{"sounds": {"enabled": true}}');
+});
+
+test("the Appearance dialog's height and width follow the window and the zoom, and never exceed the window less the margin", async () => {
+  const w = world();
+  const open = () => { byId(draw(w.sidebar, w.ctx), "look-appearance").handlers.click({}, w.ctx.cx); return w.state.overlays.at(-1); };
+  const root = byId(draw(w.sidebar, w.ctx), "sidebar-root");
+  rememberWindow(null);
+  assert.equal(windowWidthNow(), null, "nothing reported yet");
+  assert.equal(open().height, APPEARANCE_SAFE_HEIGHT, "height unknown: the safe smaller height");
+  assert.equal(open().width, APPEARANCE_SAFE_WIDTH, "window width unknown: the safe smaller width");
+  assert.ok(APPEARANCE_SAFE_WIDTH < APPEARANCE_WIDTH && APPEARANCE_SAFE_HEIGHT < APPEARANCE_HEIGHT, "the safe sizes are smaller than the full ones");
+  for (const zoom of [0.5, 1, 1.25, 2, 3]) {
+    w.state.settings = { zoom };
+    rememberWindow({ width: 1280 * zoom });
+    root.attrs.on_size_change({ width: 240 * zoom, height: 799 * zoom });
+    let o = open();
+    assert.equal(o.height, APPEARANCE_HEIGHT, `zoom ${zoom}: a full window gets the height the rows need`);
+    assert.equal(o.width, APPEARANCE_WIDTH, `zoom ${zoom}: a full window gets the full width`);
+    // Sizes come in zoomed px, as topbar.resized reads them: divide by the zoom.
+    root.attrs.on_size_change({ width: 240 * zoom, height: 500 * zoom });
+    rememberWindow({ width: 500 * zoom });
+    o = open();
+    assert.equal(o.height, 480, `zoom ${zoom}: height is the sidebar's height / zoom less the 20 px margin`);
+    assert.equal(o.width, 480, `zoom ${zoom}: width is the top bar's width / zoom less the 20 px margin`);
+    assert.ok(o.width <= 500 - 20, `zoom ${zoom}: never wider than the window less the margin`);
+    root.attrs.on_size_change({ width: 240 * zoom, height: 280 * zoom });
+    rememberWindow({ width: 400 * zoom });
+    o = open();
+    assert.equal(o.height, 260, `zoom ${zoom}: a short window gets a small height, never a negative one`);
+    assert.equal(o.width, 380, `zoom ${zoom}: a narrow window narrows the dialog`);
+    assert.ok(o.width <= 400 - 20, `zoom ${zoom}: still never wider than the window less the margin`);
+  }
+  // An odd zoom setting is read as 1.
+  w.state.settings = { zoom: 0 };
+  root.attrs.on_size_change({ width: 240, height: 500 });
+  rememberWindow({ width: 500 });
+  assert.equal(open().height, 480); assert.equal(open().width, 480);
+  rememberWindow(null); w.state.settings = {};
+});
+
+test("Appearance Save: a failed Save removes only copies made in that Save; pre-existing copies and a same-hash copy stay; no sweep when settings cannot be parsed", async () => {
+  const clips = mkdtempSync(join(tmpdir(), "bento fsave clips "));
+  const makeClip = (name, bytes) => { const p = join(clips, name); writeFileSync(p, bytes); return p; };
+  const freshBytes = mp3(3, 9);
+  const freshFile = makeClip("fresh.mp3", freshBytes);
+  // 1. settings.json is not JSON: no write, no sweep of old copies, the fresh copy is removed.
+  {
+    const app = mkdtempSync(join(tmpdir(), "bento fsave1 "));
+    mkdirSync(join(app, "sounds"), { recursive: true });
+    const old = "meoworc-needs-you-aaaaaaaa.mp3", oldDone = "meoworc-done-bbbbbbbb.mp3";
+    writeFileSync(join(app, "sounds", old), "old"); writeFileSync(join(app, "sounds", oldDone), "old");
+    const w = world({ appHome: app, files: { [`${app}/settings.json`]: "{ nope" } });
+    const d = new Appearance(w.ctx.cx); await w.ctx.settle();
+    w.state.pickSoundAnswers.push([freshFile]);
+    byId(d.render(w.ctx.cx), "sound-done-choose").handlers.click({}, w.ctx.cx); await w.ctx.settle();
+    await press(byId(d.render(w.ctx.cx), "appearance-save"), w.ctx);
+    assert.equal(w.state.writes?.length ?? 0, 0);
+    assert.equal(byId(d.render(w.ctx.cx), "appearance-error").text, SAVE_ERROR);
+    assert.deepEqual(listDir(join(app, "sounds")), [old, oldDone].sort(), "no sweep when settings cannot be parsed; the fresh copy is gone");
+  }
+  // 2. The write fails after a copy: pre-existing own copies stay, the fresh one goes.
+  {
+    const app = mkdtempSync(join(tmpdir(), "bento fsave2 "));
+    mkdirSync(join(app, "sounds"), { recursive: true });
+    const old = "meoworc-needs-you-aaaaaaaa.mp3";
+    writeFileSync(join(app, "sounds", old), "old");
+    const w = world({ appHome: app, files: { [`${app}/settings.json`]: '{"sounds": {"enabled": true}}' } });
+    w.state.writeFailOnce = 2;
+    const d = new Appearance(w.ctx.cx); await w.ctx.settle();
+    w.state.pickSoundAnswers.push([freshFile]);
+    byId(d.render(w.ctx.cx), "sound-done-choose").handlers.click({}, w.ctx.cx); await w.ctx.settle();
+    await press(byId(d.render(w.ctx.cx), "appearance-save"), w.ctx);
+    assert.equal(w.state.writes.length, 2);
+    assert.equal(byId(d.render(w.ctx.cx), "appearance-error").text, SAVE_ERROR);
+    assert.deepEqual(listDir(join(app, "sounds")), [old], "the old copy stays; the fresh copy is removed");
+  }
+  // 3. The second copy fails: the first fresh copy is removed too, and nothing old is touched.
+  {
+    const app = mkdtempSync(join(tmpdir(), "bento fsave3 "));
+    mkdirSync(join(app, "sounds"), { recursive: true });
+    const old = "meoworc-done-bbbbbbbb.mp3";
+    writeFileSync(join(app, "sounds", old), "old");
+    const w = world({ appHome: app, files: { [`${app}/settings.json`]: '{"sounds": {"enabled": true}}' } });
+    const d = new Appearance(w.ctx.cx); await w.ctx.settle();
+    const broken = makeClip("broken.mp3", mp3(2, 12));
+    w.state.pickSoundAnswers.push([freshFile], [broken]);
+    byId(d.render(w.ctx.cx), "sound-blocked-choose").handlers.click({}, w.ctx.cx); await w.ctx.settle();
+    byId(d.render(w.ctx.cx), "sound-done-choose").handlers.click({}, w.ctx.cx); await w.ctx.settle();
+    writeFileSync(broken, "now it is words"); // the second file cannot be copied
+    await press(byId(d.render(w.ctx.cx), "appearance-save"), w.ctx);
+    assert.equal(byId(d.render(w.ctx.cx), "appearance-error").text, NOT_MP3);
+    assert.equal(w.state.writes?.length ?? 0, 0);
+    assert.deepEqual(listDir(join(app, "sounds")), [old], "the first fresh copy is removed when the second copy fails; the old copy stays");
+  }
+  // 4. A fresh copy with the same name as one that already existed (same hash) is not ours to remove.
+  {
+    const app = mkdtempSync(join(tmpdir(), "bento fsave4 "));
+    mkdirSync(join(app, "sounds"), { recursive: true });
+    const same = rel("done", freshBytes).slice(7);
+    const old = "meoworc-needs-you-aaaaaaaa.mp3";
+    writeFileSync(join(app, "sounds", same), freshBytes); writeFileSync(join(app, "sounds", old), "old");
+    const w = world({ appHome: app, files: { [`${app}/settings.json`]: '{"sounds": {"enabled": true}}' } });
+    w.state.writeFailOnce = 2;
+    const d = new Appearance(w.ctx.cx); await w.ctx.settle();
+    w.state.pickSoundAnswers.push([freshFile]);
+    byId(d.render(w.ctx.cx), "sound-done-choose").handlers.click({}, w.ctx.cx); await w.ctx.settle();
+    await press(byId(d.render(w.ctx.cx), "appearance-save"), w.ctx);
+    assert.equal(byId(d.render(w.ctx.cx), "appearance-error").text, SAVE_ERROR);
+    assert.deepEqual(listDir(join(app, "sounds")), [old, same].sort(), "a same-hash file that existed before the Save stays, and no sweep ran");
+  }
+});
+
+test("Appearance Save: Cancel and a second Save are locked while saving; checking reads nothing", async () => {
+  const app = mkdtempSync(join(tmpdir(), "bento busy "));
+  const clips = mkdtempSync(join(tmpdir(), "bento busy clips "));
+  const src = join(clips, "chime.mp3"); writeFileSync(src, mp3(2, 4));
+  const w = world({ appHome: app, files: { [`${app}/settings.json`]: '{"sounds": {"enabled": true}}' } });
+  const dialog = new Appearance(w.ctx.cx); await w.ctx.settle();
+  dialog.hex.link.set_value("#0EA5E9"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
+  w.state.pickSoundAnswers.push([src]);
+  byId(dialog.render(w.ctx.cx), "sound-done-choose").handlers.click({}, w.ctx.cx);
+  await w.ctx.settle();
+  const save = byId(dialog.render(w.ctx.cx), "appearance-save"), cancel = byId(dialog.render(w.ctx.cx), "appearance-cancel");
+  save.handlers.click({}, w.ctx.cx);
+  assert.equal(dialog.busy, true, "the dialog knows it is saving");
+  cancel.handlers.click({}, w.ctx.cx); // ignored while saving
+  save.handlers.click({}, w.ctx.cx); // ignored while saving
+  await w.ctx.settle();
+  assert.equal(dialog.busy, false);
+  assert.equal(w.state.writes.length, 1, "one settings write; a second Save does nothing");
+  assert.equal(w.state.closes, 1, "Cancel did nothing; the finished Save closed the dialog once");
+  assert.equal(C.link, linkColours("#0EA5E9").ink, "Cancel did not undo the saved colours");
+  assert.deepEqual(w.state.shared["meoworc.colours"], { main: ORIGINAL.main, second: ORIGINAL.second, link: "#0EA5E9" });
+
+  // During herdr-app check nothing is read and no helper runs.
+  const c = world({ checking: true, files: { "/app/settings.json": '{"sounds": {"blocked": "sounds/a.mp3"}}' } });
+  const d2 = new Appearance(c.ctx.cx); await c.ctx.settle();
+  assert.equal((c.state.reads ?? []).length, 0, "no readSounds during check");
+  assert.equal((c.state.execs ?? []).length, 0, "no helper during check");
+  assert.equal(byId(d2.render(c.ctx.cx), "sound-blocked-name").text, "Original");
+});
+
+test("Appearance Save keeps a named sound whose settings path differs in case (Windows)", async () => {
+  const app = mkdtempSync(join(tmpdir(), "bento case "));
+  mkdirSync(join(app, "sounds"), { recursive: true });
+  const doneName = "meoworc-done-bbbbbbbb.mp3";
+  writeFileSync(join(app, "sounds", doneName), "old");
+  writeFileSync(join(app, "sounds", "meoworc-needs-you-aaaaaaaa.mp3"), "old");
+  // Settings names the done copy in upper case; the file on disk is lower case.
+  const before = `{"sounds": {"enabled": true, "done": "sounds/${"MEOWORC-DONE-BBBBBBBB.MP3"}", "blocked": "sounds/meoworc-needs-you-aaaaaaaa.mp3"}}`;
+  const w = world({ appHome: app, files: { [`${app}/settings.json`]: before } });
+  const d = new Appearance(w.ctx.cx); await w.ctx.settle();
+  byId(d.render(w.ctx.cx), "sound-blocked-original").handlers.click({}, w.ctx.cx);
+  await press(byId(d.render(w.ctx.cx), "appearance-save"), w.ctx);
+  assert.equal(w.state.writes.length, 1);
+  assert.deepEqual(listDir(join(app, "sounds")), [doneName], "the named copy stays (kept without case); the unnamed old copy is swept after the successful write");
 });
 
 test("the footer card: Setup is an icon button in the heading row beside Settings, and New worker / New space share one row", async () => {

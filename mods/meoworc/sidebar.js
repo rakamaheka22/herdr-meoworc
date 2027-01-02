@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, openOverlay, run, setShared, shared, spaces, window } from "herdr";
+import { checking, openOverlay, run, setShared, settings, shared, spaces, window } from "herdr";
 import { applyLook, LOOK_ERROR, darkPages, setDarkPages } from "./look.js";
 import { C, contrast, inkOnChrome, originalLook, quietInkOn, seriesOn } from "./palette.js";
 import { counts, foldedIds, spaceCounts, visibleRows, withoutLead } from "./model.js";
@@ -17,7 +17,7 @@ import { jiraOn, slackOn } from "./services.js";
 import { LEAD, PAGES } from "./names.js";
 import { openSetup } from "./setup.js";
 import { coordinatorPicture, face, photoOf } from "./avatar.js";
-import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT } from "./appearance.js";
+import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT, APPEARANCE_WIDTH, APPEARANCE_SAFE_WIDTH, windowWidthNow } from "./appearance.js";
 import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
@@ -79,13 +79,17 @@ export class Sidebar {
     cx.notify();
   }
 
-  /** Opens the Appearance dialog (part "appearance" of this mod): Colours and Sounds. It takes the height its
-   *  rows need; in a shorter window it shrinks to fit and its body scrolls, with the buttons still below. The
-   *  sidebar's own height is the window's less the padding; when it has not been reported yet (or could be
-   *  stale, as only the visible sidebar button opens this), a safe smaller height is used and the body scrolls. */
+  /** Opens the Appearance dialog (part "appearance" of this mod): Colours and Sounds. It takes the size its rows
+   *  need; in a smaller window it shrinks to fit (the body scrolls, the buttons stay below) and is never wider
+   *  than the window less the 20 px margin. Sizes come in zoomed px as topbar.resized reads them: divided by
+   *  settings().zoom. The height is the sidebar's own (the window's less the padding); the width is the top
+   *  bar's, shared through the appearance module. When either is unknown, a safe smaller size is used. */
   openAppearance() {
-    const height = this.height ? Math.max(260, Math.min(APPEARANCE_HEIGHT, this.height - 20)) : APPEARANCE_SAFE_HEIGHT;
-    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width: 600, height, props: { part: "appearance" } });
+    const z = Number(settings().zoom), zoom = Number.isFinite(z) && z > 0 ? z : 1;
+    const fit = (want, room, least) => (room > 0 ? Math.max(Math.min(least, room), Math.min(want, room)) : want);
+    const height = this.height ? fit(APPEARANCE_HEIGHT, this.height / zoom - 20, 260) : APPEARANCE_SAFE_HEIGHT;
+    const width = windowWidthNow() ? fit(APPEARANCE_WIDTH, windowWidthNow() / zoom - 20, 340) : APPEARANCE_SAFE_WIDTH;
+    openOverlay({ mod: "meoworc", kind: "dialog", frame: "none", width, height, props: { part: "appearance" } });
   }
 
   /** Turns dark pages on or off: writes only layouts.meoworc.dark_pages in settings.json. */

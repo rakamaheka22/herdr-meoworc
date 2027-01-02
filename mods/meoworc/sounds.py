@@ -4,6 +4,7 @@ and tidying our old copies. Herdr plays the sounds itself.
 
   sounds.py check <file>
   sounds.py copy <file> <sounds folder> <blocked|done>
+  sounds.py discard <sounds folder> <name>...
   sounds.py exists <path>...
   sounds.py prune <sounds folder> <keep name>...
 
@@ -13,6 +14,7 @@ import json, os, re, sys
 sys.dont_write_bytecode = True
 
 MAX_BYTES = 5 * 1024 * 1024
+MIN_FRAMES = 2  # the start frame and a following one: enough to know it is a playable MP3
 PREFIX = {"blocked": "needs-you", "done": "done"}
 OWN_NAME = re.compile(r"^meoworc-(?:needs-you|done)-[0-9a-f]{8}\.mp3$")
 
@@ -46,13 +48,15 @@ def frame_length(b, at):
     bitrate = _BITRATES[1 if version == 1 else 2][layer][bitrate_index]
     rate = _RATES[version][rate_index]
     pad = (b2 >> 1) & 1
-    factor = 12 if layer == 1 else (144 if version == 1 else (144 if layer == 2 else 72))
+    if layer == 1:  # Layer I: 32 samples a frame, each in a 4-byte slot; padding is a whole slot
+        return ((12 * bitrate * 1000) // rate + pad) * 4
+    factor = 144 if version == 1 or layer == 2 else 72  # Layer II: 144; Layer III: 144 on MPEG 1, 72 on MPEG 2/2.5
     return (factor * bitrate * 1000) // rate + pad
 
 
 def is_mp3(b):
-    """True when `b` starts with an ID3v2 tag or an MPEG frame and its frames run to the end (an ID3v1 TAG
-    block of 128 bytes at the end is allowed)."""
+    """True when `b` starts with an ID3v2 tag or an MPEG frame and at least two valid frames follow. What comes
+    after them is not checked (ID3v1, APEv2, zero padding or other trailing bytes are all fine)."""
     if len(b) < 4:
         return False
     i = 0
@@ -63,16 +67,12 @@ def is_mp3(b):
         i = 10 + size + (10 if (b[5] & 0x10) else 0)
         if i >= len(b):
             return False  # a tag alone is no sound
-    frames = 0
-    while i < len(b):
-        if i + 128 == len(b) and b[i:i + 3] == b"TAG":
-            return frames > 0
+    for _ in range(MIN_FRAMES):
         length = frame_length(b, i)
         if not length or i + length > len(b):
             return False
         i += length
-        frames += 1
-    return frames > 0
+    return True
 
 
 def read_head(path):
@@ -117,38 +117,71 @@ def copy(path, folder, role):
         return {"ok": False, "problem": problem}
     name = f"meoworc-{PREFIX[role]}-{short_hash(data)}.mp3"
     dest = os.path.join(folder, name)
+    if os.path.exists(dest) or os.path.islink(dest):
+        # Same name means the same bytes were copied before: it existed before this Save, so keep it as it is.
+        if os.path.islink(dest) or not os.path.isfile(dest):
+            return {"ok": False, "problem": "copy_failed"}
+        return {"ok": True, "file": name, "existed": True}
+    temp = os.path.join(folder, f".{name}.{os.getpid()}.part")
     try:
         os.makedirs(folder, exist_ok=True)
-        temp = dest + ".part"
         with open(temp, "wb") as f:
             f.write(data)
         os.replace(temp, dest)
     except OSError:
+        return {"ok": False, "problem": "copy_failed"}
+    finally:
         try:
-            os.remove(dest + ".part")
+            if os.path.exists(temp):
+                os.remove(temp)
         except OSError:
             pass
-        return {"ok": False, "problem": "copy_failed"}
-    return {"ok": True, "file": name}
+    return {"ok": True, "file": name, "existed": False}
 
 
 def exists(paths):
     return [os.path.exists(p) for p in paths]
 
 
+def _own_file(folder, name):
+    """The full path when `name` is one of our own copies in `folder` (a regular file, not a symlink), else None."""
+    if not OWN_NAME.match(name):
+        return None
+    full = os.path.join(folder, name)
+    if os.path.islink(full) or not os.path.isfile(full):
+        return None
+    return full
+
+
+def discard(folder, names):
+    """Delete exactly the named copies of ours (fresh copies of a Save that did not finish). Nothing else."""
+    removed = []
+    for name in names:
+        full = _own_file(folder, name)
+        if not full:
+            continue
+        try:
+            os.remove(full)
+            removed.append(name)
+        except OSError:
+            pass
+    return {"ok": True, "removed": removed}
+
+
 def prune(folder, keep):
-    """Delete only our own meoworc-... copies in `folder` whose names are not in `keep`. Never anything else."""
-    kept = set(keep)
+    """Delete only our own meoworc-... copies in `folder` whose names are not in `keep` (compared without case,
+    for Windows). Never a symlink, a folder or anything that is not our own name."""
+    kept = {name.lower() for name in keep}
     removed = []
     try:
         names = sorted(os.listdir(folder))
     except OSError:
         names = []
     for name in names:
-        if name in kept or not OWN_NAME.match(name):
+        if name.lower() in kept:
             continue
-        full = os.path.join(folder, name)
-        if os.path.islink(full) or not os.path.isfile(full):
+        full = _own_file(folder, name)
+        if not full:
             continue
         try:
             os.remove(full)
@@ -169,6 +202,8 @@ def main(argv):
             return copy(argv[2], argv[3], argv[4])
         if command == "exists":
             return {"exists": exists(argv[2:])}
+        if command == "discard" and len(argv) >= 3:
+            return discard(argv[2], argv[3:])
         if command == "prune" and len(argv) >= 3:
             return prune(argv[2], argv[3:])
     except (OSError, ValueError):

@@ -38,5 +38,8 @@ test("names and paths for macOS, Linux and Windows (spaces, quotes, non-Latin)",
   assert.equal(resolveSound(home, "\\\\server\\share\\zap.mp3"), "\\\\server\\share\\zap.mp3");
   assert.equal(relativeToHome(home, `${home}/sounds/x.mp3`), "sounds/x.mp3");
   assert.equal(relativeToHome("C:/Users/Mia/App/", "C:\\Users\\Mia\\App\\sounds\\x.mp3"), "sounds/x.mp3");
+  assert.equal(relativeToHome("C:/Users/Mia/App", "c:\\users\\mia\\app\\SOUNDS\\X.MP3"), "SOUNDS/X.MP3", "Windows paths are compared without case, and the name keeps its case");
+  assert.equal(relativeToHome("C:/Users/Mia/App", "D:\\Users\\Mia\\App\\sounds\\x.mp3"), null, "another drive is outside");
+  assert.equal(relativeToHome(home, "/users/mia/.config/herdr-app/sounds/x.mp3"), null, "elsewhere paths are compared with case");
   assert.equal(relativeToHome(home, "/elsewhere/sounds/x.mp3"), null, "a file outside the app's folder is not ours");
 });

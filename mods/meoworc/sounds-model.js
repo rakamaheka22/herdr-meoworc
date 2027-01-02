@@ -36,9 +36,15 @@ export function resolveSound(appHome, saved) {
   return `${home}/${s.replace(/^\.?[\\/]+/, "")}`;
 }
 
-/** The path relative to the app's folder (`/`-separated), or null when it is outside it. */
+/** The path relative to the app's folder (`/`-separated), or null when it is outside it. Windows paths are
+ *  compared without case; elsewhere case counts. */
 export function relativeToHome(appHome, full) {
-  const home = String(appHome ?? "").replace(/[\\/]+$/, "").replaceAll("\\", "/");
+  const rawHome = String(appHome ?? "").replace(/[\\/]+$/, "");
+  const home = rawHome.replaceAll("\\", "/");
   const f = String(full ?? "").replaceAll("\\", "/");
-  return home && f.startsWith(`${home}/`) ? f.slice(home.length + 1) : null;
+  if (!home || f.length <= home.length || f[home.length] !== "/") return null;
+  const windows = /^[A-Za-z]:/.test(home) || rawHome.includes("\\");
+  const head = f.slice(0, home.length);
+  if (windows ? head.toLowerCase() !== home.toLowerCase() : head !== home) return null;
+  return f.slice(home.length + 1);
 }
