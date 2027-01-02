@@ -216,16 +216,17 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - The task is the terminal's title, which agents such as Claude Code keep up to date. The commit
   is the latest one in the agent's folder, whoever made it, read with `git log` every 15 seconds.
 - A terminal shows as plain until its program reports a status. Every terminal has an avatar: C.A.T has its own
-  picture and every worker gets one of the ten others, chosen from its terminal address, so a worker keeps the same
-  photo and ten workers opened together get ten different ones.
+  picture and every worker gets one of the worker photos — the original ten, or the ones you chose in Appearance —
+  chosen from its terminal address, so a worker keeps the same photo while the list stays the same and neighbours
+  get different ones while there are enough. With the original ten every worker keeps exactly its previous photo.
 - On the Board the keyboard belongs to the terminal card. To open a plain shell from there,
   click it in the sidebar; choosing it with a key has no effect until you are on Work.
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
   menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
 - **Appearance** opens the Appearance dialog (palette button beside the sun / moon, which stays the palette icon). It
-  has two parts, **Colours** and **Sounds**; Cancel and Save stay below them. The dialog takes the size its rows
-  need, follows the window and the zoom (never wider than the window less a margin), and its body scrolls when the
-  window is small.
+  has three parts, **Colours**, **Sounds** and **Worker photos**; Cancel and Save stay below them. The dialog takes
+  the size its rows need, follows the window and the zoom (never wider than the window less a margin), and its body
+  scrolls when the window is small.
   - **Colours:** Main replaces lime, Second replaces lavender and Links sets link buttons and badges (link badges,
     Setup's links and the dialog's example), with six swatches, a hex box and a live example (a button, a tag and a
     link) beside them; Back to the original colours, Cancel and Save. Links inside messages keep the original colour.
@@ -247,8 +248,24 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
     deleted. A file that is missing is said so in its row and Original is offered. Cancel and a second Save wait
     while a Save is under way. Uninstalling leaves the sounds in `<app home>/sounds/` and says where, since
     settings.json still names them.
-    Choosing and copying sounds uses `python3`, which Jira and Slack also need (Meoworc says so on Setup when it
-    is missing).
+    Choosing and copying sounds or worker photos uses `python3`, which Jira and Slack also need (Meoworc says so
+    on Setup when it is missing).
+  - **Worker photos:** the original ten and your own, in one row that scrolls sideways (`48` px round pictures), each
+    with **Remove photo N** (by click, or Tab and Enter or Space); the last photo stays and says why. The round **+**
+    opens the file picker for any number at once; **Back to the original photos** gives the ten of today. A photo
+    must be a JPG or PNG (by its content, not its ending), square, 128 to 1024 px, at most 500 KB; the size comes
+    from its header. A file that breaks the rule is refused with its name and the reason ("photo.png is 2048 x 2048
+    px; the most is 1024"), and the good files of the same choice are still taken; the same picture chosen twice is
+    one. A picture turned by its EXIF orientation, a CMYK JPEG, an animated PNG and a cut or damaged file are
+    refused, each with its reason. Your photos are copied to `<app home>/data/meoworc/avatars` as
+    `meoworc-avatar-<hash>.jpg|png` with EXIF, GPS, text and other metadata removed, so updates and moved files
+    break nothing; the shipped photos are never deleted and removing one only hides it. An own copy is deleted only
+    after a successful Save and only when the list no longer uses it; your own file is never touched. Nothing
+    changes before Save and Cancel changes nothing (copies chosen for the draft go). At least one photo stays and
+    at most 30. The dialog says workers may get another photo after a change; a worker keeps its photo while the
+    list stays the same, and a photo whose file is missing shows the worker's initials, never an empty circle. The
+    sidebar, Board, top bar, worker panel and Tasks follow at once after Save, without a restart. Uninstalling
+    removes the copies with the app's data folder (the shipped ten stay) and says so.
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
   folded state is kept across restarts. **New space** (beside **New worker**) starts a space the way Herdr's own New

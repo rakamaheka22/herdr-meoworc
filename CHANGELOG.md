@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Appearance: a third part, **Worker photos** — the original ten and your own photos in one row that scrolls sideways (round, 48 px), each with a **Remove photo N** button that also works with Enter and Space (the last photo stays, with the reason), a round **+** that opens the file picker for several at once, and **Back to the original photos** (the ten of today). The row says the rule in one line — "JPG or PNG, square, 128 to 1024 px, at most 500 KB." — and that workers may get a different photo after a change. Each file is checked by its content, not its ending: JPG or PNG by its magic bytes, the size from its header, square, 128 to 1024 px, at most 500 KB; a picture turned by its EXIF orientation, a CMYK JPEG, an animated PNG and a cut or damaged file are refused with the file's name and the reason in plain words ("photo.png is 2048 x 2048 px; the most is 1024"), and the good files of the same choice are still taken; the same picture is kept once. At least one photo stays and at most 30. Your photos are copied to `<app home>/data/meoworc/avatars` as `meoworc-avatar-<hash>.jpg|png` with EXIF, GPS, text and other metadata removed, so updates and moved files break nothing; removing a shipped photo only hides it (the shipped files are never deleted), and an own copy is deleted only after a successful Save and only when no longer used, never your own file. Nothing changes before Save; Cancel changes nothing and tidies copies made for the draft. Uninstalling removes the copies with the app's data folder (the shipped ten stay) and says so. With the original ten every worker keeps exactly its photo; with another list neighbours get different photos while there are enough, a worker keeps its photo while the list stays the same, and a photo whose file is missing shows the initials, never an empty circle. The sidebar, Board, top bar, worker panel and Tasks follow at once after Save, without a restart.
+
 ## [1.4.0] - 2027-01-02
 
 ### Added

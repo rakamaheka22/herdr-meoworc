@@ -493,6 +493,7 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     assert.ok(findById(dlgTree, "appearance-dialog") && findById(dlgTree, "example-button") && findById(dlgTree, "example-tag") && findById(dlgTree, "example-link"));
     assert.ok(findById(dlgTree, "sound-blocked") && findById(dlgTree, "sound-done") && findById(dlgTree, "sounds-note") && findById(dlgTree, "sounds-off"));
     assert.ok(findById(dlgTree, "sound-done-error") && findById(dlgTree, "sound-blocked-missing"));
+    assert.ok(findById(dlgTree, "avatars-section") && findById(dlgTree, "avatar-row") && findById(dlgTree, "avatars-add") && findById(dlgTree, "avatars-rule") && findById(dlgTree, "avatars-note") && findById(dlgTree, "avatars-original") && findById(dlgTree, "avatar-remove-0"), "the Worker photos part is drawn");
     const body = findById(dlgTree, "appearance-body");
     assert.ok(body && "overflow_y_scrollbar" in body.attrs && body.attrs.mode === "always", "the dialog body scrolls with a visible bar instead of cutting content");
     // In a narrow dialog the example moves under the colours; its colours still pass the same check.
@@ -500,6 +501,14 @@ test("Setup steps and the Appearance dialog contrast in light and dark, original
     const narrowTree = dlg.render(w.ctx.cx);
     problems.push(...audit(narrowTree, C.surface, `appearance narrow ${name}`, optsFor(name)));
     assert.ok(findById(narrowTree, "appearance-dialog") && findById(narrowTree, "example-link"));
+    // One photo left: the reason it has no remove button is drawn and reaches 4.5:1 too.
+    w.state.shared["meoworc.avatars"] = { photos: ["worker-3"] };
+    const one = new mods.appearance.Appearance(w.ctx.cx);
+    await w.ctx.settle();
+    const oneTree = one.render(w.ctx.cx);
+    problems.push(...audit(oneTree, C.surface, `appearance one photo ${name}`, optsFor(name)));
+    assert.ok(findById(oneTree, "avatars-keep-one") && !findById(oneTree, "avatar-remove-0"), "the last photo has no remove button, and says why");
+    delete w.state.shared["meoworc.avatars"];
   }
   setLook({ dark: false, colours: null });
   noBad(problems);

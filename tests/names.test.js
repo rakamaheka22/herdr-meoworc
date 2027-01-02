@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { faceOf, LEAD, LEAD_TITLE, PAGES, shownFrom, WORKER_PHOTOS } from "../mods/meoworc/names.js";
+import { faceFrom, faceOf, LEAD, LEAD_TITLE, ORIGINAL_PHOTOS, PAGES, shownFrom, WORKER_PHOTOS } from "../mods/meoworc/names.js";
 import { ownPage } from "../mods/meoworc/model.js";
 
 const mod = new URL("../mods/meoworc/", import.meta.url);
@@ -73,4 +73,32 @@ test("every avatar is a 192 px JPEG, 20 KB or less, with no metadata", () => {
     }
     assert.deepEqual(dims, [192, 192], `${name}: 192 x 192`);
   }
+});
+
+test("with another photo list: neighbours differ while there are enough, a worker keeps its photo for the same list, and the original ten keep today's choice", () => {
+  // The original ten: exactly the choice of 1.4.0 and before, for every address.
+  for (let i = 0; i < 90; i++) {
+    const a = `t${(i * 7 + 3).toString(36)}`;
+    assert.equal(faceFrom(a, ORIGINAL_PHOTOS, "t1"), faceOf(a, "t1"), a);
+  }
+  const list = ["worker-2", "meoworc-avatar-0123456789abcdef.jpg", "worker-9", "meoworc-avatar-fedcba9876543210.png"];
+  const picks = (a) => faceFrom(a, list, null);
+  for (let b = 0; b < 6; b++) {
+    const block = Array.from({ length: list.length }, (_x, i) => picks(`t${(200 + list.length * b + i).toString(36)}`));
+    assert.deepEqual([...block].sort(), [...list].sort(), `block ${b}: all ${list.length} photos, once each`);
+  }
+  assert.equal(picks("t2k"), picks("t2k"), "a worker keeps its photo while the list stays the same");
+  assert.ok(list.includes(picks("t2k")), "the photo comes from the list");
+  assert.equal(faceFrom("t2k", list.slice(), null), picks("t2k"), "a copy of the same list gives the same photo");
+  assert.equal(faceFrom("t1", list, "t1"), "cat", "C.A.T keeps cat.jpg");
+  assert.equal(faceFrom("studio/t2k", list, null), picks("t2k"), "the same address on another machine");
+  // Lists of other lengths: every aligned block gets all of them while there are enough; one photo: all get it.
+  for (const m of [1, 2, 3, 7, 10, 13]) {
+    const l = Array.from({ length: m }, (_x, i) => (i < 10 ? `worker-${i + 1}` : `meoworc-avatar-${String(i).padStart(16, "0")}.jpg`));
+    const block = Array.from({ length: m }, (_x, i) => faceFrom(`t${(m * 100 + i).toString(36)}`, l, null));
+    assert.equal(new Set(block).size, m, `a list of ${m}: ${m} neighbours get ${m} different photos`);
+    assert.ok(block.every((p) => l.includes(p)), "each photo is from the list");
+  }
+  assert.deepEqual(["t1", "t2", "t3", "t4"].map((a) => faceFrom(a, ["worker-4"], null)), ["worker-4", "worker-4", "worker-4", "worker-4"]);
+  assert.equal(faceFrom(null, list, null), null);
 });
