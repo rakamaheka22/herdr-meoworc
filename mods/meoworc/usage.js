@@ -1,7 +1,7 @@
 // The only file that runs usage.py, which counts what the coding agents recorded on this computer.
 import { agents, appHome, panes, readTextFile, terminals } from "herdr";
 import { crewRows } from "./crew.js";
-import { Feed } from "./feed.js";
+import { sharedFeed, SharedView } from "./shared-feed.js";
 import { harness } from "./harness.js";
 import { readPrices, usageProblem } from "./stats-model.js";
 import { runPython, slash } from "./platform.js";
@@ -22,8 +22,10 @@ async function load() {
   return { lists: failed ? {} : { usage: { data, models } }, problem: failed ?? problem };
 }
 
-/** The counted usage, loaded while `wanted()`: lists.usage = {data, models}. */
-export const usageFeed = (cx, wanted) => new Feed(cx, load, wanted);
+/** The counted usage, one shared feed for the sidebar, the Board, Statistics and the worker panel: loaded at
+ *  most once per 5 minutes (shared-feed's EVERY), never during `herdr-app check`, and never by a view whose
+ *  `wanted()` is false (the sidebar's is: some agent runs now). lists.usage = {data, models}. */
+export const usageFeed = (cx, { wanted = () => true, service = () => true } = {}) => new SharedView(cx, sharedFeed("usage", load), { wanted, service });
 
 const KEYS = { claude: "claude-code" }; // Herdr's names for programs, where they differ from ours
 

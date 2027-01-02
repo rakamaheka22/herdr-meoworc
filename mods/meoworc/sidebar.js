@@ -21,6 +21,8 @@ import { APPEARANCE_HEIGHT, APPEARANCE_SAFE_HEIGHT, APPEARANCE_WIDTH, APPEARANCE
 import { photoSignature, Redraws } from "./photos.js";
 import { icon, newWorker, page, pill, programIcon, progressMark, showPage, STATUS, statusBadge, stop, lined } from "./ui.js";
 import { SharedView, sharedFeed } from "./shared-feed.js";
+import { liveAgents, usageFeed } from "./usage.js";
+import { sessionTokens, sessionWords, tokens } from "./stats-model.js";
 
 const FACE = 48;
 const FOLDED = "meoworc.folded"; // space ids folded in the sidebar, kept across restarts
@@ -35,6 +37,9 @@ export class Sidebar {
     this.reviews = new SharedView(cx, sharedFeed("waiting", github(() => WAITING, readWaiting)));
     this.tickets = new SharedView(cx, sharedFeed("tickets", ticketNews), { service: () => jiraOn() });
     this.slack = new SharedView(cx, sharedFeed("slack", messages), { service: () => slackOn() });
+    // The one counted-usage feed the Board, Statistics and the worker panel share too. The sidebar is always
+    // visible, so it asks only while some agent runs (nothing to show otherwise; no Python run on an idle app).
+    this.usage = usageFeed(cx, { wanted: () => liveAgents().length > 0 });
     this.missingSince = {}; // folded spaces not in the list just now: a moment's absence keeps the fold
     this.photos = new Redraws(); // redraw briefly when the pictures shown change (start, new worker, unfolded space)
   }
@@ -104,7 +109,13 @@ export class Sidebar {
   /** Herdr's own New space (and cmd-n): just run("space.new"), with no folder picker of ours. */
   newSpace() { run("space.new"); }
 
-  row(r, summary, folded) {
+  /** The session's new tokens as a small bare number at the right of a row's line, or nothing when unknown. */
+  tokenNode(id, tok, quiet) {
+    const words = sessionWords(tok);
+    return h_flex().id(`tokens-${id}`).flex_none().text_size(10.5).text_color(quiet).tooltip(words).accessibility_label(words).child(tokens(tok.fresh));
+  }
+
+  row(r, summary, folded, tokensOf = () => null) {
     if (r.kind === "machine") {
       return div().px(12).pt(12).pb(2).text_size(11).text_color(C.chromeMuted).truncate().child(r.name);
     }
@@ -146,43 +157,59 @@ export class Sidebar {
     const tall = Boolean(r.task || meta);
     const status = STATUS[r.status]?.[0];
     const who = r.address ?? r.terminal, agent = Boolean(who); // a new worker has its picture before its program reports
+    const tok = tokensOf(who, r.machine); // null when unknown, zero, another machine, or no certain session
+    const words = tok ? sessionWords(tok) : null;
+    const second = Boolean(r.task || meta || far); // the row's second line: task, else the commit/time and progress line
+    const tokenEl = () => this.tokenNode(`${r.kind}-${r.id ?? r.address ?? r.terminal}`, tok, quiet);
     const line = (text) => div().pl(agent ? 0 : 25).text_size(11.5).text_color(quiet).truncate().child(text);
-    const text = (el) => el.when(Boolean(r.task), (el) => el.child(line(r.task ?? "")))
-      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0)).children(far ? [progressMark(far, !shown, shown ? C.chrome : null)] : [])));
+    // The number sits at the right of the second line (the task line when there is one, else the commit/time
+    // line, after its progress mark); a row with no second line puts it on its first line, so nothing grows or
+    // jumps when usage arrives later. The flexible texts keep min_w(0) and truncate; the number never shrinks.
+    const text = (el) => el
+      .when(Boolean(r.task), (el) => el.child(h_flex().gap(6).items_center().child(line(r.task ?? "").flex_1().min_w(0)).when(Boolean(tok), (e2) => e2.child(tokenEl()))))
+      .when(Boolean(meta || far), (el) => el.child(h_flex().gap(6).items_center().child(line(meta).flex_1().min_w(0))
+        .children(far ? [progressMark(far, !shown, shown ? C.chrome : null)] : [])
+        .when(Boolean(tok) && !r.task, (e2) => e2.child(tokenEl()))));
     return v_flex().id(`${r.kind}-${r.id ?? r.address}`).flex_none().min_h(34).ml((r.depth ?? 0) * 14).px(agent ? 8 : 12).py(tall || agent ? 8 : 0).gap(3).justify_center()
       .rounded(17).cursor_pointer()
       .when(shown, (el) => el.bg(C.onChrome)).when(!shown, (el) => el.hover((s) => s.bg(C.chromeRaised)))
-      .accessibility_label([r.name, status, far && `${far.percent}%`, r.task].filter(Boolean).join(", "))
-      .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`].filter(Boolean).join("\n"))
+      .accessibility_label([r.name, status, far && `${far.percent}%`, r.task, words].filter(Boolean).join(", "))
+      .tooltip([r.name, far && (far.percent === 100 ? "All steps done" : `${far.done} of ${far.total} steps done, it says`), r.task, commit && `${commit.id} ${commit.subject}`, words].filter(Boolean).join("\n"))
       .on_click(() => openWorker(r)).when(tab, (el) => el.on_mouse_down("right", menu("tab", { id: r.id, space: r.space })))
       .when(agent, (el) => el.child(h_flex().gap(8).items_center().text_size(13).text_color(ink).child(face(who, r, FACE, { name: r.name }))
         .child(text(v_flex().flex_1().min_w(0).gap(3)
-          .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name)).child(statusBadge(r.status, { dark: !shown })))))))
+          .child(h_flex().gap(4).items_center().child(div().flex_1().min_w(0).truncate().font_medium().child(r.name))
+            .when(Boolean(tok) && !second, (e2) => e2.child(tokenEl())).child(statusBadge(r.status, { dark: !shown })))))))
       .when(!agent, (el) => text(el.child(h_flex().gap(10).items_center().text_size(13).text_color(ink)
         .child(programIcon(r, 15, ink))
         .child(div().flex_1().min_w(0).truncate().child(r.name))
+        .when(Boolean(tok) && !second, (e2) => e2.child(tokenEl()))
         .child(statusBadge(r.status, { dark: !shown })))));
   }
 
   /** A line ends each worker but the last. The names of spaces and machines have none. */
-  list(rows, summary, folded) {
+  list(rows, summary, folded, tokensOf = () => null) {
     return rows.map((r, i) => (r.kind === "space" || r.kind === "machine" || i === rows.length - 1
-      ? this.row(r, summary, folded)
-      : lined([this.row(r, summary, folded), div()], C.chromeRaised)[0]));
+      ? this.row(r, summary, folded, tokensOf)
+      : lined([this.row(r, summary, folded, tokensOf), div()], C.chromeRaised)[0]));
   }
 
   /** The coordinator, above the pages. Its own row is left out of the workers below. */
-  lead(rows) {
+  lead(rows, tokensOf = () => null) {
     const agent = coordinator();
     const row = agent && rows.find((r) => r.address === agent.address);
     const on = page() === "work" && row?.active === true;
     const fg = on ? C.chrome : C.onChrome;
+    const quiet = on ? C.chromeLabel : (originalLook() ? C.chromeMuted : C.chromeIdle);
+    const tok = tokensOf(agent?.address, null), words = tok ? sessionWords(tok) : null;
     return h_flex().id("coordinator").flex_none().h(60).pl(8).pr(14).mb(2).gap(10).items_center().rounded_full().bg(on ? C.onChrome : C.chrome).text_color(fg)
       .text_size(13.5).font_medium().cursor_pointer().hover((s) => s.bg(on ? C.onChrome : C.chromeRaised))
-      .accessibility_label(LEAD).tooltip(row?.task ?? (agent ? LEAD : `Start ${LEAD}`))
+      .accessibility_label([LEAD, words].filter(Boolean).join(", ")).tooltip([row?.task ?? (agent ? LEAD : `Start ${LEAD}`), words].filter(Boolean).join("\n"))
       .on_mouse_down("left", stop).on_click(() => openCoordinator())
       .child(coordinatorPicture(FACE))
       .child(div().flex_1().min_w(0).truncate().child(LEAD))
+      // Its row has no second line, so the number sits on the same line, right of the name: no jump, no new line.
+      .when(Boolean(tok), (el) => el.child(this.tokenNode("coordinator", tok, quiet)))
       .child(statusBadge(agent?.status, { dark: !on }));
   }
 
@@ -229,6 +256,13 @@ export class Sidebar {
     applyLook(); // the palette reads dark_pages and the own colours now
     const dark = darkPages();
     const rows = crewRows();
+    const usage = this.usage.state.lists?.usage, live = usage && !checking() ? liveAgents() : null;
+    const cache = new Map(); // one session sum per address per render
+    const tokensOf = (address, machine) => {
+      if (!usage || !live || machine || !address) return null;
+      if (!cache.has(address)) cache.set(address, sessionTokens(usage.data, usage.models, address, live));
+      return cache.get(address);
+    };
     const shown = withoutLead(rows, coordinator()?.address);
     const summary = spaceCounts(shown);
     const folded = this.foldedNow();
@@ -256,10 +290,10 @@ export class Sidebar {
           .on_click((_e, cx) => this.toggleDark(cx)).child(icon(dark ? "sun" : "moon", 16, C.onChrome))))
       .when(Boolean(this.lookError), (el) => el.child(div().id("look-error").flex_none().px(14).pb(8).text_size(11).text_color(inkOnChrome(C.main)).child(this.lookError)))
       .child(v_flex().flex_none().px(4).gap(2)
-        .child(this.lead(rows))
+        .child(this.lead(rows, tokensOf))
         .children(PAGES.map(([id, label]) => this.menu(id, label, waiting[id]))))
       .child(v_flex().id("workers").flex_1().min_h(0).mt(8).mb(10).px(4).gap(2).overflow_y_scrollbar().mode("hover")
-        .on_mouse_down("left", stop).children(this.list(visible, summary, folded)))
+        .on_mouse_down("left", stop).children(this.list(visible, summary, folded, tokensOf)))
       .child(this.footer(count));
   }
 }

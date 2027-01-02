@@ -407,7 +407,7 @@ test("Statistics charts: text, icons and chart series contrast (series at least 
     const w = world({ setup: { jira: true, slack: true } });
     const page = new mods.stats.StatsPage(w.ctx.cx);
     page.size = { width: 1200, height: 900 };
-    page.feed.state = { lists: { usage }, asOf: { usage: NOW }, loading: false, problem: null };
+    page.feed.feed.state = { lists: { usage }, asOf: { usage: NOW }, loading: false, problem: null };
     page.feed.lookState = { tried: NOW, on: true };
     page.feed.version++;
     const tree = page.render(w.ctx.cx);
@@ -569,26 +569,59 @@ function sidebarWorld(extra = {}, dark = false, colours = null) {
   return w;
 }
 
-test("Sidebar: chosen row, progress, needs dot and the look error contrast in light and dark, original and own colours", async () => {
+test("Sidebar: chosen row, progress, needs dot, token numbers and the look error contrast in light and dark, original and own colours", async () => {
+  const prices = JSON.parse(readFileSync(join(modsDir, "prices.json"), "utf8"));
+  const { models } = readPrices(prices, null);
+  const usage = {
+    data: {
+      rows: [
+        { day: today(), agent: "claude-code", session: "s1", model: "claude-opus-5-6", long: false, fast: false, cwd: "/code/web", repo: "/code/web", replies: 1, input: 1_200_000, write5: 0, write1h: 0, cached: 30_000_000, output: 0, cost: null },
+        { day: today(), agent: "claude-code", session: "s2", model: "claude-opus-5-6", long: false, fast: false, cwd: "/code/web", repo: "/code/web", replies: 1, input: 820, write5: 0, write1h: 0, cached: 999, output: 0, cost: null },
+      ],
+      sessions: { "claude-code:s1": { title: "Fix login", parent: null }, "claude-code:s2": { title: "Tests", parent: null } },
+      skills: [], limits: [], tasks: { plans: {}, done: {}, cards: {} }, skipped: 0, agents: { "claude-code": "ok", codex: "ok", opencode: "ok" },
+    },
+    models,
+  };
   const problems = [];
-  for (const [name, dark, colours] of COMBOS) {
-    setLook({ dark, colours });
-    const w = sidebarWorld({}, dark, colours);
-    const side = new mods.sidebar.Sidebar(w.ctx.cx);
-    side.progress.known.set("term-1", { done: 1, total: 4, percent: 25 });
-    side.progress.known.set("term-2", { done: 2, total: 4, percent: 50 });
-    side.lookError = mods.look.LOOK_ERROR;
-    await w.ctx.tick();
-    const tree = side.render(w.ctx.cx);
-    problems.push(...audit(tree, C.chrome, `sidebar ${name}`, optsFor(name)), ...marks(tree, C.chrome, `sidebar ${name}`, optsFor(name)));
-    // The chosen (white) row, the progress marks, the needs dot and the error are all drawn.
-    assert.ok(findById(tree, "tab-t1")?.attrs?.bg === C.onChrome, `sidebar ${name}: the chosen row is drawn in white`);
-    assert.ok(findById(tree, "look-error"), `sidebar ${name}: the look error is drawn`);
-    assert.ok(findById(tree, "space-needs-s2"), `sidebar ${name}: the needs dot is drawn on the folded space`);
-    let fills = 0; walk(tree, (n) => { if (typeof n.attrs?.w === "string" && n.attrs.w.endsWith("%") && n.attrs?.bg) fills++; });
-    assert.ok(fills >= 2, `sidebar ${name}: the progress fills are drawn`);
+  try {
+    for (const [name, dark, colours] of COMBOS) {
+      setLook({ dark, colours });
+      // Tab t1 is the chosen (white) row; tab t2 is another worker's row, hovered (raised) by the audit below.
+      const agents = [agent("term-1", { pane: "p-t1" }), agent("term-2", { pane: "p-t2", tab: "t2", title: "Tests", status: "blocked" })];
+      const w = sidebarWorld({ agents }, dark, colours);
+      const side = new mods.sidebar.Sidebar(w.ctx.cx);
+      side.progress.known.set("term-1", { done: 1, total: 4, percent: 25 });
+      side.progress.known.set("term-2", { done: 2, total: 4, percent: 50 });
+      side.lookError = mods.look.LOOK_ERROR;
+      feed("usage", { lists: { usage } });
+      await w.ctx.tick();
+      const tree = side.render(w.ctx.cx);
+      problems.push(...audit(tree, C.chrome, `sidebar ${name}`, optsFor(name)), ...marks(tree, C.chrome, `sidebar ${name}`, optsFor(name)));
+      // The chosen (white) row, the progress marks, the needs dot and the error are all drawn.
+      assert.ok(findById(tree, "tab-t1")?.attrs?.bg === C.onChrome, `sidebar ${name}: the chosen row is drawn in white`);
+      assert.ok(findById(tree, "look-error"), `sidebar ${name}: the look error is drawn`);
+      assert.ok(findById(tree, "space-needs-s2"), `sidebar ${name}: the needs dot is drawn on the folded space`);
+      let fills = 0; walk(tree, (n) => { if (typeof n.attrs?.w === "string" && n.attrs.w.endsWith("%") && n.attrs?.bg) fills++; });
+      assert.ok(fills >= 2, `sidebar ${name}: the progress fills are drawn`);
+      // The token numbers are drawn: on the chosen row (white) and on the worker's row that hovers to raised.
+      const tok1 = findById(tree, "tokens-tab-t1"), tok2 = findById(tree, "tokens-tab-t2");
+      assert.equal(tok1?.text, "1.2M", `sidebar ${name}: the chosen row shows its tokens`);
+      assert.equal(tok2?.text, "820", `sidebar ${name}: the other worker's row shows its tokens`);
+      assert.ok(tok2?.attrs?.text_color, `sidebar ${name}: the number has its quiet ink`);
+      // C.A.T's row: the number on the chosen white chrome row too.
+      const w2 = sidebarWorld({}, dark, colours);
+      Object.assign(w2.state.shared["meoworc.harness"], { coordinator: "term-1" });
+      const side2 = new mods.sidebar.Sidebar(w2.ctx.cx);
+      await w2.ctx.tick();
+      const tree2 = side2.render(w2.ctx.cx);
+      problems.push(...audit(tree2, C.chrome, `sidebar lead ${name}`, optsFor(name)), ...marks(tree2, C.chrome, `sidebar lead ${name}`, optsFor(name)));
+      assert.equal(findById(tree2, "tokens-coordinator")?.text, "1.2M", `sidebar lead ${name}: C.A.T's row shows its tokens`);
+    }
+  } finally {
+    feed("usage", { lists: null });
+    setLook({ dark: false, colours: null });
   }
-  setLook({ dark: false, colours: null });
   noBad(problems);
 });
 
@@ -831,7 +864,7 @@ test("the three agent cards' dots keep the statistics charts' exact colours, wit
     const w = world({ setup: { jira: true, slack: true } });
     const page = new mods.stats.StatsPage(w.ctx.cx);
     page.size = { width: 1200, height: 900 };
-    page.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
+    page.feed.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
     page.feed.lookState = { tried: NOW, on: true };
     page.feed.version++;
     const tree = page.render(w.ctx.cx);
@@ -1051,7 +1084,7 @@ test("light pages with the original colours: the palette and every drawn colour 
   // Statistics and the three agent cards.
   { const w = world({ setup: { jira: true, slack: true } });
     const page = new mods.stats.StatsPage(w.ctx.cx); page.size = { width: 1200, height: 900 };
-    page.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
+    page.feed.feed.state = { lists: { usage: usageForThreeAgents(models) }, asOf: { usage: NOW }, loading: false, problem: null };
     page.feed.lookState = { tried: NOW, on: true }; page.feed.version++;
     collect(page.render(w.ctx.cx)); }
   // Worker panel with a message from you.

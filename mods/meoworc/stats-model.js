@@ -223,7 +223,7 @@ export function money(n) {
 }
 
 export function tokens(n) {
-  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
+  for (const [size, unit] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
     if (n < size * 0.9995) continue;
     const x = n / size;
     return `${unit !== "K" && x < 9.95 ? x.toFixed(1).replace(/\.0$/, "") : Math.round(x)}${unit}`;
@@ -293,15 +293,32 @@ export function sessionAt(d, address, live) {
   return key && found.filter(([, k]) => k === key).length === 1 ? key : null;
 }
 
-/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
-export function workerLine(d, models, address, live) {
+/** What the session in a terminal used, its helpers included, or null when it is not certain which it is.
+ *  One function for the sidebar's token number and the worker panel's line (and the Statistics page's
+ *  per-session fresh, the same quantity). */
+export function sessionUsage(d, models, address, live) {
   const key = sessionAt(d, address, live);
   if (!key) return null;
   const sum = new Sum();
   for (const r of d.rows) if (rootOf(`${r.agent}:${r.session}`, d.sessions) === key) sum.add(r, cost(r, models));
-  const s = sum.read();
-  return s.fresh + s.cached > 0 ? workerWords(s) : null;
+  return sum.read();
 }
+
+/** What the session in a terminal used, its helpers included, or null when it is not certain which it is. */
+export function workerLine(d, models, address, live) {
+  const s = sessionUsage(d, models, address, live);
+  return s && s.fresh + s.cached > 0 ? workerWords(s) : null;
+}
+
+/** The sidebar's number: the session's new tokens (`fresh`), its helpers included; null when it is not certain
+ *  which session it is or nothing new was used (then the sidebar shows nothing). */
+export function sessionTokens(d, models, address, live) {
+  const s = sessionUsage(d, models, address, live);
+  return s && s.fresh > 0 ? { fresh: s.fresh, cached: s.cached } : null;
+}
+
+/** The same numbers in words, for the tooltip and the screen reader. */
+export const sessionWords = (s) => `${tokens(s.fresh)} new tokens, ${tokens(s.cached)} cached in this session`;
 
 /** What each agent cost on a day, as `summary` gives it. */
 export function dayTip(day, agents) {
