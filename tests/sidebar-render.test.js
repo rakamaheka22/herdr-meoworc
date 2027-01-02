@@ -382,6 +382,7 @@ test("the palette button opens the Colours dialog with three rows (Main, Second,
   let d = drawD();
   assert.equal(byId(d, "colours-title").text, "Colours");
   assert.match(text(d), /Main \(lime\)/); assert.match(text(d), /Second \(lavender\)/); assert.match(text(d), /Links/);
+  assert.equal(byId(d, "link-note")?.text, "For link buttons and badges. Links inside messages keep the original colour.", "the Links row says where the own link colour is used");
   for (const [row, swatches] of [["main", ["#D4EE5B", "#FFB020", "#FF6B6B", "#4FD1C5", "#60A5FA", "#F472B6"]], ["second", ["#B9B3F8", "#A78BFA", "#38BDF8", "#34D399", "#FB923C", "#F472B6"]], ["link", ["#6B4FD8", "#3B82F6", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899"]]]) {
     for (const hex of swatches) assert.ok(byId(d, `${row}-swatch-${hex}`), `${row} swatch ${hex}`);
   }
@@ -428,7 +429,8 @@ test("the palette button opens the Colours dialog with three rows (Main, Second,
   byId(drawD(), "colours-save").handlers.click({}, w.ctx.cx);
   assert.deepEqual(w.state.shared["meoworc.colours"], { main: "#FF0000", second: null, link: "#ABC123" });
   assert.equal(C.main, "#FF0000"); assert.equal(C.second, ORIGINAL.second);
-  assert.equal(C.linkBack, linkColours("#ABC123").back, "the link background follows the saved link");
+  assert.equal(C.linkWash, linkColours("#ABC123").back, "the badge background follows the saved link");
+  assert.equal(C.linkBack, "#ECE9FD", "the prose highlight stays the original with an own link");
   assert.equal(C.link, linkColours("#ABC123").ink, "the link ink is the saved colour adjusted to read");
 
   // Old saved colours without a link stay valid: the link is the original (or its dark-page original).
@@ -443,7 +445,8 @@ test("the palette button opens the Colours dialog with three rows (Main, Second,
   assert.equal(w2.state.shared["meoworc.colours"].main, "#00AA55");
   // A link set in dark pages uses the dark original and the dark derived background.
   setLook({ dark: true, colours: null });
-  assert.equal(C.link, "#C9C4FF"); assert.equal(C.linkBack, "#2E2B45", "original dark link keeps 1.1.1's colours");
+  assert.equal(C.link, "#C9C4FF"); assert.equal(C.linkWash, "#2E2B45", "original dark link keeps 1.1.1's colours");
+  assert.equal(C.linkBack, "#2E2B45");
   dialog.hex.link.set_value("#FFD400"); for (const cb of dialog.hex.link.listeners.change) cb({}, w.ctx.cx);
   d = drawD();
   assert.ok(contrast(byId(d, "example-link").attrs.text_color, byId(d, "example-link").attrs.bg) >= 4.5, "the example link reads in dark pages with an own colour");

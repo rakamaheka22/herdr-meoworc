@@ -53,6 +53,7 @@ export function __el(tag) {
       if (p === "on_click") return (fn) => { t.handlers.click = fn; return api; };
       if (p === "on_mouse_down") return (btn, fn) => { t.handlers.mouseDown = fn; return api; };
       if (p === "on_key_down") return (fn) => { t.handlers.keyDown = fn; return api; };
+      if (p === "highlight_range") return (from, to, colour) => { (t.attrs.highlights ??= []).push([from, to, colour]); return api; };
       if (p === "accessibility_label") return (v) => { t.labels.push(v); return api; };
       if (p === "bg") return (v) => { t.attrs.bg = v; return api; };
       if (p === "text_color") return (v) => { t.attrs.text_color = v; return api; };
@@ -858,35 +859,92 @@ test("the three agent cards' dots keep the statistics charts' exact colours, wit
   setLook({ dark: false, colours: null });
 });
 
-test("Links: link badges, links in Markdown and the Colours example use the own link colour and its background, in every combination", () => {
+test("Links: the own link colour is on badges, Setup's links and the Colours example; links in prose keep the original highlight, in every combination", () => {
   const problems = [];
   for (const [name, dark, colours] of COMBOS) {
     setLook({ dark, colours });
+    const w = world({});
+    const setup = new mods.setup.Setup(w.ctx.cx);
     const linkCard = v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
       .child(mods.ui.linkBadge("https://github.com/me/web/pull/1", 12.5))
-      .child(mods.ui.prose("links-a", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) and <https://github.com/me/web> and https://github.com/me/web/pull/2.", 500))
-      .child(mods.ui.prose("links-b", "**Bold** with [a link](https://github.com/x) and `code` here.", 500));
+      .child(mods.split.link("own-link", "https://github.com/me/web/pull/1"))
+      .child(setup.link("setup-own-link", "Where Atlassian makes API tokens", "https://id.atlassian.com/manage-profile/security/api-tokens"));
     problems.push(...audit(linkCard, C.surface, `links ${name}`, optsFor(name)));
-    const softCard = v_flex().bg(C.soft).p(12).gap(8).text_color(C.ink)
-      .child(mods.ui.prose("links-c", "A [link on soft](https://github.com/x) sits here.", 500));
-    problems.push(...audit(softCard, C.soft, `links soft ${name}`, optsFor(name)));
-    let links = 0; walk(linkCard, (n) => {
-      if (typeof n.elId === "string" && n.elId.includes("-a") && n.handlers?.click && n.attrs?.bg) {
-        links++;
-        assert.equal(n.attrs.text_color, C.link, `links ${name}: markdown link ink is the link colour`);
-        assert.equal(n.attrs.bg, C.linkBack, `links ${name}: markdown link background is derived from it`);
-      }
-    });
-    assert.ok(links >= 2, `links ${name}: markdown links are drawn`);
+    // Badges take the own link ink and the wash derived from it.
+    let badges = 0; walk(linkCard, (n) => { if (n.attrs?.bg === C.linkWash && n.attrs?.text_color === C.link) badges++; });
+    assert.ok(badges >= 2, `links ${name}: linkBadge and split link take the own link ink and its wash`);
+    const setupText = findById(linkCard, "setup-own-link")?.kids?.[0];
+    assert.equal(setupText?.attrs?.text_color, C.link, `links ${name}: Setup's link takes the own link ink`);
+    // Links in prose stay Herdr's own TextView, selectable, with the original highlight behind the layout's accent.
+    const card = v_flex().bg(C.surface).p(12).gap(8).text_color(C.ink)
+      .child(mods.ui.prose("links-a", "See [the guide](https://github.com/rakamaheka22/herdr-meoworc) and <https://github.com/me/web> and https://github.com/me/web/pull/2.", 500));
+    problems.push(...audit(card, C.surface, `links prose ${name}`, optsFor(name)));
+    const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+    assert.equal(views.length, 1, `links ${name}: prose is one TextView`);
+    assert.ok((views[0].attrs.highlights ?? []).length >= 2, `links ${name}: the addresses() highlight is drawn`);
+    for (const [, , colour] of views[0].attrs.highlights) {
+      assert.equal(colour, C.linkBack, `links ${name}: the prose highlight stays the original`);
+      assert.equal(colour, dark ? "#2E2B45" : "#ECE9FD");
+    }
+    let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a") && n.handlers?.click) ours++; });
+    assert.equal(ours, 0, `links ${name}: no link is drawn by our own prose parser`);
     const dlgCx = world({}).ctx.cx;
     const dlg = new mods.colours.Colours(dlgCx);
     dlg.hex.link.set_value(colours?.link ?? (dark ? "#C9C4FF" : "#6B4FD8"));
     for (const cb of dlg.hex.link.listeners.change ?? []) cb({}, dlgCx);
     const ex = findById(dlg.render(dlgCx), "example-link");
-    assert.equal(ex.attrs.text_color, C.link); assert.equal(ex.attrs.bg, C.linkBack);
+    assert.equal(ex.attrs.text_color, C.link); assert.equal(ex.attrs.bg, C.linkWash);
   }
   setLook({ dark: false, colours: null });
   noBad(problems);
+});
+
+test("Prose is Herdr's TextView for every text, with and without an own link colour: the probes reach it unchanged", () => {
+  // `shown` is what 1.2.0's own Markdown preparation hands TextView: bare URLs become autolinks, nothing else changes.
+  const probes = [
+    { text: "Set XDG_CONFIG_HOME and HERDR_APP_HOME before starting" },
+    { text: "Rename file_name_here and snake_case_name; keep a__b__c as it is" },
+    { text: "See www.example.com and mail mia@example.com or <mailto:mia@example.com>" },
+    { text: "A reference [the guide][ref] and [ref]: https://example.com", shown: "A reference [the guide][ref] and [ref]: <https://example.com>" },
+    { text: "Plain https://github.com/me/web/pull/1 and <https://github.com/me/web> and [a link](https://github.com/x) stay Markdown", shown: "Plain <https://github.com/me/web/pull/1> and <https://github.com/me/web> and a link (<https://github.com/x>) stay Markdown" },
+    { text: "Maths 2*3*4 and globs *.js and `code_name __x__` stay as written" },
+  ];
+  for (const colours of [null, { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" }]) {
+    for (const dark of [false, true]) {
+      setLook({ dark, colours });
+      for (const { text, shown = text } of probes) {
+        const card = v_flex().bg(C.surface).text_color(C.ink).child(mods.ui.prose("probe", text, 500));
+        const views = []; walk(card, (n) => { if (n.tag === "textview") views.push(n); });
+        assert.equal(views.length, 1, `one TextView for: ${text}`);
+        const tv = views[0];
+        assert.equal(tv.text, shown, `the text reaches TextView unchanged: ${text}`);
+        const expected = mods.cardsModel.addresses(shown).map(([from, to]) => [from, to, dark ? "#2E2B45" : "#ECE9FD"]);
+        assert.deepEqual(tv.attrs.highlights ?? [], expected, `addresses() picks the highlights and the original light/dark highlight colour: ${text}`);
+        assert.equal(tv.attrs.selectable, true, "the text stays selectable");
+        let ours = 0; walk(card, (n) => { if (typeof n.elId === "string" && n.elId.includes("-a")) ours++; });
+        assert.equal(ours, 0, "nothing of ours is drawn for a link in prose");
+      }
+    }
+  }
+  setLook({ dark: false, colours: null });
+});
+
+test("A long address stays inside its badge: the badge's text truncates and the row shrinks around it", () => {
+  setLook({ dark: false, colours: { main: "#D4EE5B", second: "#B9B3F8", link: "#0EA5E9" } });
+  const longUrl = `https://github.com/rakamaheka22/herdr-meoworc/pull/123/files?diff=split&${"param=long".repeat(30)}`;
+  const row = h_flex().w(300).child(mods.split.link("long-link", longUrl));
+  const wrapper = findById(row, "long-link");
+  assert.ok(wrapper, "the link button is drawn");
+  assert.equal(wrapper.attrs.min_w, 0, "the button can shrink inside its row");
+  const badge = wrapper.kids.find((k) => k.attrs?.bg === C.linkWash);
+  assert.ok(badge, "the badge sits inside the button");
+  assert.equal(badge.attrs.min_w, 0);
+  assert.ok("max_w_full" in badge.attrs, "the badge never asks for more than the room it has");
+  const inner = badge.kids[0];
+  assert.equal(inner.attrs.min_w, 0);
+  assert.ok("truncate" in inner.attrs, "the address is cut with an ellipsis, not wrapped over the card");
+  assert.equal(inner.text, longUrl.replace(/^https:\/\//, ""));
+  setLook({ dark: false, colours: null });
 });
 
 // The 15 colours of 1.1.1 (palette.js at v1.1.1) and the two alpha forms it drew.

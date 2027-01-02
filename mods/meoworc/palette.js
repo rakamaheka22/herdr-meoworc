@@ -19,11 +19,12 @@ export function ownColours(saved) {
   return { main: ownColour(saved?.main, "main"), second: ownColour(saved?.second, "second"), link: ownColour(saved?.link, "link") };
 }
 
-let look = { dark: false, colours: { main: null, second: null } };
+let look = { dark: false, colours: { main: null, second: null }, link: null };
 
-/** Set when a top-level render starts (see look.js) and by the Colours dialog, so every read below is live. */
+/** Set when a top-level render starts (see look.js) and by the Colours dialog, so every read below is live.
+ *  The own link colour's ink and wash are worked out once for the look, not on every read. */
 export function setLook(next) {
-  look = { dark: next?.dark === true, colours: next?.colours && typeof next.colours === "object" ? next.colours : { main: null, second: null } };
+  look = { dark: next?.dark === true, colours: next?.colours && typeof next.colours === "object" ? next.colours : { main: null, second: null }, link: null };
 }
 
 /** Whether pages are dark now (set by setLook). */
@@ -144,6 +145,9 @@ export function linkColours(value) {
   return { ink: readableLink(raw, back), back };
 }
 
+/** The own link colour worked out once per look: its ink, for link buttons and badges, and its wash. */
+const linkNow = () => (look.link ??= linkColours(look.colours?.link));
+
 const LIGHT = {
   ink: "#1E1E1E", surface: "#FFFFFF", soft: "#F1F2F4", line: "#DADCE0", label: "#63666B",
   canvas: "#E8E9EB", column: "#D9DBDF", link: "#6B4FD8", linkBack: "#ECE9FD", primary: "#1E1E1E", primaryFg: "#FFFFFF", primaryHover: "#333336",
@@ -168,8 +172,11 @@ export const C = {
   get label() { return get("label"); },
   get canvas() { return get("canvas"); },
   get column() { return get("column"); },
-  get link() { return linkColours(look.colours?.link).ink; },
-  get linkBack() { return linkColours(look.colours?.link).back; },
+  // The own link colour is for links drawn as buttons or badges (and Setup's links). Links inside prose keep
+  // the original highlight, `linkBack`, exactly as 1.2.0 drew them behind the layout's accent.
+  get link() { return linkNow().ink; },
+  get linkWash() { return linkNow().back; },
+  get linkBack() { return get("linkBack"); },
   get primary() { return get("primary"); },
   get primaryFg() { return get("primaryFg"); },
   get primaryHover() { return get("primaryHover"); },

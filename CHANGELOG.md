@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Colours: a third own colour **Links** sets every link (link badges, links in text and Setup's links), with six swatches, a hex box, a link in the example, and Back to the original (`#6B4FD8` on light pages, `#C9C4FF` on dark pages). The link background is derived from it; where the link colour would read under 4.5:1 it is drawn lighter or darker keeping its hue, and what was typed is saved. Old saved colours without a link stay valid. The dialog scrolls its rows in a short window.
+- Colours: a third own colour **Links** for link buttons and badges (link badges, Setup's links and the example in the dialog), with six swatches, a hex box, a link in the example, and Back to the original (`#6B4FD8` on light pages, `#C9C4FF` on dark pages). The badge background is derived from it; where the link colour would read under 4.5:1 it is drawn lighter or darker keeping its hue, and what was typed is saved. Links inside messages keep the original colour (the layout's accent on the original highlight). Old saved colours without a link stay valid. The dialog scrolls its rows in a short window.
 
 ### Changed
 

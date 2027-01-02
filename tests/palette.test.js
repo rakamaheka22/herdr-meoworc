@@ -9,7 +9,7 @@ test("every text pair used in light and in dark has a contrast of at least 4.5:1
   const light = [
     [C.ink, C.surface], [C.ink, C.soft], [C.ink, C.canvas],
     [C.label, C.surface], [C.label, C.soft], [C.label, C.canvas],
-    [C.link, C.surface], [C.link, C.soft], [C.link, C.linkBack], [C.link, C.canvas],
+    [C.link, C.surface], [C.link, C.soft], [C.link, C.linkWash], [C.link, C.canvas],
     [C.primaryFg, C.primary], [C.primaryFg, C.primaryHover],
     [C.mainInk, C.main], [C.secondInk, C.second], [C.ink, C.column],
   ];
@@ -20,7 +20,7 @@ test("every text pair used in light and in dark has a contrast of at least 4.5:1
   const dark = [
     [C.ink, C.surface], [C.ink, C.soft], [C.ink, C.canvas], [C.ink, DARK_PAGE.canvas],
     [C.label, C.surface], [C.label, C.soft], [C.label, C.canvas], [C.label, DARK_PAGE.canvas],
-    [C.link, C.surface], [C.link, C.soft], [C.link, C.linkBack], [C.link, C.canvas], [C.link, DARK_PAGE.canvas],
+    [C.link, C.surface], [C.link, C.soft], [C.link, C.linkWash], [C.link, C.canvas], [C.link, DARK_PAGE.canvas],
     [C.primaryFg, C.primary], [C.primaryFg, C.primaryHover],
     [C.mainInk, C.main], [C.secondInk, C.second], [C.ink, C.column],
   ];
@@ -58,11 +58,19 @@ test("the own link colour: originals light and dark, a derived background, and i
   setLook({ dark: false, colours: null });
   assert.equal(C.link, "#6B4FD8", "the original light link is 1.1.1's purple");
   assert.equal(C.linkBack, "#ECE9FD", "the original light link background is 1.1.1's");
+  assert.equal(C.linkWash, "#ECE9FD", "with no own link the badge background is the original too");
   assert.equal(originalLink(), "#6B4FD8");
   setLook({ dark: true, colours: null });
   assert.equal(C.link, "#C9C4FF", "the original dark link is 1.1.1's lavender link");
   assert.equal(C.linkBack, "#2E2B45", "the original dark link background is 1.1.1's");
+  assert.equal(C.linkWash, "#2E2B45");
   assert.equal(originalLink(), "#C9C4FF");
+  // The highlight behind links in prose (`linkBack`) never takes the own link colour: it stays the original, light and dark.
+  setLook({ dark: false, colours: { main: ORIGINAL.main, second: ORIGINAL.second, link: "#0EA5E9" } });
+  assert.equal(C.linkBack, "#ECE9FD", "prose highlight stays the light original with an own link colour");
+  assert.notEqual(C.linkWash, C.linkBack, "the badge background follows the own link colour");
+  setLook({ dark: true, colours: { main: ORIGINAL.main, second: ORIGINAL.second, link: "#0EA5E9" } });
+  assert.equal(C.linkBack, "#2E2B45", "prose highlight stays the dark original with an own link colour");
   // Old saved colours without a link stay valid; invalid stored values fall back to the original of the mode.
   setLook({ dark: false, colours: { main: "#00AA55", second: null } });
   assert.equal(C.link, "#6B4FD8");
@@ -77,14 +85,15 @@ test("the own link colour: originals light and dark, a derived background, and i
     for (const dark of [false, true]) {
       setLook({ dark, colours: { main: ORIGINAL.main, second: ORIGINAL.second, link: own } });
       const { ink, back } = linkColours(own);
-      assert.equal(C.link, ink); assert.equal(C.linkBack, back);
-      for (const bg of [C.surface, C.soft, C.canvas, C.linkBack, dark ? DARK_PAGE.canvas : C.surface]) atLeast(C.link, bg, 4.5);
+      assert.equal(C.link, ink); assert.equal(C.linkWash, back);
+      for (const bg of [C.surface, C.soft, C.canvas, C.linkWash, dark ? DARK_PAGE.canvas : C.surface]) atLeast(C.link, bg, 4.5);
+      assert.equal(C.linkBack, dark ? "#2E2B45" : "#ECE9FD", "links in prose keep the original highlight");
       assert.equal(typeof back, "string");
       assert.match(back, /^#[0-9A-F]{6}$/);
       if (own.toLowerCase() !== "#ffffff" && own.toLowerCase() !== "#000000" && own.toLowerCase() !== "#f0f0f0" && own.toLowerCase() !== "#101010" && own.toLowerCase() !== "#808080") {
         const near = (a, b) => Math.min((a - b + 360) % 360, (b - a + 360) % 360) <= 3;
         assert.ok(near(hue(C.link), hue(own)), `hue kept for ${own} in ${dark ? "dark" : "light"} (${hue(C.link)} vs ${hue(own)})`);
-        assert.ok(near(hue(C.linkBack), hue(own)), `background hue kept for ${own} in ${dark ? "dark" : "light"} (${hue(C.linkBack)} vs ${hue(own)})`);
+        assert.ok(near(hue(C.linkWash), hue(own)), `background hue kept for ${own} in ${dark ? "dark" : "light"} (${hue(C.linkWash)} vs ${hue(own)})`);
       }
     }
   }

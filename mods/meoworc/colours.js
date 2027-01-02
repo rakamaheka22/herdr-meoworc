@@ -62,13 +62,14 @@ export class Colours {
       .when(on, (el) => el.border(2).border_color(C.ink));
   }
 
-  row(row, label, cx) {
+  row(row, label, cx, note = null) {
     const input = this.hex[row];
     return v_flex().flex_none().gap(6)
       .child(div().text_size(12).text_color(C.label).child(label))
       .child(h_flex().flex_none().gap(6).items_center()
         .children(SWATCHES[row].map((hex) => this.swatch(row, hex, cx)))
-        .child(Input.new(input).id(`${row}-hex`).h(34).flex_1().min_w(0).px(10).items_center().rounded(10).bg(C.soft).text_size(13).text_color(C.ink)));
+        .child(Input.new(input).id(`${row}-hex`).h(34).flex_1().min_w(0).px(10).items_center().rounded(10).bg(C.soft).text_size(13).text_color(C.ink)))
+      .when(Boolean(note), (el) => el.child(div().id(`${row}-note`).text_size(11.5).text_color(C.label).child(note)));
   }
 
   render(cx) {
@@ -80,7 +81,7 @@ export class Colours {
       .child(v_flex().id("colours-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
         .child(this.row("main", ROWS[0][1], cx))
         .child(this.row("second", ROWS[1][1], cx))
-        .child(this.row("link", ROWS[2][1], cx))
+        .child(this.row("link", ROWS[2][1], cx, "For link buttons and badges. Links inside messages keep the original colour."))
         .child(v_flex().id("colour-example").flex_none().gap(6).p(12).rounded(14).bg(C.soft)
           .child(div().text_size(11.5).text_color(C.label).child("Example"))
           .child(h_flex().flex_none().gap(10).items_center()

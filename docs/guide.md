@@ -44,7 +44,10 @@ What to expect:
 
 In the Inbox, Pull requests and Issues you choose from a list and read on the right; in a narrow window they take turns. Texts are shown as
 Markdown. HTML in them is turned into Markdown, and pictures become links, because loading one would tell its server that you looked. Only links to GitHub,
-your Jira site and Slack can be pressed. Links are purple on light purple; their colour is the layout's `accent`.
+your Jira site and Slack can be pressed. Links inside messages keep the colour they had in 1.2.0: the layout's
+`accent` (purple) on the original light purple highlight (`#ECE9FD`) on light pages, and on the original dark
+highlight (`#2E2B45`) in dark pages. An own **Links** colour does not reach them; it colours links drawn as buttons
+and badges: link badges (on pull requests, tickets and details), Setup's links and the example in the dialog.
 
 - **Below an item** is what was said before: the Slack thread, the newest 20 Jira comments, or what that worker reported in the last 7 days. It
   loads when you open the item.
@@ -207,10 +210,11 @@ The numbers come from what OpenCode, Codex and Claude Code record on this comput
 - **Dark pages** turns the pages dark with the sun / moon button right of the logo; the sidebar, terminals and Herdr's own
   menus keep their colours. The choice is kept in `settings.json` (`layouts.meoworc.dark_pages`); light is the default.
 - **Colours** opens the Colours dialog (palette button beside the sun / moon): Main replaces lime, Second replaces
-  lavender and Links sets every link (link badges, links in text and Setup's links), with six swatches, a hex box and a
-  live example (a button, a tag and a link); Back to the original colours, Cancel and Save. The link background is
-  derived from the link colour; where that colour would read under 4.5:1 it is drawn lighter or darker keeping its
-  hue, and what you typed is saved. Old saved colours without a link keep the original (`#6B4FD8` light, `#C9C4FF` dark).
+  lavender and Links sets link buttons and badges (link badges, Setup's links and the dialog's example), with six
+  swatches, a hex box and a live example (a button, a tag and a link); Back to the original colours, Cancel and Save.
+  Links inside messages keep the original colour. The badge background is derived from the link colour; where that
+  colour would read under 4.5:1 it is drawn lighter or darker keeping its hue, and what you typed is saved. Old saved
+  colours without a link keep the original (`#6B4FD8` light, `#C9C4FF` dark).
 - **Spaces** in the sidebar fold shut with their `-` button or by pressing their heading, and open again with `+`. A
   folded heading shows how many workers are in it, whether one needs you and whether one of them is open on Work. The
   folded state is kept across restarts. **New space** (beside **New worker**) starts a space the way Herdr's own New
