@@ -3,37 +3,59 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ageWords, aheadBehind, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, kindOf, lanes, parseDiff,
-  parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, refsFrom, reflogTime, repoNameFromRemote,
-  shortParent, wordSegments,
+  ageWords, aheadBehind, attachLabels, countWord, diffHeadline, diffNote, diffRows, fileRows, fileTotals, filterNote, kindOf,
+  lanes, parseDiff, parseForEachRef, parseHunkHeader, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime,
+  repoNameFromRemote, shortParent, wordSegments,
 } from "../mods/meoworc/git-model.js";
 
 const NUL = "\x00";
 const logRecord = (fields) => fields.join(NUL) + NUL; // the -z record ends in NUL too
 const commit = (hash, parents, extra = {}) => ({ hash, parents, ...extra });
 
-test("refsFrom: HEAD -> branch, tags, remotes and branches with slashes; origin/HEAD is skipped", () => {
-  assert.deepEqual(refsFrom("HEAD -> main"), [{ kind: "head", name: "main", head: true }, { kind: "branch", name: "main", head: true }]);
-  assert.deepEqual(refsFrom("HEAD"), [{ kind: "head", name: "HEAD", head: true }]);
-  assert.deepEqual(refsFrom("tag: v1.0").map((r) => [r.kind, r.name]), [["tag", "v1.0"]]);
-  assert.deepEqual(refsFrom("HEAD -> feat/git-panel, origin/feat/git-panel, origin/main, origin/HEAD", ["origin"]).map((r) => `${r.kind}:${r.name}`),
-    ["head:feat/git-panel", "branch:feat/git-panel", "remote:origin/feat/git-panel", "remote:origin/main"]);
-  assert.deepEqual(refsFrom("feat/git-panel", []).map((r) => r.kind), ["branch"], "a branch with a slash stays a branch when no remote is named");
-  assert.deepEqual(refsFrom("", ["origin"]), []);
-  assert.deepEqual(refsFrom("HEAD -> main, tag: v1, origin/main", ["origin"]).map((r) => `${r.kind}:${r.name}`),
-    ["head:main", "branch:main", "tag:v1", "remote:origin/main"]);
+const ref = (full, short, object, peeled = "", symref = "") => [full, short, object, peeled, symref].join(NUL) + "\n";
+
+test("labels come from for-each-ref with exact names: commas, a local origin/x, a tag, a remote HEAD skipped", () => {
+  const refs = parseForEachRef([
+    ref("refs/heads/main", "main", "c1"),
+    ref("refs/heads/feat/a,b", "feat/a,b", "c2"),
+    ref("refs/heads/origin/x", "origin/x", "c3"),
+    ref("refs/remotes/origin/main", "origin/main", "c1"),
+    ref("refs/remotes/origin/HEAD", "origin/HEAD", "c1", "", "refs/remotes/origin/main"),
+    ref("refs/remotes/origin/feat/a,b", "origin/feat/a,b", "c2"),
+    ref("refs/tags/v1,2", "v1,2", "tagobj", "c2"),
+    ref("refs/tags/light", "light", "c1"),
+  ].join(""));
+  assert.deepEqual(refs.map((r) => [r.full, r.short, r.object, r.peeled, r.symref]), [
+    ["refs/heads/main", "main", "c1", null, null],
+    ["refs/heads/feat/a,b", "feat/a,b", "c2", null, null],
+    ["refs/heads/origin/x", "origin/x", "c3", null, null],
+    ["refs/remotes/origin/main", "origin/main", "c1", null, null],
+    ["refs/remotes/origin/HEAD", "origin/HEAD", "c1", null, "refs/remotes/origin/main"],
+    ["refs/remotes/origin/feat/a,b", "origin/feat/a,b", "c2", null, null],
+    ["refs/tags/v1,2", "v1,2", "tagobj", "c2", null],
+    ["refs/tags/light", "light", "c1", null, null],
+  ]);
+  const commits = attachLabels([{ hash: "c1" }, { hash: "c2" }, { hash: "c3" }], refs, { headBranch: "main" });
+  assert.deepEqual(commits[0].labels.map((l) => `${l.kind}:${l.name}${l.head ? ":head" : ""}`), ["branch:main:head", "tag:light", "remote:origin/main"]);
+  assert.deepEqual(commits[1].labels.map((l) => `${l.kind}:${l.name}`), ["branch:feat/a,b", "tag:v1,2", "remote:origin/feat/a,b"], "a comma in a branch and a tag stays whole; an annotated tag points at its commit");
+  assert.deepEqual(commits[2].labels.map((l) => `${l.kind}:${l.name}`), ["branch:origin/x"], "a local branch named origin/x is a branch, not a remote");
+  // Detached HEAD: a HEAD label on the commit, from the caller's headOid.
+  const detached = attachLabels([{ hash: "c1" }], refs, { headBranch: null, headOid: "c1" });
+  assert.deepEqual(detached[0].labels.map((l) => `${l.kind}:${l.name}`), ["head:HEAD", "branch:main", "tag:light", "remote:origin/main"]);
+  assert.deepEqual(attachLabels([{ hash: "zz" }], refs).length, 1);
+  assert.deepEqual(attachLabels([{ hash: "c1" }], []), [{ hash: "c1", labels: [] }]);
 });
 
-test("parseLog: nine NUL-separated fields; tabs, separators and line breaks in messages stay whole", () => {
-  const one = logRecord(["a".repeat(40), "b".repeat(40) + " c".repeat(40), "Mia", "mia@example.com", "1700000000", "1700000001", "HEAD -> main, tag: v1", "first\tsubject \x1f x", "first\tsubject \x1f x\n\nbody line\n\n"]);
-  const two = logRecord(["d".repeat(40), "", "Ada", "ada@example.com", "1690000000", "1690000000", "", "root", "root\n"]);
-  const commits = parseLog(one + two, { remotes: ["origin"] });
+test("parseLog: eight NUL-separated fields; tabs, commas, separators and line breaks in messages stay whole", () => {
+  const one = logRecord(["a".repeat(40), "b".repeat(40) + " c".repeat(40), "Mia", "mia@example.com", "1700000000", "1700000001", "first\tsubject \x1f x", "first\tsubject \x1f x\n\nbody line\n\n"]);
+  const two = logRecord(["d".repeat(40), "", "Ada", "ada@example.com", "1690000000", "1690000000", "root", "root\n"]);
+  const commits = parseLog(one + two);
   assert.equal(commits.length, 2);
   assert.deepEqual([commits[0].short, commits[0].author, commits[0].authorTime, commits[0].time], ["aaaaaaa", "Mia", 1700000000000, 1700000001000]);
   assert.deepEqual(commits[0].parents.length, 41);
   assert.equal(commits[0].subject, "first\tsubject \x1f x", "subject keeps tabs and the unit separator");
   assert.equal(commits[0].message, "first\tsubject \x1f x\n\nbody line", "message keeps the body, trailing breaks trimmed");
-  assert.deepEqual(commits[0].labels.map((l) => `${l.kind}:${l.name}`), ["head:main", "branch:main", "tag:v1"]);
+  assert.deepEqual(commits[0].labels, [], "labels come from for-each-ref, not from the log text");
   assert.deepEqual(commits[1].parents, []);
   assert.equal(commits[1].message, "root");
   assert.deepEqual(parseLog(""), []);
@@ -263,6 +285,27 @@ test("wordSegments: whole words grow, shared text stays plain, different lines s
   // Paired alike lines do get marks.
   const w = parseDiff("diff --git a/f b/f\n@@ -1 +1 @@\n-let total = 10;\n+let total = 20;\n");
   assert.deepEqual(w.hunks[0].lines[1].words, [{ text: "let total = ", changed: false }, { text: "20", changed: true }, { text: ";", changed: false }]);
+});
+
+test("parseDiff: a cut diff is marked; filterNote says what a filtered file shows", () => {
+  const whole = parseDiff("diff --git a/f b/f\n@@ -1,2 +1,2 @@\n one\n-two\n+two!\n");
+  assert.equal(whole.cut, false);
+  // Cut in the middle of a hunk: the header asks for two old and two new lines, only one of each arrived.
+  const cut = parseDiff("diff --git a/f b/f\n@@ -1,2 +1,2 @@\n one\n-two\n");
+  assert.equal(cut.cut, true);
+  // Cut without its final newline after a closed hunk is still known as cut.
+  const noEnd = parseDiff("diff --git a/f b/f\n@@ -1,1 +1,1 @@\n-x\n+y");
+  assert.equal(noEnd.cut, true);
+  const cutEmpty = parseDiff("diff --git a/f b/f\n@@ -1,1 +1,1 @@\n-x\n");
+  assert.equal(cutEmpty.cut, true);
+  // A whole diff ending in a newline is fine; so is a binary one.
+  assert.equal(parseDiff("diff --git a/f b/f\n@@ -1 +1 @@\n-x\n+y\n").cut, false);
+  assert.equal(parseDiff("diff --git a/p b/p\nBinary files a/p and b/p differ\n").cut, false);
+  assert.equal(filterNote(null), null);
+  assert.match(filterNote("lfs"), /Git LFS filtered file/);
+  assert.match(filterNote("lfs"), /pointer text/);
+  assert.match(filterNote("lfs"), /does not run the filter/);
+  assert.match(filterNote("encrypt"), /encrypt filtered file/);
 });
 
 test("diffRows: hunk headers then lines, with a limit and how many are left", () => {

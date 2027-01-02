@@ -1,46 +1,87 @@
 // The only file that runs git. Reading only: the repository, its log, status, changed files and diffs.
 // Every call goes through exec with an argument list, on the space's own machine; --no-optional-locks,
-// core.fsmonitor=false, --no-ext-diff and --no-textconv keep reading from changing the repository or running
-// anything of it. A path is always after "--" and given as a literal pathspec, so a name is never read as an
-// option. Nothing here writes, fetches, switches or installs hooks.
+// core.fsmonitor=false, --no-pager, --no-ext-diff and --no-textconv keep reading from changing the repository or
+// running anything of it, and every configured filter driver is cleared (clean, smudge, process, required), so
+// a repository's own scripts (Git LFS's clean filter among them) never run. A path is always after "--" and
+// given as a literal pathspec, so a name is never read as an option. Nothing here writes, fetches, switches or
+// installs hooks.
 import { exec, readTextFile } from "herdr";
 import {
-  fileRows, parseDiff, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ, reflogTime, repoNameFromRemote,
+  attachLabels, fileRows, parseDiff, parseForEachRef, parseLog, parseNameStatusZ, parseNumstatZ, parseStatusZ,
+  reflogTime, repoNameFromRemote,
 } from "./git-model.js";
 
-const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false"];
+const GIT = ["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "log.showSignature=false"];
 export const NO_GIT = "Git is not installed here, or not in the PATH. Install git and try again.";
 export const NO_REPO = "No repository here. Open a terminal in a project folder, or make one with git init.";
 export const UNTRUSTED = "Git does not trust this folder's owner (dubious ownership). Ask your administrator about the folder's owner; Meoworc adds no exception.";
 export const TOO_OLD = "Git is too old for this panel. Update git and try again.";
 export const NO_FOLDER = "That folder is not there any more.";
+export const DIFF_CAP = 8 * 1024 * 1024; // Herdr's exec returns at most 8 MiB; a diff near it is a cut piece.
 
 const base = (p) => String(p).replaceAll("\\", "/").split("/").filter(Boolean).pop() ?? String(p);
 const slashPath = (p) => String(p ?? "").replaceAll("\\", "/");
 const trimEnd = (p) => slashPath(p).replace(/\/+$/, "");
 
-/** git's own words for a failure, with any sign-in in an address removed and kept short. */
+/** git's own words for a failure, kept short, with credentials gone: in an address everything from // up to the
+ *  last @ before the query is removed (even when the password holds a /), and the whole query and fragment
+ *  (where tokens such as access_token, token or X-Amz-Signature ride) are dropped. */
 export function safeDetail(text) {
-  return String(text ?? "").replace(/(\w+:\/\/)[^/@\s]+@/g, "$1…@").split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 8).join("\n").slice(0, 800);
+  const cleaned = String(text ?? "").replace(/\b([a-z][a-z0-9+.-]*):\/\/[^\s"'<>]+/gi, (url) => {
+    const m = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(url);
+    let rest = url.slice(m[1].length);
+    const cut = rest.search(/[?#]/);
+    if (cut >= 0) rest = rest.slice(0, cut);
+    const at = rest.lastIndexOf("@");
+    if (at >= 0) rest = rest.slice(at + 1);
+    return m[1] + rest;
+  });
+  return cleaned.split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(0, 8).join("\n").slice(0, 800);
 }
 
-/** One sentence for git's failure, and its kind. Pure, so Node can test the words. */
-export function classifyGitError(stderr, { on = null } = {}) {
+/** One sentence for git's failure, and its kind. Pure, so Node can test the words. English words are matched
+ *  where git says them; exit code 129 (usage) is an old git in any language; other languages get the general
+ *  sentence with git's own words under Details. */
+export function classifyGitError(stderr, { on = null, code = null } = {}) {
   const s = String(stderr ?? ""), detail = safeDetail(s);
   if (/not a git repository/i.test(s)) return { kind: "none", sentence: NO_REPO, detail };
   if (/dubious ownership|safe\.directory/i.test(s)) return { kind: "untrusted", sentence: UNTRUSTED, detail };
   if (/unknown option|unknown switch|usage: git|is not a git command/i.test(s)) {
     if (/no-optional-locks|no-pager|path-format|no-show-signature|no-ext-diff|no-textconv|no-index/i.test(s)) return { kind: "old", sentence: TOO_OLD, detail };
   }
+  if (code === 129) return { kind: "old", sentence: TOO_OLD, detail };
   if (/no such file or directory|no such folder|not a directory|cannot change to|chdir/i.test(s) && /folder|cwd|directory/i.test(s)) return { kind: "nofolder", sentence: NO_FOLDER, detail };
   if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(s)) return { kind: "machine", sentence: `The machine ${on} cannot be reached now.`, detail };
   return { kind: "git", sentence: "Git could not do that.", detail };
 }
 
-async function git(folder, args, { on = null, timeout = 15_000, allowDiff = false } = {}) {
+/** Clears every configured filter driver for this repository (local, global and system config), so a read never
+ *  runs a clean, smudge or process filter. Works on every git version and on SHA-1 and SHA-256 repositories. */
+async function filterArgs(folder, on) {
   let r;
   try {
-    r = await exec("git", [...GIT, ...args], { cwd: folder, timeout, on: on ?? undefined });
+    r = await exec("git", [...GIT, "config", "--name-only", "-z", "--get-regexp", "^filter\\."], { cwd: folder, on: on ?? undefined, timeout: 5000 });
+  } catch { return []; }
+  if (r.code !== 0 || !r.stdout) return [];
+  const drivers = new Set();
+  for (const key of r.stdout.split("\0")) {
+    const m = /^filter\.(.+)\.(?:clean|smudge|process|required)$/i.exec(key);
+    if (m) drivers.add(m[1]);
+  }
+  const out = [];
+  for (const name of drivers) {
+    out.push(
+      "-c", `filter.${name}.clean=`, "-c", `filter.${name}.smudge=`, "-c", `filter.${name}.process=`,
+      "-c", `filter.${name}.required=false`,
+    );
+  }
+  return out;
+}
+
+async function git(folder, args, { on = null, filters = [], timeout = 15_000, allowDiff = false } = {}) {
+  let r;
+  try {
+    r = await exec("git", [...GIT, ...filters, ...args], { cwd: folder, timeout, on: on ?? undefined });
   } catch (e) {
     const msg = e?.message ?? String(e);
     if (on && /unreachable|offline|not connected|cannot connect|no route|timed out/i.test(msg)) {
@@ -53,9 +94,15 @@ async function git(folder, args, { on = null, timeout = 15_000, allowDiff = fals
   }
   if (r.code === 0) return { ok: true, out: r.stdout };
   if (allowDiff && r.code === 1 && !(r.stderr && r.stderr.trim()) && (r.stdout ?? "").trim()) return { ok: true, out: r.stdout };
-  const c = classifyGitError(r.stderr, { on });
+  const c = classifyGitError(r.stderr, { on, code: r.code });
   if (c.kind === "git" && /ENOENT|not found/i.test(`${r.stderr ?? ""}`) && /^git:/m.test(`${r.stderr ?? ""}${r.stdout ?? ""}`)) return { ok: false, kind: "no-git", sentence: NO_GIT, detail: safeDetail(r.stderr) };
   return { ok: false, kind: c.kind, sentence: c.sentence, ...(c.detail ? { detail: c.detail } : {}) };
+}
+
+/** git for one folder, with the filter drivers cleared once for the whole operation. */
+async function folderGit(folder, on) {
+  const filters = await filterArgs(folder, on);
+  return (args, opts = {}) => git(folder, args, { on, filters, ...opts });
 }
 
 /** A path as a literal pathspec: git takes every character as it is, never as a pattern or an option. */
@@ -65,15 +112,16 @@ async function textThere(folder, name, on) {
   try { return (await readTextFile(`${trimEnd(folder)}/${name}`, { on: on ?? undefined })) !== null; } catch { return false; }
 }
 
-async function remotesOf(root, on) {
-  const r = await git(root, ["remote"], { on });
+async function remotesOf(g) {
+  const r = await g(["remote"]);
   return r.ok ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
 }
 
 /** A repository folder: its top level (or the git folder of a bare repository), name, branch, head, upstream,
  *  ahead/behind, the state of a merge or rebase, and when the remote was last fetched. */
 export async function probe(folder, { on = null } = {}) {
-  const first = await git(folder, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--is-bare-repository", "--is-inside-work-tree"], { on });
+  const g = await folderGit(folder, on);
+  const first = await g(["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--is-bare-repository", "--is-inside-work-tree"]);
   if (!first.ok) return { ok: false, kind: first.kind, sentence: first.sentence, detail: first.detail };
   const [gitDirRaw, commonDirRaw, bareRaw, insideRaw] = first.out.trim().split("\n");
   const bare = bareRaw === "true";
@@ -81,33 +129,33 @@ export async function probe(folder, { on = null } = {}) {
   const commonDir = trimEnd(commonDirRaw || gitDirRaw);
   let root = gitDir;
   if (!bare) {
-    const t = await git(folder, ["rev-parse", "--show-toplevel"], { on });
+    const t = await g(["rev-parse", "--show-toplevel"]);
     if (!t.ok) return { ok: false, kind: t.kind, sentence: t.sentence, detail: t.detail };
     root = t.out.trim();
   }
   let s, branch, oid, upstream = null, upstreamGone = false;
   if (bare) {
-    const b = await git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { on });
+    const b = await g(["rev-parse", "--abbrev-ref", "HEAD"]);
     branch = b.ok && b.out.trim() && b.out.trim() !== "HEAD" ? b.out.trim() : null;
-    const o = await git(root, ["rev-parse", "--verify", "-q", "HEAD"], { on });
+    const o = await g(["rev-parse", "--verify", "-q", "HEAD"]);
     oid = o.ok ? o.out.trim() || null : null;
     s = { branch, oid, ahead: 0, behind: 0, entries: [], staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
   } else {
-    const st = await status(root, { on });
+    const st = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: 20_000 });
     if (!st.ok) return { ok: false, kind: st.kind, sentence: st.sentence, detail: st.detail };
-    s = st.status;
+    s = parseStatusZ(st.out);
     branch = s.branch; oid = s.oid; upstream = s.upstream;
     if (upstream) {
-      const up = await git(root, ["rev-parse", "--verify", "-q", `refs/remotes/${upstream}`], { on });
+      const up = await g(["rev-parse", "--verify", "-q", `refs/remotes/${upstream}`]);
       upstreamGone = !up.ok;
     }
   }
-  const head = await git(root, ["rev-parse", "--short", "HEAD"], { on });
-  const remotes = await remotesOf(root, on);
+  const head = await g(["rev-parse", "--short", "HEAD"]);
+  const remotes = await remotesOf(g);
   const remote = remotes.includes("origin") ? "origin" : remotes[0] ?? null;
   let url = null;
   if (remote) {
-    const u = await git(root, ["config", "--get", `remote.${remote}.url`], { on });
+    const u = await g(["config", "--get", `remote.${remote}.url`]);
     url = u.ok ? u.out.trim() || null : null;
   }
   const repoName = repoNameFromRemote(url) ?? base(bare ? root.replace(/\.git$/i, "") : root);
@@ -115,11 +163,11 @@ export async function probe(folder, { on = null } = {}) {
   if (remote) {
     let ref = upstream && !upstreamGone ? `refs/remotes/${upstream}` : null;
     if (!ref) {
-      const refs = await git(root, ["for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(refname)", `refs/remotes/${remote}`], { on });
+      const refs = await g(["for-each-ref", "--count=1", "--sort=-committerdate", "--format=%(refname)", `refs/remotes/${remote}`]);
       ref = refs.ok ? refs.out.trim().split("\n")[0] || null : null;
     }
     if (ref) {
-      const rl = await git(root, ["reflog", "show", "--date=unix", "-n", "1", "--format=%gd", ref], { on });
+      const rl = await g(["reflog", "show", "--date=unix", "-n", "1", "--format=%gd", ref]);
       fetchAt = rl.ok ? reflogTime(rl.out) : null;
     }
   }
@@ -129,9 +177,11 @@ export async function probe(folder, { on = null } = {}) {
     cherryPick: await textThere(gitDir, "CHERRY_PICK_HEAD", on),
     revert: await textThere(gitDir, "REVERT_HEAD", on),
   };
+  // A linked worktree keeps `shallow` in the common git folder; a submodule or main repo has it in its own.
+  const shallow = (await textThere(commonDir, "shallow", on)) || (await textThere(gitDir, "shallow", on));
   return {
     ok: true, folder: root, gitDir, commonDir, worktree: !bare && trimEnd(commonDir) !== trimEnd(gitDir), bare,
-    shallow: await textThere(gitDir, "shallow", on), repoName, remote, remotes, url,
+    shallow, repoName, remote, remotes, url,
     branch, detached: !branch && Boolean(oid), headShort: head.ok ? head.out.trim() || null : null,
     empty: !oid, upstream, upstreamGone, ahead: s.ahead ?? 0, behind: s.behind ?? 0,
     staged: s.staged ?? 0, unstaged: s.unstaged ?? 0, untracked: s.untracked ?? 0, conflicted: s.conflicted ?? 0,
@@ -141,47 +191,60 @@ export async function probe(folder, { on = null } = {}) {
 
 /** The branch, upstream and changed paths of a work tree, from git status --porcelain=v2 --branch -z. */
 export async function status(folder, { on = null } = {}) {
-  const r = await git(folder, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { on, timeout: 20_000 });
+  const g = await folderGit(folder, on);
+  const r = await g(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z"], { timeout: 20_000 });
   if (!r.ok) return r;
   return { ok: true, status: parseStatusZ(r.out) };
 }
 
-/** A page of commits newest first, with parents, labels and the full message; `more` says another page exists. */
-export async function log(folder, { skip = 0, count = 40, on = null, remotes = [] } = {}) {
-  const r = await git(folder, ["log", "-z", "-n", String(count + 1), "--skip", String(skip), "--topo-order",
-    "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%D%x00%s%x00%B", "HEAD", "--"], { on, timeout: 20_000 });
+/** One page of commits newest first, with parents, exact labels from for-each-ref and the full message. */
+export async function log(folder, { skip = 0, count = 40, on = null } = {}) {
+  const g = await folderGit(folder, on);
+  const [r, refs, head] = await Promise.all([
+    g(["log", "-z", "-n", String(count + 1), "--skip", String(skip), "--date-order",
+      "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%B", "HEAD", "--"], { timeout: 20_000 }),
+    g(["for-each-ref", "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(*objectname)%00%(symref)", "refs/heads", "refs/remotes", "refs/tags"]),
+    g(["symbolic-ref", "-q", "--short", "HEAD"]),
+  ]);
   if (!r.ok) {
     if (r.kind === "git" && /unknown revision|ambiguous argument 'HEAD'|does not have any commits|bad revision/i.test(`${r.detail ?? ""}`)) return { ok: true, commits: [], more: false };
     return { ok: false, kind: r.kind, sentence: r.sentence, detail: r.detail };
   }
-  const all = parseLog(r.out, { remotes });
-  return { ok: true, commits: all.slice(0, count), more: all.length > count };
+  const all = parseLog(r.out);
+  const headBranch = head.ok ? head.out.trim() || null : null;
+  const labelled = attachLabels(all, refs.ok ? parseForEachRef(refs.out) : [], {
+    headBranch, headOid: skip === 0 && all.length ? all[0].hash : null,
+  });
+  return { ok: true, commits: labelled.slice(0, count), more: labelled.length > count };
 }
 
 /** How many commits the current branch has. 0 when there is none yet (or it cannot be read). */
 export async function commitCount(folder, { on = null } = {}) {
-  const r = await git(folder, ["rev-list", "--count", "HEAD", "--"], { on });
+  const g = await folderGit(folder, on);
+  const r = await g(["rev-list", "--count", "HEAD", "--"]);
   return r.ok ? Number(r.out.trim()) || 0 : 0;
 }
 
 /** How many local and remote branches and stashes there are (the tabs' counts). */
 export async function counts(folder, { on = null } = {}) {
+  const g = await folderGit(folder, on);
   const [refs, stash] = await Promise.all([
-    git(folder, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"], { on }),
-    git(folder, ["stash", "list", "--format=%H"], { on }),
+    g(["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"]),
+    g(["stash", "list", "--format=%H"]),
   ]);
-  const list = refs.ok ? refs.out.split("\n").map((s) => s.trim()).filter((s) => s && !s.endsWith("/HEAD")) : [];
+  const list = refs.ok ? refs.out.split("\n").map((s) => s.split("\0")).filter(([full, sym]) => full && !full.endsWith("/HEAD") && !sym) : [];
   return { branches: list.length, stashes: stash.ok ? stash.out.split("\n").filter((s) => s.trim()).length : 0 };
 }
 
 /** The changed files of one commit: kind, name, folder, added and removed lines. A merge commit is read
  *  against its first parent (`parents` comes from the log row), as its own diff. */
 export async function commitFiles(folder, hash, { parents = null, on = null } = {}) {
+  const g = await folderGit(folder, on);
   const range = parents && parents.length > 1 ? [parents[0], hash] : [hash];
   const shared = ["diff-tree", "-r", "-M", "-z", ...(range.length === 1 ? ["--root", "--no-commit-id"] : [])];
   const [names, nums] = await Promise.all([
-    git(folder, [...shared, "--name-status", ...range, "--"], { on }),
-    git(folder, [...shared, "--numstat", ...range, "--"], { on }),
+    g([...shared, "--name-status", ...range, "--"]),
+    g([...shared, "--numstat", ...range, "--"]),
   ]);
   if (!names.ok) return names;
   if (!nums.ok) return nums;
@@ -190,12 +253,13 @@ export async function commitFiles(folder, hash, { parents = null, on = null } = 
 
 /** The uncommitted changed files, as Staged and Not staged (untracked files count as Not staged, added). */
 export async function uncommittedFiles(folder, st, { on = null } = {}) {
+  const g = await folderGit(folder, on);
   const [sn, sm, un, um, others] = await Promise.all([
-    git(folder, ["diff", "--cached", "-M", "--name-status", "-z", "--"], { on }),
-    git(folder, ["diff", "--cached", "-M", "--numstat", "-z", "--"], { on }),
-    git(folder, ["diff", "-M", "--name-status", "-z", "--"], { on }),
-    git(folder, ["diff", "-M", "--numstat", "-z", "--"], { on }),
-    git(folder, ["ls-files", "--others", "--exclude-standard", "-z", "--"], { on }),
+    g(["diff", "--cached", "-M", "--name-status", "-z", "--"]),
+    g(["diff", "--cached", "-M", "--numstat", "-z", "--"]),
+    g(["diff", "-M", "--name-status", "-z", "--"]),
+    g(["diff", "-M", "--numstat", "-z", "--"]),
+    g(["ls-files", "--others", "--exclude-standard", "-z", "--"]),
   ]);
   if (!sn.ok) return sn;
   if (!un.ok) return un;
@@ -203,7 +267,7 @@ export async function uncommittedFiles(folder, st, { on = null } = {}) {
   const unstaged = fileRows(parseNameStatusZ(un.out), um.ok ? parseNumstatZ(um.out) : []);
   const allUntracked = others.ok ? others.out.split("\0").filter(Boolean) : [];
   const shownUntracked = allUntracked.slice(0, 40);
-  const stats = await Promise.all(shownUntracked.map((p) => noIndexNumstat(folder, p, on)));
+  const stats = await Promise.all(shownUntracked.map((p) => noIndexNumstat(g, p)));
   shownUntracked.forEach((p, i) => {
     const stat = stats[i];
     unstaged.push({
@@ -218,9 +282,9 @@ export async function uncommittedFiles(folder, st, { on = null } = {}) {
 const dirOf = (p) => { const s = String(p).replaceAll("\\", "/"), at = s.lastIndexOf("/"); return at > 0 ? s.slice(0, at) : ""; };
 
 const DEV_NULL = ["/dev/null", "NUL"];
-async function noIndexNumstat(folder, path, on) {
+async function noIndexNumstat(g, path) {
   for (const nil of DEV_NULL) {
-    const r = await git(folder, ["diff", "--no-index", "--numstat", "-z", "--", nil, path], { on, allowDiff: true, timeout: 10_000 }).catch(() => ({ ok: false }));
+    const r = await g(["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--", nil, path], { allowDiff: true, timeout: 10_000 }).catch(() => ({ ok: false }));
     if (r.ok && r.out) {
       const row = parseNumstatZ(r.out)[0];
       if (row) return row;
@@ -229,26 +293,41 @@ async function noIndexNumstat(folder, path, on) {
   return null;
 }
 
+/** The filter attribute of one path (for example `lfs`), or null when it has none. */
+async function fileFilter(g, path) {
+  const r = await g(["check-attr", "-z", "filter", "--", path]);
+  if (!r.ok || !r.out) return null;
+  const value = r.out.split("\0")[2];
+  if (!value || value === "unspecified" || value === "unset") return null;
+  return value === "set" ? "filter" : value;
+}
+
 /** One file's unified diff, parsed: a commit's file (a merge's against its first parent), a staged or unstaged
- *  file, or an untracked file. */
+ *  file, or an untracked file. `cut` marks a piece near Herdr's 8 MiB output cap or a hunk whose header counts
+ *  do not close; `filter` names a filter attribute (such as lfs) so the view can say what it shows. */
 export async function fileDiff(folder, target, { on = null } = {}) {
+  const g = await folderGit(folder, on);
   const names = [...new Set([target.origPath, target.path].filter(Boolean))];
-  let args, allowDiff = false;
+  let r;
   if (target.untracked) {
     for (const nil of DEV_NULL) {
-      const r = await git(folder, ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--unified=3", "--", nil, target.path], { on, timeout: 20_000, allowDiff: true });
-      if (r.ok) return { ok: true, text: r.out, diff: parseDiff(r.out) };
-      if (nil === DEV_NULL[DEV_NULL.length - 1]) return r;
+      r = await g(["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--unified=3", "--", nil, target.path], { timeout: 20_000, allowDiff: true });
+      if (r.ok) break;
     }
-    return { ok: false, kind: "git", sentence: "Git could not do that." };
-  }
-  if (target.commit) {
-    if (target.base) args = ["diff", target.base, target.commit, "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names.map(literal)];
-    else args = ["show", "--format=", "--no-ext-diff", "--no-textconv", "--unified=3", "-M", target.commit, "--", ...names.map(literal)];
+    if (!r?.ok) return r ?? { ok: false, kind: "git", sentence: "Git could not do that." };
   } else {
-    args = ["diff", ...(target.staged ? ["--cached"] : []), "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names.map(literal)];
+    let args;
+    if (target.commit) {
+      if (target.base) args = ["diff", target.base, target.commit, "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names.map(literal)];
+      else args = ["show", "--format=", "--no-ext-diff", "--no-textconv", "--unified=3", "-M", target.commit, "--", ...names.map(literal)];
+    } else {
+      args = ["diff", ...(target.staged ? ["--cached"] : []), "--no-ext-diff", "--no-textconv", "--unified=3", "-M", "--", ...names.map(literal)];
+    }
+    r = await g(args, { timeout: 20_000 });
+    if (!r.ok) return r;
   }
-  const r = await git(folder, args, { on, timeout: 20_000, allowDiff });
-  if (!r.ok) return r;
-  return { ok: true, text: r.out, diff: parseDiff(r.out) };
+  const parsed = parseDiff(r.out);
+  const cut = Boolean(parsed.cut) || (r.out?.length ?? 0) >= DIFF_CAP - 4096;
+  const filter = target.path ? await fileFilter(g, target.path) : null;
+  return { ok: true, text: r.out, diff: parsed, cut, filter };
 }

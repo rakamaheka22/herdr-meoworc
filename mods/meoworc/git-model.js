@@ -4,54 +4,64 @@
 
 const SEP = "\x00";
 
-/** A commit's decorations from `%D`: branch, remote and tag labels. `remotes` are the repository's remote names,
- *  so a branch with a slash in its name (feat/x) stays a branch and origin/x is a remote. */
-export function refsFrom(decoration, remotes = []) {
+/** Commits from `git log -z --format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%B`: eight NUL-separated
+ *  fields per commit. Commit texts may hold any other character (tabs, commas, \x1f, \x1e, line breaks).
+ *  Labels are not taken from `%D` (where a comma in a name breaks them); attachLabels() adds them from
+ *  git for-each-ref with the exact ref names. */
+export function parseLog(text) {
+  const tokens = String(text ?? "").split(SEP);
   const out = [];
-  const isRemote = (name) => remotes.some((r) => name === r || name.startsWith(`${r}/`));
-  const add = (name, extra = {}) => {
-    if (!name) return;
-    if (isRemote(name)) {
-      if (name.endsWith("/HEAD")) return; // the remote's own pointer: its branch label already says where it points
-      out.push({ kind: "remote", name, ...extra });
-    } else out.push({ kind: "branch", name, ...extra });
-  };
-  for (const raw of String(decoration ?? "").split(",")) {
-    const part = raw.trim();
-    if (!part) continue;
-    if (part.startsWith("HEAD -> ")) {
-      out.push({ kind: "head", name: part.slice(8).trim(), head: true });
-      add(part.slice(8).trim(), { head: true });
-    } else if (part === "HEAD") {
-      out.push({ kind: "head", name: "HEAD", head: true });
-    } else if (part.startsWith("tag: ")) {
-      out.push({ kind: "tag", name: part.slice(5).trim() });
-    } else if (part.includes(" -> ")) {
-      const [from, to] = part.split(" -> ").map((s) => s.trim());
-      if (from && !isRemote(from)) add(from);
-      if (to) add(to);
-    } else add(part);
+  for (let i = 0; i + 7 < tokens.length; i += 8) {
+    const hash = tokens[i];
+    if (!hash) continue;
+    const message = String(tokens[i + 7] ?? "").replace(/\s+$/, "");
+    out.push({
+      hash, short: hash.slice(0, 7), parents: tokens[i + 1] ? tokens[i + 1].split(" ").filter(Boolean) : [],
+      author: tokens[i + 2], email: tokens[i + 3], authorTime: Number(tokens[i + 4]) * 1000 || 0,
+      time: Number(tokens[i + 5]) * 1000 || 0, subject: tokens[i + 6], message, labels: [],
+    });
   }
   return out;
 }
 
-/** Commits from `git log -z --format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%D%x00%s%x00%B`: nine NUL-separated
- *  fields per commit. Commit texts may hold any other character (tabs, \x1f, \x1e, line breaks). */
-export function parseLog(text, { remotes = [] } = {}) {
-  const tokens = String(text ?? "").split(SEP);
+/** `git for-each-ref --format=%(refname)%00%(refname:short)%00%(objectname)%00%(*objectname)%00%(symref)`:
+ *  one ref per line, fields NUL-separated (ref names hold no newline or NUL). */
+export function parseForEachRef(text) {
   const out = [];
-  for (let i = 0; i + 8 < tokens.length; i += 9) {
-    const hash = tokens[i];
-    if (!hash) continue;
-    const message = String(tokens[i + 8] ?? "").replace(/\s+$/, "");
-    out.push({
-      hash, short: hash.slice(0, 7), parents: tokens[i + 1] ? tokens[i + 1].split(" ").filter(Boolean) : [],
-      author: tokens[i + 2], email: tokens[i + 3], authorTime: Number(tokens[i + 4]) * 1000 || 0,
-      time: Number(tokens[i + 5]) * 1000 || 0, labels: refsFrom(tokens[i + 6], remotes),
-      subject: tokens[i + 7], message,
-    });
+  for (const line of String(text ?? "").split("\n")) {
+    if (!line) continue;
+    const [full, short, object, peeled, symref] = line.split(SEP);
+    if (!full) continue;
+    out.push({ full, short: short ?? "", object: object ?? "", peeled: peeled || null, symref: symref || null });
   }
   return out;
+}
+
+/** Exact labels for commits from parsed refs: a local branch is always a branch (even named origin/x), a
+ *  remote-tracking ref is a remote (its <remote>/HEAD is skipped), a tag is a tag (annotated tags peeled to
+ *  their commit). The current branch is marked head, or a detached HEAD gets a HEAD label. */
+export function attachLabels(commits, refs, { headBranch = null, headOid = null } = {}) {
+  const map = new Map();
+  const add = (hash, label) => {
+    if (!hash) return;
+    const list = map.get(hash) ?? [];
+    list.push(label);
+    map.set(hash, list);
+  };
+  for (const r of refs) {
+    if (!r || r.symref || !r.object) continue;
+    if (r.full.startsWith("refs/heads/")) add(r.object, { kind: "branch", name: r.short, ...(headBranch && r.short === headBranch ? { head: true } : {}) });
+    else if (r.full.startsWith("refs/remotes/")) {
+      if (r.full.endsWith("/HEAD")) continue;
+      add(r.object, { kind: "remote", name: r.short });
+    } else if (r.full.startsWith("refs/tags/")) add(r.peeled || r.object, { kind: "tag", name: r.short });
+  }
+  const rank = (l) => (l.kind === "branch" && l.head ? 0 : l.kind === "branch" ? 1 : l.kind === "tag" ? 2 : 3);
+  return commits.map((c) => {
+    const list = [...(map.get(c.hash) ?? [])].sort((a, b) => rank(a) - rank(b));
+    if (headOid && c.hash === headOid && !headBranch) list.unshift({ kind: "head", name: "HEAD", head: true });
+    return { ...c, labels: list };
+  });
 }
 
 /** The lane graph for commits newest first. Slots stay put: a lane never shifts its number once it is open, so
@@ -220,7 +230,7 @@ export function parseHunkHeader(line) {
  *  the first hunk; inside a hunk every "+", "-", " " or "\\" line is content, even one that looks like a header. */
 export function parseDiff(text) {
   const lines = String(text ?? "").split("\n");
-  const out = { binary: false, modeOnly: false, newFile: false, deleted: false, renamed: false, copied: false, submodule: false, empty: false, oldMode: null, newMode: null, hunks: [], added: 0, removed: 0, index: null };
+  const out = { binary: false, modeOnly: false, newFile: false, deleted: false, renamed: false, copied: false, submodule: false, empty: false, cut: false, oldMode: null, newMode: null, hunks: [], added: 0, removed: 0, index: null };
   let hunk = null;
   for (const raw of lines) {
     const line = raw.replace(/\r$/, "");
@@ -249,16 +259,19 @@ export function parseDiff(text) {
     else if (line.startsWith("@@ ")) { const h = parseHunkHeader(line); if (h) { hunk = { ...h, lines: [] }; out.hunks.push(hunk); } }
   }
   for (const h of out.hunks) {
-    let oldNo = h.oldStart, newNo = h.newStart;
+    let oldNo = h.oldStart, newNo = h.newStart, seenOld = 0, seenNew = 0;
     for (const l of h.lines) {
-      if (l.kind === "ctx") { l.oldNo = oldNo++; l.newNo = newNo++; }
-      else if (l.kind === "add") { l.newNo = newNo++; }
-      else if (l.kind === "del") { l.oldNo = oldNo++; }
+      if (l.kind === "ctx") { l.oldNo = oldNo++; l.newNo = newNo++; seenOld++; seenNew++; }
+      else if (l.kind === "add") { l.newNo = newNo++; seenNew++; }
+      else if (l.kind === "del") { l.oldNo = oldNo++; seenOld++; }
       if (l.kind !== "mark" && /^[+-]?Subproject commit /.test(l.text)) out.submodule = true;
     }
+    // A hunk that ends before the counts in its header is a piece of a cut diff, never shown as the whole.
+    if (seenOld !== h.oldCount || seenNew !== h.newCount) out.cut = true;
     markWords(h.lines);
   }
-  out.empty = !out.hunks.length && !out.binary;
+  if (String(text ?? "").length && !String(text).endsWith("\n")) out.cut = true;
+  out.empty = !out.hunks.length && !out.binary && !out.cut;
   if (out.empty && out.oldMode && out.newMode && out.oldMode !== out.newMode) out.modeOnly = true;
   return out;
 }
@@ -323,6 +336,14 @@ export function diffHeadline(diff, file = {}) {
   if (diff.submodule) parts.push("A submodule");
   if (diff.binary) parts.push("A binary file");
   return parts.length ? parts.join(" · ") : null;
+}
+
+/** What a filtered file (such as Git LFS) shows in words: reading does not run the filter, so the panel shows
+ *  what git stores (for LFS, the small pointer text), never a broken or rewritten file without explanation. */
+export function filterNote(filter) {
+  if (!filter) return null;
+  const lfs = String(filter).toLowerCase() === "lfs";
+  return `A ${lfs ? "Git LFS" : filter} filtered file: the panel shows what git stores${lfs ? " (its small pointer text)" : ""} and does not run the filter.`;
 }
 
 /** What a file's diff says in words when it has no lines to show (or is binary or a submodule). Null when the

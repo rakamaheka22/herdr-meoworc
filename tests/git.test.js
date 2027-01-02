@@ -3,7 +3,7 @@
 // code runs against real repositories. No Herdr window is opened, nothing touches the person's repositories.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -24,21 +24,23 @@ pkg("herdr", `
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-export const __state = { missing: false, offline: new Set() };
+export const __state = { missing: false, offline: new Set(), cutDiff: 0 };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
   if (__state.missing) { reject(new Error("spawn " + command + " ENOENT")); return; }
   if (options.on && __state.offline.has(options.on)) { reject(new Error("machine " + options.on + " is unreachable")); return; }
   if (options.cwd && !existsSync(options.cwd)) { reject(new Error("no such folder: " + options.cwd)); return; }
   execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 30000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8", env: process.env }, (err, stdout, stderr) => {
     if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
-    resolve({ code: err ? (err.code ?? 1) : 0, stdout: stdout ?? "", stderr: stderr ?? "" });
+    let out = stdout ?? "";
+    if (__state.cutDiff && args.includes("--unified=3")) out = out.slice(0, __state.cutDiff);
+    resolve({ code: err ? (err.code ?? 1) : 0, stdout: out, stderr: stderr ?? "" });
   });
 });
 export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
 `);
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const {
-  classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
+  classifyGitError, commitCount, commitFiles, counts, fileDiff, log, probe, safeDetail, status, NO_FOLDER, NO_GIT, NO_REPO, TOO_OLD, UNTRUSTED,
   uncommittedFiles,
 } = await import(pathToFileURL(join(temp, "mods/meoworc/git.js")));
 
@@ -81,7 +83,18 @@ test("the words for git's failures: no repository, untrusted folder, too old, no
   assert.equal(classifyGitError("fatal: cannot change to '/gone': No such file or directory").sentence, NO_FOLDER);
   assert.equal(classifyGitError("ssh: connect to host: Connection timed out", { on: "build" }).sentence, "The machine build cannot be reached now.");
   assert.equal(classifyGitError("fatal: something else", { on: null }).kind, "git");
-  assert.equal(safeDetail("fatal: unable to access 'https://mia:secret-token@example.com/a.git'"), "fatal: unable to access 'https://…@example.com/a.git'");
+  // Another language: the general sentence with git's own words, and an old git by its usage exit code in any language.
+  assert.deepEqual(classifyGitError("fatal: pas un dépôt git", { code: 128 }), { kind: "git", sentence: "Git could not do that.", detail: "fatal: pas un dépôt git" });
+  assert.equal(classifyGitError("erreur: option inconnue", { code: 129 }).kind, "old");
+  assert.equal(classifyGitError("erreur: option inconnue", { code: 129 }).sentence, TOO_OLD);
+  // Credentials in addresses: up to the last @ before the path (even with a / in the password), and the whole query
+  // and fragment with their tokens removed.
+  assert.equal(safeDetail("fatal: unable to access 'https://mia:secret-token@example.com/a.git'"), "fatal: unable to access 'https://example.com/a.git'");
+  assert.equal(safeDetail("fatal: unable to access 'https://user:pa/ss@host/x.git'"), "fatal: unable to access 'https://host/x.git'");
+  assert.equal(safeDetail("fatal: repository 'https://host/x?access_token=SECRET' not found"), "fatal: repository 'https://host/x' not found");
+  assert.equal(safeDetail("fatal: 'https://host/r.git?token=SECRET'"), "fatal: 'https://host/r.git'");
+  assert.equal(safeDetail("fatal: 'https://host/r.git?X-Amz-Signature=SECRET&X-Amz-Credential=abc#frag'"), "fatal: 'https://host/r.git'");
+  assert.equal(safeDetail("ssh://git@host/path"), "ssh://host/path");
   assert.equal(safeDetail("one\n\n two \nthree"), "one\n two\nthree");
   // Real calls: a plain folder is no repository; a missing git, an unreachable machine and a missing folder each say so.
   const plain = mkdtempSync(join(root, "plain "));
@@ -135,11 +148,11 @@ test("a repository with a remote: name from the remote, branch, upstream, ahead/
   assert.equal(page.ok, true);
   assert.equal(page.commits.length, 2);
   assert.equal(page.commits[0].subject, "mine");
-  assert.deepEqual(page.commits[0].labels.map((l) => `${l.kind}:${l.name}`), ["head:main", "branch:main"]);
+  assert.deepEqual(page.commits[0].labels.map((l) => `${l.kind}:${l.name}${l.head ? ":head" : ""}`), ["branch:main:head"]);
   assert.equal(page.commits[1].subject, "first");
   // A remote branch label is a remote (from the repository's remote names), not a branch with a slash.
   git(mine, ["update-ref", "refs/remotes/origin/feat/x", page.commits[0].hash]);
-  const relabelled = await log(p.folder, { remotes: p.remotes });
+  const relabelled = await log(p.folder);
   assert.ok(relabelled.commits[0].labels.some((l) => l.kind === "remote" && l.name === "origin/feat/x"));
   git(mine, ["update-ref", "-d", "refs/remotes/origin/feat/x"]);
   assert.equal(page.more, false);
@@ -392,4 +405,189 @@ test("a submodule says so in words, and its pointer change is read through git s
   assert.equal(d.diff.submodule, true);
   assert.equal(d.diff.hunks.length, 1);
   assert.match(d.diff.hunks[0].lines[0].text, /^Subproject commit /);
+});
+
+
+test("labels with commas, a local branch named origin/x, and an annotated tag come from for-each-ref exactly", async () => {
+  const dir = newRepo("labels");
+  commit(dir, "a.txt", "a\n", "one");
+  git(dir, ["remote", "add", "origin", "https://example.com/x.git"]);
+  git(dir, ["branch", "feat/a,b"]);
+  git(dir, ["tag", "v1,2"]);
+  git(dir, ["tag", "-a", "v2,annotated", "-m", "release"]);
+  git(dir, ["branch", "origin/x"]);
+  git(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  git(dir, ["update-ref", "-d", "refs/remotes/origin/HEAD"]);
+  const page = await log(dir);
+  assert.equal(page.commits.length, 1);
+  const labels = page.commits[0].labels;
+  assert.deepEqual(labels.map((l) => `${l.kind}:${l.name}${l.head ? ":head" : ""}`).sort(), [
+    "branch:feat/a,b", "branch:main:head", "branch:origin/x", "remote:origin/main", "tag:v1,2", "tag:v2,annotated",
+  ]);
+  assert.ok(labels.every((l) => l.name !== "a" && l.name !== "b" && l.name !== "2"), "no phantom labels from commas");
+  // A local branch origin/x is a branch, never a remote.
+  assert.ok(labels.some((l) => l.kind === "branch" && l.name === "origin/x"));
+  assert.equal(labels.filter((l) => l.kind === "remote" && l.name === "origin/x").length, 0);
+  // And the counts ignore the symbolic remote HEAD; there is no remote HEAD here anyway.
+  assert.deepEqual(await counts(dir), { branches: 4, stashes: 0 });
+});
+
+test("reading runs none of the repository's scripts (filters, fsmonitor, diffs, textconv, hooks, pager, gpg) and leaves the index alone", async () => {
+  const dir = newRepo("markers");
+  const scripts = mkdtempSync(join(root, "markers "));
+  const marker = join(scripts, "RAN.txt");
+  const script = (name) => {
+    const path = join(scripts, `${name}.sh`);
+    writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' '${name}' >> '${marker.replaceAll("\\", "/")}'\ncat >/dev/null 2>&1 || true\n`);
+    if (!WIN) chmodSync(path, 0o755);
+    return path.replaceAll("\\", "/");
+  };
+  // Commits first, while no filter or hook is configured yet (so setting up runs nothing either).
+  commit(dir, [
+    [".gitattributes", "*.txt filter=loud\n*.weird diff=weird\n"],
+    ["a.txt", "one\ntwo\n"], ["b.weird", "weird one\n"], ["plain.txt", "keep\n"],
+  ], null, "base");
+  commit(dir, [["b.weird", "weird one\nweird two\n"]], null, "weird change");
+  // A commit with a fake gpgsig, made without gpg.
+  const raw = git(dir, ["cat-file", "commit", "HEAD"]).stdout;
+  const bodyAt = raw.indexOf("\n\n");
+  const signedRaw = raw.slice(0, bodyAt) + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \nfake\n -----END PGP SIGNATURE-----\n\n" + raw.slice(bodyAt + 2);
+  const signed = spawnSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: dir, encoding: "utf8", env, input: signedRaw }).stdout.trim();
+  git(dir, ["update-ref", "refs/heads/main", signed]);
+  // Pending work, prepared before the filter is configured.
+  writeFileSync(join(dir, "a.txt"), "one\nTWO\n");
+  git(dir, ["add", "--", "a.txt"]);
+  writeFileSync(join(dir, "b.weird"), "weird one\nweird two\nweird three\n");
+  writeFileSync(join(dir, "fresh.txt"), "fresh\n");
+  // Now the repository's own scripts and filters, every one of them a marker.
+  const loudClean = script("clean"), loudSmudge = script("smudge"), loudProcess = script("process");
+  const fsmon = script("fsmonitor"), ext = script("extdiff"), textconv = script("textconv"), attrCmd = script("attrcommand");
+  const pager = script("pager"), gpg = script("gpg");
+  git(dir, ["config", "filter.loud.clean", `sh '${loudClean}'`]);
+  git(dir, ["config", "filter.loud.smudge", `sh '${loudSmudge}'`]);
+  git(dir, ["config", "filter.loud.process", `sh '${loudProcess}'`]);
+  git(dir, ["config", "filter.loud.required", "true"]);
+  git(dir, ["config", "core.fsmonitor", fsmon]);
+  git(dir, ["config", "diff.external", `sh '${ext}'`]);
+  git(dir, ["config", "diff.weird.textconv", `sh '${textconv}'`]);
+  git(dir, ["config", "diff.weird.command", `sh '${attrCmd}'`]);
+  git(dir, ["config", "core.pager", `sh '${pager}'`]);
+  git(dir, ["config", "gpg.program", gpg]);
+  git(dir, ["config", "log.showSignature", "true"]);
+  for (const hook of ["pre-commit", "post-commit", "post-checkout", "pre-push", "reference-transaction"]) {
+    const hp = join(dir, ".git/hooks", hook);
+    writeFileSync(hp, `#!/bin/sh\nprintf '%s\\n' 'hook-${hook}' >> '${marker.replaceAll("\\", "/")}'\n`);
+    if (!WIN) chmodSync(hp, 0o755);
+  }
+  const index = join(dir, ".git/index");
+  const before = { mtime: statSync(index).mtimeMs, bytes: readFileSync(index) };
+  // Read everything the panel reads.
+  const p = await probe(dir);
+  assert.equal(p.ok, true, p.sentence);
+  const page = await log(dir);
+  assert.equal(page.commits[0].subject, "weird change");
+  assert.equal(await commitCount(dir), 2);
+  await counts(dir);
+  await status(dir);
+  const files = await uncommittedFiles(dir, null);
+  assert.equal(files.ok, true);
+  assert.ok(files.staged.some((f) => f.path === "a.txt"));
+  assert.ok(files.unstaged.some((f) => f.path === "b.weird"));
+  assert.ok(files.unstaged.some((f) => f.path === "fresh.txt" && f.untracked));
+  const stageDiff = await fileDiff(dir, { staged: true, path: "a.txt" });
+  assert.equal(stageDiff.ok, true);
+  assert.equal(stageDiff.filter, "loud");
+  assert.equal(stageDiff.diff.hunks[0].lines.find((l) => l.kind === "add").text, "TWO", "the stored text is shown, no filter runs");
+  const unstagedDiff = await fileDiff(dir, { path: "b.weird" });
+  assert.equal(unstagedDiff.ok, true);
+  assert.equal(unstagedDiff.filter, null, "a diff attribute is not a filter attribute");
+  assert.ok(unstagedDiff.diff.hunks[0].lines.some((l) => l.text.includes("weird three")));
+  const freshDiff = await fileDiff(dir, { untracked: true, path: "fresh.txt" });
+  assert.equal(freshDiff.ok, true);
+  const commitFilesRes = await commitFiles(dir, page.commits[0].hash, { parents: page.commits[0].parents });
+  assert.equal(commitFilesRes.ok, true);
+  const commitDiff = await fileDiff(dir, { commit: page.commits[0].hash, path: "b.weird" });
+  assert.equal(commitDiff.ok, true);
+  assert.equal(commitDiff.filter, null);
+  // None of the repository's scripts ran, and the index is untouched (same bytes and mtime, no lock).
+  assert.equal(existsSync(marker), false, `ran: ${existsSync(marker) ? readFileSync(marker, "utf8") : ""}`);
+  assert.equal(existsSync(join(dir, ".git/index.lock")), false);
+  assert.equal(statSync(index).mtimeMs, before.mtime);
+  assert.equal(Buffer.compare(readFileSync(index), before.bytes), 0);
+});
+
+test("a Git LFS-like filtered file: reading shows the pointer text and says so, and runs no filter", async () => {
+  const dir = newRepo("lfs");
+  const scripts = mkdtempSync(join(root, "lfsmark "));
+  const marker = join(scripts, "RAN.txt");
+  const writeScript = (name) => {
+    const p = join(scripts, `${name}.sh`);
+    writeFileSync(p, `#!/bin/sh\nprintf '%s\\n' '${name}' >> '${marker.replaceAll("\\", "/")}'\ncat >/dev/null 2>&1 || true\n`);
+    if (!WIN) chmodSync(p, 0o755);
+    return p.replaceAll("\\", "/");
+  };
+  commit(dir, [[".gitattributes", "*.bin filter=lfs\n"], ["big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:1111\nsize 3\n"]], null, "add lfs pointer");
+  const clean = writeScript("clean"), smudge = writeScript("smudge"), process = writeScript("process");
+  git(dir, ["config", "filter.lfs.clean", `sh '${clean}'`]);
+  git(dir, ["config", "filter.lfs.smudge", `sh '${smudge}'`]);
+  git(dir, ["config", "filter.lfs.process", `sh '${process}'`]);
+  git(dir, ["config", "filter.lfs.required", "true"]);
+  writeFileSync(join(dir, "big.bin"), "version https://git-lfs.github.com/spec/v1\noid sha256:2222\nsize 9\n");
+  const d = await fileDiff(dir, { path: "big.bin" });
+  assert.equal(d.ok, true);
+  assert.equal(d.filter, "lfs");
+  assert.equal(d.cut, false);
+  assert.match(d.diff.hunks[0].lines.find((l) => l.kind === "add").text, /oid sha256:2222/);
+  assert.equal(existsSync(marker), false);
+});
+
+test("an over-large or cut diff is marked cut, never returned as the whole", async () => {
+  const dir = newRepo("cutdiff");
+  commit(dir, "lines.txt", "one\ntwo\nthree\nfour\nfive\n", "base");
+  writeFileSync(join(dir, "lines.txt"), "one\nTWO\nthree\nfour\nfive\nsix\nseven\n");
+  herdr.__state.cutDiff = 120;
+  const d = await fileDiff(dir, { path: "lines.txt" });
+  herdr.__state.cutDiff = 0;
+  assert.equal(d.ok, true);
+  assert.equal(d.cut, true, "a cut diff is marked");
+});
+
+test("shallow in a worktree is read from the common git folder; SHA-256 repositories read the same", async () => {
+  const src = newRepo("shsrc");
+  commit(src, "a.txt", "one\n", "one");
+  commit(src, "a.txt", "two\n", "two");
+  const shallow = join(root, "shwt");
+  git(root, ["clone", "-q", "--depth=1", pathToFileURL(src).href, shallow]);
+  const wt = join(root, "shwt-wt");
+  git(shallow, ["worktree", "add", "-q", "-b", "wt", wt]);
+  const w = await probe(wt);
+  assert.equal(w.ok, true);
+  assert.equal(w.worktree, true);
+  assert.equal(w.shallow, true, "shallow lives in the common git folder");
+  // SHA-256 repository.
+  const sha = join(root, "sha256");
+  mkdirSync(sha, { recursive: true });
+  const init = git(sha, ["init", "-q", "-b", "main", "--object-format=sha256"], { ok: false });
+  if (init.status === 0) {
+    git(sha, ["config", "user.name", "Mia Example"]);
+    git(sha, ["config", "user.email", "mia@example.com"]);
+    commit(sha, "a.txt", "hello\n", "one");
+    writeFileSync(join(sha, "a.txt"), "hello\nagain\n");
+    const p = await probe(sha);
+    assert.equal(p.ok, true, p.sentence);
+    assert.equal((await log(sha)).commits[0].subject, "one");
+    const d = await fileDiff(sha, { path: "a.txt" });
+    assert.equal(d.ok, true);
+    assert.equal(d.diff.hunks[0].lines.find((l) => l.kind === "add").text, "again");
+  }
+});
+
+test("untracked files past the limit are counted, and 40 are listed", async () => {
+  const dir = newRepo("many untracked");
+  commit(dir, "a.txt", "a\n", "one");
+  for (let i = 1; i <= 45; i++) writeFileSync(join(dir, `u${i}.txt`), `${i}\n`);
+  const u = await uncommittedFiles(dir, null);
+  assert.equal(u.ok, true);
+  assert.equal(u.untrackedTotal, 45);
+  assert.equal(u.unstaged.filter((f) => f.untracked).length, 40);
 });
