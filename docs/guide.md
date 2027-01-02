@@ -293,8 +293,11 @@ What writing does, and never does: one write runs at a time (the buttons rest wh
 read again right before; a branch, HEAD, target branch, stash or recorded remote target that changed meanwhile
 means nothing runs and one sentence says so. Only these commands: **fetch**, **pull --ff-only**, **push** (with the
 full refspec of the branch shown), **switch** (a local branch, or a remote branch as a new local tracking branch)
-and **stash push** / **stash pop** (apply by commit id, then a drop of only a freshly listed id, with a store only
-to put back an entry dropped by mistake). Nothing else: no `--force`, `--force-with-lease`, clear, reset, clean,
+and **stash push** / **stash pop** (apply by commit id, then the number is checked once more right before the
+drop; the dropped entry's full id is read by its form from git's output in any language, and a different entry
+dropped by a race is put back at once with its message; without an id the lists before and after are compared —
+when the chosen stash is still listed Meoworc says another stash may have gone and how to find it with
+`git fsck --unreachable --no-reflogs` and put it back with `git stash store <id>`; store is used only for that). Nothing else: no `--force`, `--force-with-lease`, clear, reset, clean,
 checkout of paths, merge, rebase, amend, delete, tags or mirror (a mirror remote is turned off for that push), and
 drop and store are built in that one place only. Names from git are checked and never read as options; every call
 goes through `exec` with an argument list.
@@ -313,15 +316,19 @@ Herdr ends git hard and a limit hit during a folder change can leave a half-chan
 10 s the panel says **Still running: …** with the time and stays readable; there is no Stop button for the
 commands that change the folder. When the limit is reached Meoworc only knows it stopped waiting: Herdr kills git
 itself, not its children, so a hook, filter, helper, ssh or signer may still be finishing. The panel then reads
-the state and says what it finds — any `.lock` file left under the git folder (bounded, never inside `objects`),
-with its path; the changed files now; whether the stash is still listed; and after a timed-out push, what the
-remote has (read with `ls-remote` under the same settings that never ask) — and what to do. A lock left behind is
-named and never removed by Meoworc. Writes in that repository stay locked until **Check again** finds no lock file
-and the repository readable; after a timed-out push it stays locked until the remote has the branch (each **Check
-again** reads the remote again) or the person presses **Unlock anyway** after reading that it is not yet known.
-Unlocking is worded honestly: a hook, filter or SSH of the timed-out command may still be running. The lock, the
-timeout entry and questions are keyed by the repository root git resolves (a symlink, a subfolder or another
-case of the path is the same repository); a timed-out repository that disappears is forgotten on the next check. Other failures give one plain sentence — lock file (any `.lock`, with its
+the state and says what it finds — lock files named through git (`rev-parse --git-path` for the known lock names,
+the current branch and upstream, and every ref with its log), each read through Herdr the same way on this
+machine (inside or outside home) and on another machine; the changed files now; whether the stash is still
+listed; and after a timed-out push, what the remote has (read with `ls-remote` under the same settings that never
+ask) — and what to do. A lock left behind is named and never removed by Meoworc. Anything that cannot be read or
+listed is **could not be checked**: the repository stays locked, the card offers **Check again** and **Unlock
+anyway**, and Meoworc never says "No lock file is left." Writes stay locked until **Check again** finds the lock
+files readable and none left and the repository readable; after a timed-out push they stay locked until the remote
+has the branch (each **Check again** reads the remote again) or the person presses **Unlock anyway** after reading
+what is not yet known. Unlocking is worded honestly: a hook, filter or SSH of the timed-out command may still be
+running. The lock, the timeout entry and questions are keyed by the repository root git resolves (a symlink, a
+subfolder or another case of the path is the same repository); a timed-out repository that disappears is forgotten
+on the next check. Other failures give one plain sentence — lock file (any `.lock`, with its
 path), merge/rebase/cherry-pick/revert/bisect/git am under way with conflicted files counted, uncommitted changes
 or an untracked file that would be overwritten, a diverged pull, a stash pop conflict with the conflicted files
 named and the stash kept, a missing stash or branch, no upstream or a gone one, a rejected non-fast-forward push,

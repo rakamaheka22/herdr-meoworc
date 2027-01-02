@@ -295,8 +295,11 @@ export class GitPanel {
     if (this.closed || this.workerKey !== worker || this.epoch !== epoch) return;
     if (r.unlocked) {
       const remote = r.report?.remoteText ? ` ${r.report.remoteText}` : "";
+      const why = [];
+      if (r.push && !r.report?.remoteArrived) why.push("before the remote showed the branch");
+      if (r.report?.locksOk === false) why.push("before the lock files could be checked");
       this.writeError = null;
-      this.writeDone = { sentence: `${this.repoTag()}: Unlocked anyway before the remote showed the branch.${remote} A hook, filter or SSH from the timed-out write may still be running — check git status (and the remote after a push). Writes are unlocked.` };
+      this.writeDone = { sentence: `${this.repoTag()}: Unlocked anyway ${why.length ? why.join(" and ") : "at your request"}.${remote} A hook, filter or SSH from the timed-out write may still be running — check git status (and the remote after a push). Writes are unlocked.` };
       this.savePlace();
     }
     this.notify(cx);
@@ -869,11 +872,13 @@ export class GitPanel {
   /** After a time limit: what was found and what the person can do; writes stay locked until Check again. */
   timeoutCard(entry) {
     const r = entry.report;
+    const unreadable = r.locksOk === false || Boolean(r.unchecked?.length);
+    const canUnlock = (Boolean(entry.context?.push) && !r.remoteArrived) || unreadable;
     return v_flex().id("git-write-timeout").flex_none().gap(6).rounded(14).bg(C.card).border(1).border_color(C.line).p(10)
       .child(div().id("git-write-timeout-text").text_size(12.5).text_color(C.ink).whitespace_normal().child(`${this.repoTag()}: ${r.sentence}`))
       .child(h_flex().id("git-write-timeout-buttons").flex_none().gap(8).items_center().flex_wrap()
         .child(this.actionButton("git-write-recheck", "Check again", "Check whether git has finished, any lock is gone and (after a push) the remote has the branch", (_e, cx) => anyway(cx, (c) => this.recheckTimeout(c))))
-        .when(Boolean(entry.context?.push) && !r.remoteArrived, (el) => el.child(this.actionButton("git-write-unlock", "Unlock anyway", "Unlock writes although the remote has not shown the branch yet", (_e, cx) => anyway(cx, (c) => this.unlockAnyway(c)))))
+        .when(canUnlock, (el) => el.child(this.actionButton("git-write-unlock", "Unlock anyway", "Unlock writes although the remote has not shown the branch or the lock files could not be checked", (_e, cx) => anyway(cx, (c) => this.unlockAnyway(c)))))
         .when(Boolean(r.detail), (el) => el.child(pill("git-write-timeout-details", this.writeShowDetails ? "Hide details" : "Details", { bg: C.soft, fg: C.ink, height: 26, onClick: (_e, cx) => { this.writeShowDetails = !this.writeShowDetails; this.notify(cx); } })))
         .when(this.writeShowDetails && Boolean(r.detail), (el) => el.child(div().id("git-write-timeout-detail").flex_1().min_w(0).text_size(11).text_color(C.label).whitespace_normal().child(r.detail))));
   }

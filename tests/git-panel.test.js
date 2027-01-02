@@ -20,14 +20,18 @@ writeFileSync(join(temp, "mods/meoworc", "fs-standin.js"), `
 import { access, mkdir as realMkdir, readFile as realReadFile, readdir as realReaddir, writeFile as realWriteFile, unlink as realUnlink } from "node:fs/promises";
 const norm = (p) => String(p).replaceAll("\\\\", "/");
 const root = () => norm(globalThis.__herdrAppHome ?? "/app");
+const homeDir = () => norm(globalThis.__herdrHome ?? "/home/mia");
 const allowed = (p) => typeof p === "string" && (norm(p) === root() || norm(p).startsWith(root() + "/"));
+const inHome = (p) => typeof p === "string" && (norm(p) === homeDir() || norm(p).startsWith(homeDir() + "/"));
 const deny = (p) => { const e = new Error(p + " is outside every granted write root"); e.code = "EACCES"; throw e; };
-export const readFile = (...a) => realReadFile(...a);
+const denyRead = (p) => { const e = new Error(p + " is outside the home folder"); e.code = "EACCES"; throw e; };
+// Herdr's fs/promises reads only inside the person's home (writes only under the app home).
+export const readFile = async (p, ...a) => { if (!inHome(p)) denyRead(p); return realReadFile(p, ...a); };
 export const mkdir = (...a) => realMkdir(...a);
-export const readdir = (...a) => realReaddir(...a);
-export const exists = async (p) => { try { await access(p); return true; } catch { return false; } };
+export const readdir = async (p, ...a) => { if (!inHome(p)) denyRead(p); return realReaddir(p, ...a); };
+export const exists = async (p) => { if (!inHome(p)) return false; try { await access(p); return true; } catch { return false; } };
 export const writeFile = async (p, ...rest) => { if (!allowed(p)) deny(p); return realWriteFile(p, ...rest); };
-export const unlink = async (p) => { if (!allowed(p)) deny(p); return realUnlink(p); };
+export const unlink = async (p, ...rest) => { if (!allowed(p)) deny(p); return realUnlink(p); };
 `);
 for (const f of readdirSync(join(temp, "mods/meoworc"))) {
   if (!f.endsWith(".js") || f === "fs-standin.js") continue;
@@ -117,17 +121,19 @@ export const TextView = { markdown: () => __el("textview") };
 `);
 pkg("herdr", `
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 let s = {};
 export const __set = (next) => { s = next; };
 export const __get = () => s;
 export const appHome = () => "/app";
 export const checking = () => s.checking === true;
-export const __state = { cutDiff: 0 };
+export const __state = { cutDiff: 0, readRefuse: null };
 export const exec = (command, args, options = {}) => {
   (s.execCalls ??= []).push([command, args, options]);
   const run = () => new Promise((resolve, reject) => {
     if (s.execThrow) { reject(new Error(s.execThrow)); return; }
+    if (options.cwd && !existsSync(options.cwd)) { reject(new Error("no such folder: " + options.cwd)); return; }
     const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" };
     execFile(command, args, { cwd: options.cwd, timeout: options.timeout ?? 15000, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", env }, (err, stdout, stderr) => {
       if (err && (typeof err.code === "string" || err.code == null)) { reject(new Error(err.message)); return; }
@@ -139,7 +145,10 @@ export const exec = (command, args, options = {}) => {
   const delay = s.execDelay ? Number(s.execDelay(command, args, options) || 0) : 0;
   return delay > 0 ? new Promise((resolve, reject) => setTimeout(() => run().then(resolve, reject), delay)) : run();
 };
-export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
+export const readTextFile = async (p) => {
+  if (__state.readRefuse && __state.readRefuse(p)) throw new Error("cannot read " + p);
+  try { return await readFile(p, "utf8"); } catch { return null; }
+};
 export const writeTextFile = async () => null;
 export const focused = () => s.focused ?? null;
 export const home = () => "/home/mia";
@@ -1912,4 +1921,70 @@ test("a timed-out repository that vanishes clears its timeout card and entry on 
   assert.equal(gitMod.timedOutWrite(folder), null, "the entry of a vanished repository is gone");
   tree = panel.render(ctx.cx);
   assert.equal(byId(tree, "git-write-timeout"), null);
+});
+
+test("lock files of a repository outside home are checked through git; the mod fs refuses reads outside home", async () => {
+  light();
+  const repo = newRepo("outside home lock");
+  commit(repo, [["a.txt", "a\n"]], "one");
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  const folder = panel.repo.folder;
+  const lock = join(folder, ".git", "index.lock");
+  writeFileSync(lock, "");
+  await gitMod.runWrite(folder, { what: "switch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "" }));
+  let tree = panel.render(ctx.cx);
+  let txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.ok(txt.includes(lock), "the stale lock outside home is named");
+  assert.equal(/No lock file is left/.test(txt), false, "never says no lock while a lock is there");
+  assert.equal(byId(tree, "git-write-unlock"), null, "locks could be checked; Unlock anyway is for a waiting push or an unreadable check");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "still locked");
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-write-timeout"), "Check again stays locked while the lock is there");
+  assert.ok(texts(byId(tree, "git-write-timeout-text")).includes(lock));
+  assert.equal(existsSync(lock), true, "Meoworc never removes the lock");
+  rmSync(lock);
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-timeout"), null);
+  assert.match(texts(byId(tree, "git-write-done-text")), /Git looks clear/);
+  assert.equal(typeof byId(tree, "git-fetch").handlers.click, "function", "writes unlock once the lock is gone");
+});
+
+test("lock files that cannot be read: could not be checked, stays locked with Check again and Unlock anyway", async () => {
+  light();
+  const repo = newRepo("unreadable locks");
+  commit(repo, [["a.txt", "a\n"]], "one");
+  const { ctx } = world({ repo });
+  const panel = new GitPanel(ctx.cx);
+  await panel.scan(ctx.cx);
+  const folder = panel.repo.folder;
+  __herdrState.readRefuse = (p) => /index\.lock$/.test(p);
+  await gitMod.runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long", detail: "" }));
+  let tree = panel.render(ctx.cx);
+  let txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.match(txt, /Lock files could not be checked/);
+  assert.equal(/No lock file is left/.test(txt), false, "never claims no lock when a path could not be read");
+  assert.ok(byId(tree, "git-write-recheck"), "Check again is offered");
+  assert.equal(texts(byId(tree, "git-write-unlock")), "Unlock anyway", "Unlock anyway is offered for an unreadable lock check");
+  assert.equal(byId(tree, "git-fetch").handlers.click, undefined, "stays locked while lock files cannot be checked");
+  byId(tree, "git-write-recheck").handlers.click({}, ctx.cx);
+  await ctx.settle(); await new Promise((r) => setTimeout(r, 300));
+  tree = panel.render(ctx.cx);
+  assert.ok(byId(tree, "git-write-timeout"), "Check again stays locked while the path still cannot be read");
+  txt = texts(byId(tree, "git-write-timeout-text"));
+  assert.match(txt, /could not be checked/);
+  assert.equal(/No lock file is left/.test(txt), false);
+  __herdrState.readRefuse = null;
+  byId(tree, "git-write-unlock").handlers.click({}, ctx.cx);
+  assert.ok(await until(() => panel.writeDone?.sentence?.includes("Unlocked anyway before the lock files could be checked") && !panel.busy));
+  await ctx.settle();
+  tree = panel.render(ctx.cx);
+  assert.equal(byId(tree, "git-write-timeout"), null);
+  assert.match(texts(byId(tree, "git-write-done-text")), /may still be running — check git status/);
+  assert.equal(typeof byId(tree, "git-fetch").handlers.click, "function", "writes unlock after Unlock anyway");
 });

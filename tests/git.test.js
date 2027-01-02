@@ -25,7 +25,7 @@ pkg("herdr", `
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null };
+export const __state = { missing: false, offline: new Set(), cutDiff: 0, calls: [], execTimeoutMode: "git", execReject: null, execBefore: null, execTransform: null, readRefuse: null };
 export const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
   __state.calls.push([command, args, { ...options }]);
   if (__state.execBefore) __state.execBefore(command, args, options);
@@ -75,7 +75,10 @@ export const exec = (command, args, options = {}) => new Promise((resolve, rejec
     resolve({ code: code ?? 1, stdout: out, stderr: err });
   });
 });
-export const readTextFile = async (p) => { try { return await readFile(p, "utf8"); } catch { return null; } };
+export const readTextFile = async (p) => {
+  if (__state.readRefuse && __state.readRefuse(p)) throw new Error("cannot read " + p);
+  try { return await readFile(p, "utf8"); } catch { return null; }
+};
 `);
 const herdr = await import(pathToFileURL(join(temp, "node_modules/herdr/index.js")));
 const {
@@ -1786,7 +1789,7 @@ test("stash pop with a translated git or somebody else dropping at the drop time
       herdr.__state.execTransform = (cmd, args) => (cmd === "git" && args.includes("stash") && args.includes("drop") ? { stdout: "Stash-Eintrag entfernt\n", stderr: "" } : null);
       const r = await stashPop(dir, B);
       assert.equal(r.ok, true, r.sentence);
-      assert.match(r.sentence, /more than one entry left the list at the same time and git did not print which one it dropped, so nothing was put back/i);
+      assert.match(r.sentence, /more than one entry left the list at the same time and no dropped id could be read, so nothing was put back/i);
       assert.ok(r.sentence.includes(D), "names the other gone id");
       assert.ok(r.sentence.includes(B), "names the chosen gone id");
       assert.match(r.sentence, /git stash store <id>/);
@@ -1891,11 +1894,12 @@ test("a timed-out repository that disappears is cleared on check", async () => {
   assert.equal(timedOutWrite(folder), null, "the entry of a vanished repository is gone");
 });
 
-test("lock files are found anywhere under the git folder (bounded, never objects) and never removed", async () => {
+test("lock files the git paths name are found (every ref and the known names, never objects) and never removed", async () => {
   const repo = newRepo("locks general");
   commit(repo, "a.txt", "a\n", "one");
   const folder = (await probe(repo)).folder;
-  const rels = [".git/FETCH_HEAD.lock", ".git/ORIG_HEAD.lock", ".git/logs/refs/stash.lock", ".git/refs/heads/other.lock"];
+  git(repo, ["branch", "other"]);
+  const rels = [".git/FETCH_HEAD.lock", ".git/ORIG_HEAD.lock", ".git/logs/refs/stash.lock", ".git/refs/heads/other.lock", ".git/logs/refs/heads/other.lock"];
   for (const rel of rels) { mkdirSync(dirname(join(folder, rel)), { recursive: true }); writeFileSync(join(folder, rel), ""); }
   const inObjects = join(folder, ".git", "objects", "keeper.lock");
   mkdirSync(dirname(inObjects), { recursive: true });
@@ -1913,4 +1917,212 @@ test("lock files are found anywhere under the git folder (bounded, never objects
   for (const rel of rels) rmSync(join(folder, rel));
   const clear = await checkTimedOut(folder);
   assert.equal(clear.blocked, false);
+});
+
+// ------------------------------------------------------------------------------------------------ third round at 0f944c0
+test("lock files that cannot be read are could not be checked: stays locked, never says no lock file is left", async () => {
+  const repo = newRepo("locks unreadable");
+  commit(repo, "a.txt", "a\n", "one");
+  const folder = (await probe(repo)).folder;
+  const lock = join(folder, ".git", "index.lock");
+  writeFileSync(lock, "");
+  herdr.__state.readRefuse = (p) => /index\.lock$/.test(p);
+  try {
+    const t = await runWrite(folder, { what: "fetch" }, async () => ({ ok: false, kind: "timeout", sentence: "Git took too long" }));
+    assert.equal(t.kind, "timeout");
+    assert.match(t.sentence, /Lock files could not be checked/);
+    assert.equal(/No lock file is left/.test(t.sentence), false, "never claims no lock when a path could not be read");
+    assert.match(t.sentence, /Unlock anyway/);
+    assert.equal(t.report.locksOk, false);
+    assert.equal(t.report.locks.length, 0);
+    assert.equal(t.report.unchecked.some((p) => p.endsWith("index.lock")), true, "names the path that could not be read");
+    const held = await checkTimedOut(folder);
+    assert.equal(held.blocked, true, "Check again stays locked while the path cannot be read");
+    assert.match(held.report.sentence, /could not be checked/);
+    assert.equal(/No lock file is left/.test(held.report.sentence), false);
+    const blocked = await fetchRemote(folder);
+    assert.equal(blocked.ok, false); assert.equal(blocked.kind, "blocked", "writes stay locked");
+    const unlocked = await unlockTimedOut(folder);
+    assert.equal(unlocked.unlocked, true);
+    assert.equal(unlocked.report.locksOk, false);
+    assert.equal(timedOutWrite(folder), null, "Unlock anyway clears the lock even when locks could not be checked");
+  } finally {
+    herdr.__state.readRefuse = null;
+    rmSync(lock, { force: true });
+  }
+});
+
+test("stash pop checks the number again directly before the drop", async () => {
+  const dir = newRepo("pop recheck number");
+  commit(dir, [["a.txt", "base a\n"], ["b.txt", "base b\n"]], "base");
+  write(dir, "b.txt", "B\n");
+  const B = (await stashPush(dir, { message: "B" })).stash;
+  let lists = 0, cHash = null;
+  herdr.__state.execBefore = (_cmd, args) => {
+    if (args.includes("stash") && args.includes("list")) {
+      lists++;
+      // The check directly before the drop sees a stash pushed just then on top.
+      if (lists === 3) {
+        write(dir, "a.txt", "C\n");
+        git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+        cHash = git(dir, ["rev-parse", "refs/stash"]).stdout.trim();
+      }
+    }
+  };
+  try {
+    const r = await stashPop(dir, B);
+    assert.equal(r.ok, true, r.sentence);
+    assert.equal(r.sentence, "Popped the stash.", "the fresh number pointed at the chosen stash, not the new top");
+    const list = (await stashes(dir)).stashes;
+    assert.deepEqual(list.map((s) => s.hash), [cHash], "the stash pushed just before the drop stays");
+    assert.equal(list.some((s) => s.hash === B), false, "the chosen stash was dropped");
+  } finally {
+    herdr.__state.execBefore = null;
+  }
+});
+
+test("stash pop reads the dropped id by its form in a translated output (top, not top, and our own id)", async () => {
+  const make = (label) => {
+    const dir = newRepo(label);
+    commit(dir, [["a.txt", "base a\n"], ["b.txt", "base b\n"], ["c.txt", "base c\n"]], "base");
+    return dir;
+  };
+  const german = (cmd, args, res) => {
+    if (!(args.includes("stash") && args.includes("drop"))) return null;
+    const id = /([0-9a-f]{40})/.exec(`${res.stdout}\n${res.stderr}`)?.[1];
+    return { stdout: id ? `refs/stash@{0} (${id}) gelöscht\n` : res.stdout, stderr: "" };
+  };
+  try {
+    // Top stash chosen, another pushed after the last listing: the drop takes the new top; its id in the
+    // translated output puts it back at once with its message, and the chosen stash is still listed.
+    {
+      const dir = make("pop lang top");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      let cHash = null;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!cHash && args.includes("stash") && args.includes("drop")) {
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+          cHash = git(dir, ["rev-parse", "refs/stash"]).stdout.trim();
+        }
+      };
+      herdr.__state.execTransform = german;
+      const r = await stashPop(dir, B);
+      assert.match(r.sentence, /another stash had taken that number in between and was dropped instead; it was put back/i);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is still listed`));
+      const list = (await stashes(dir)).stashes;
+      assert.equal(list.some((s) => s.hash === cHash), true, "the top stash dropped by mistake was restored");
+      assert.equal(list.find((s) => s.hash === cHash).message, "Cext", "with its message");
+      assert.equal(list.some((s) => s.hash === B), true, "the chosen stash is still listed");
+    }
+    // Not-top stash chosen: the stack moved, the drop hits another entry (D); its translated id restores D.
+    {
+      herdr.__state.execBefore = null;
+      const dir = make("pop lang not top");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      write(dir, "c.txt", "D\n"); const D = (await stashPush(dir, { message: "D" })).stash;
+      let cHash = null;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!cHash && args.includes("stash") && args.includes("drop")) {
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+          cHash = git(dir, ["rev-parse", "refs/stash"]).stdout.trim();
+        }
+      };
+      herdr.__state.execTransform = german;
+      const r = await stashPop(dir, B);
+      assert.match(r.sentence, /another stash had taken that number in between and was dropped instead; it was put back/i);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is still listed`));
+      const list = (await stashes(dir)).stashes;
+      assert.equal(list.some((s) => s.hash === D), true, "D, the stash actually dropped, was restored");
+      assert.equal(list.find((s) => s.hash === D).message, "D", "with its message");
+      assert.equal(list.some((s) => s.hash === cHash), true, "the newly pushed stash stays");
+      assert.equal(list.some((s) => s.hash === B), true, "the chosen stash is still listed");
+    }
+    // Translated output naming our own stash: done.
+    {
+      herdr.__state.execBefore = null;
+      const dir = make("pop lang own id");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      herdr.__state.execTransform = german;
+      const r = await stashPop(dir, B);
+      assert.equal(r.sentence, "Popped the stash.");
+      assert.equal((await stashes(dir)).stashes.length, 0);
+    }
+  } finally {
+    herdr.__state.execBefore = null;
+    herdr.__state.execTransform = null;
+  }
+});
+
+test("stash pop with no dropped id in the output: compares the lists; if ours is still listed, says another stash may have gone and how to find it", async () => {
+  const make = (label) => {
+    const dir = newRepo(label);
+    commit(dir, [["a.txt", "base a\n"], ["b.txt", "base b\n"], ["c.txt", "base c\n"]], "base");
+    return dir;
+  };
+  const noId = (cmd, args) => (args.includes("stash") && args.includes("drop") ? { stdout: "Stash-Eintrag entfernt\n", stderr: "" } : null);
+  try {
+    // Top chosen, another pushed after the last listing, no id in the output: our drop took the new top C;
+    // the chosen B is still listed. Say another stash may have gone and how to find it, never "nothing happened".
+    {
+      const dir = make("pop noid top");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      let cHash = null;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!cHash && args.includes("stash") && args.includes("drop")) {
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+          cHash = git(dir, ["rev-parse", "refs/stash"]).stdout.trim();
+        }
+      };
+      herdr.__state.execTransform = noId;
+      const r = await stashPop(dir, B);
+      assert.equal(r.ok, true, r.sentence);
+      assert.match(r.sentence, new RegExp(`chosen stash ${B.slice(0, 7)} is still listed`));
+      assert.match(r.sentence, /Another stash may have been dropped instead/);
+      assert.match(r.sentence, /git fsck --unreachable --no-reflogs/);
+      assert.match(r.sentence, /git stash store <id>/);
+      assert.equal(/nothing was dropped|nothing happened|drop could not be confirmed/i.test(r.sentence), false, "never claims nothing happened");
+      const fsck = git(dir, ["fsck", "--unreachable", "--no-reflogs"], { ok: false });
+      assert.ok(`${fsck.stdout}${fsck.stderr}`.includes(cHash), "the dropped commit can be found with git fsck --unreachable --no-reflogs");
+      assert.equal((await stashes(dir)).stashes.some((s) => s.hash === B), true);
+    }
+    // Not top, no id: D left the before list, so the listings name it and it is put back at once.
+    {
+      herdr.__state.execBefore = null;
+      const dir = make("pop noid not top");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      write(dir, "c.txt", "D\n"); const D = (await stashPush(dir, { message: "D" })).stash;
+      let cHash = null;
+      herdr.__state.execBefore = (_cmd, args) => {
+        if (!cHash && args.includes("stash") && args.includes("drop")) {
+          write(dir, "a.txt", "C\n");
+          git(dir, ["stash", "push", "-q", "-m", "Cext", "--", "a.txt"]);
+          cHash = git(dir, ["rev-parse", "refs/stash"]).stdout.trim();
+        }
+      };
+      herdr.__state.execTransform = noId;
+      const r = await stashPop(dir, B);
+      assert.match(r.sentence, /another stash had taken that number in between and was dropped instead; it was put back/i);
+      assert.match(r.sentence, new RegExp(`The chosen stash ${B.slice(0, 7)} is still listed`));
+      const list = (await stashes(dir)).stashes;
+      assert.equal(list.some((s) => s.hash === D), true, "D was restored from the before/after lists");
+      assert.equal(list.some((s) => s.hash === cHash), true);
+      assert.equal(list.some((s) => s.hash === B), true);
+    }
+    // No id and no race: the listings still show the chosen stash gone, so it is popped normally.
+    {
+      herdr.__state.execBefore = null;
+      const dir = make("pop noid normal");
+      write(dir, "b.txt", "B\n"); const B = (await stashPush(dir, { message: "B" })).stash;
+      herdr.__state.execTransform = noId;
+      const r = await stashPop(dir, B);
+      assert.equal(r.sentence, "Popped the stash.");
+      assert.equal((await stashes(dir)).stashes.length, 0);
+    }
+  } finally {
+    herdr.__state.execBefore = null;
+    herdr.__state.execTransform = null;
+  }
 });
